@@ -1,10 +1,10 @@
 {
 	"fixed": {
-		"file_version": "1.0.3.0"
+		"file_version": "1.0.2.0"
 	},
 	"info": {
 		"0409": {
-			"ProductVersion": "1.0.3",
+			"ProductVersion": "1.0.2",
 			"CompanyName": "xMing Kaede",
 			"FileDescription": "A modern e-reader application",
 			"LegalCopyright": "(c) 2025, xMing Kaede",
