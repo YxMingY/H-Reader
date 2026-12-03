@@ -125,7 +125,7 @@ const handlePinRemove = (annotationId) => {
         @focus="emit('pdf-link-focus', $event, rect.link)"
         @blur="emit('pdf-link-blur')"
         @click.stop="rect.focusable && emit('pdf-link-activate', rect.link)"
-        :class="[rect.kind, { 'jump-target': rect.selected }]"
+        :class="[rect.kind, { 'jump-target': rect.selected, 'hit-only': rect.hitOnly }]"
         :style="{
           left: rect.x * 100 + '%', top: rect.y * 100 + '%',
           width: rect.width * 100 + '%', height: rect.height * 100 + '%',
@@ -251,6 +251,11 @@ const handlePinRemove = (annotationId) => {
   border: 0;
   border-bottom: 1px solid var(--pdf-link-line);
   background: var(--pdf-link-fill);
+}
+
+.pdf-link-rect.hit-only {
+  border: 0;
+  background: transparent;
 }
 
 .pdf-link-rect:focus-visible {

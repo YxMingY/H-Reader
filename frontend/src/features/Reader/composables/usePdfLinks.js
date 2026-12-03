@@ -47,10 +47,17 @@ export function usePdfLinks({ pdfDoc, textDivsByPage, pageContainerRefs, jumpTar
     for (const [pageNum, textDivs] of textDivsByPage) {
       const page = pageContainerRefs[pageNum];
       if (!page) continue;
-      const regions = (links.value.get(pageNum) ?? []).flatMap(link =>
-        getRects(link.spans, textDivs, page).map((rect, index) => ({
-          ...rect, key: `${link.id}:${index}`, kind: link.target.kind, link, focusable: index === 0,
-        })));
+      const regions = (links.value.get(pageNum) ?? []).flatMap(link => {
+        const rects = getRects(link.spans, textDivs, page).map((rect, index) => ({
+          ...rect, key: `${link.id}:${index}`, kind: link.target.kind, link,
+          focusable: !link.hitRect && index === 0, visualOnly: Boolean(link.hitRect),
+        }));
+        if (link.hitRect) rects.push({
+          ...link.hitRect, key: `${link.id}:native`, kind: link.target.kind, link,
+          focusable: true, hitOnly: rects.length > 0,
+        });
+        return rects;
+      });
       const target = jumpTarget.value;
       if (target) {
         const spans = target.spans.filter(span => span.pageNum === pageNum);
@@ -71,7 +78,7 @@ export function usePdfLinks({ pdfDoc, textDivsByPage, pageContainerRefs, jumpTar
     const bounds = page.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width;
     const y = (event.clientY - bounds.top) / bounds.height;
-    return regions.find(rect => rect.link && x >= rect.x && x <= rect.x + rect.width &&
+    return regions.find(rect => rect.link && !rect.visualOnly && x >= rect.x && x <= rect.x + rect.width &&
       y >= rect.y && y <= rect.y + rect.height)?.link;
   }
 

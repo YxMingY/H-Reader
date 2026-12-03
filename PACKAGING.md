@@ -11,6 +11,10 @@
 | [Linux](#linux) `.deb` | 在 Ubuntu／Debian 上用 APT 安装 | Linux，或交叉编译 ELF 后用 Wails 打包 |
 | Linux `.AppImage` | 添加执行权限后运行 | 与目标架构匹配的 Linux 环境 |
 
+## 默认发布
+
+在本项目中，「发布」默认生成 Apple Silicon（macOS arm64）的 DMG 和 Windows x64 的 Setup.exe，并上传到对应版本的 Release。
+
 ## 用脚本打包
 
 ```sh

@@ -77,11 +77,14 @@ function findReferences(lines) {
   const references = new Map();
   const body = heading >= 0 ? lines.slice(0, heading) : lines;
   const bibliography = heading >= 0 ? lines.slice(heading + 1) : [];
+  const entryPattern = bibliography.some(line => /^\s*\[\d+\]\s*\S/.test(line.text))
+    ? /^\s*\[(\d+)\]\s*(?=\S)/
+    : /^\s*(\d+)[.)]\s+(?=\S)/;
   let entry;
   for (const line of bibliography) {
-    const match = line.text.match(/^\s*(?:\[(\d+)\]|(\d+)[.)])\s*(?=\S)/);
+    const match = line.text.match(entryPattern);
     if (match) {
-      const number = match[1] ?? match[2];
+      const number = match[1];
       entry = { number, kind: 'citation', pageNum: line.pageNum, y: line.y, yRatio: line.y / line.height, lines: [] };
       if (!references.has(number)) references.set(number, []);
       references.get(number).push(entry);
@@ -92,7 +95,7 @@ function findReferences(lines) {
   }
   for (const entries of references.values()) {
     for (const target of entries) {
-      target.preview = target.lines.map(line => line.text.trim()).join('\n');
+      target.preview = target.lines.map(line => line.text.trim()).join(' ');
       target.spans = target.lines.flatMap(line => spansFor(line));
       delete target.lines;
     }
@@ -135,9 +138,7 @@ function candidateAtDestination(candidates, destination) {
     Math.abs(target.y - destination.y) < Math.abs(best.y - destination.y) ? target : best);
 }
 
-async function destinationFor(pdf, pages, line, x, cache) {
-  const link = pages.get(line.pageNum)?.links.find(link =>
-    x >= link.left - 2 && x <= link.right + 2 && line.y >= link.top - 3 && line.y <= link.bottom + 3);
+async function destinationFor(pdf, pages, link, cache) {
   if (!link) return null;
   const key = JSON.stringify(link.dest);
   if (!cache.has(key)) {
@@ -180,14 +181,18 @@ export async function buildPdfLinkIndex(pdf, isCurrent = () => true) {
   }
   const cache = new Map();
 
-  async function addLink(line, number, start, end, candidates = [], labels) {
+  async function addLink(line, number, start, end, candidates = [], labels, nativeLink) {
     if ((!candidates.length && !labels?.length) || !isCurrent()) return;
     const spans = spansFor(line, start, end);
     const first = spans[0];
     if (!first) return;
     if (candidates.some(target => target.spans[0]?.pageNum === first.pageNum &&
       target.spans[0]?.itemIndex === first.itemIndex && target.spans[0]?.start === first.start)) return;
-    const destination = await destinationFor(pdf, pages, line, sourcePosition(line, (start + end) / 2), cache);
+    const x = sourcePosition(line, (start + end) / 2);
+    const annotation = nativeLink ?? pages.get(line.pageNum)?.links.find(link =>
+      (labels || typeof link.dest !== 'string' || !/^cite\.bib\d+$/.test(link.dest) || link.dest === `cite.bib${number}`) &&
+      x >= link.left - 2 && x <= link.right + 2 && line.y >= link.top - 3 && line.y <= link.bottom + 3);
+    const destination = await destinationFor(pdf, pages, annotation, cache);
     let target = candidateAtDestination(candidates, destination);
     if (!target && labels && destination?.y != null) {
       const nearDestination = labels.filter(label => Math.abs(label.y - destination.y) < 48 &&
@@ -196,15 +201,25 @@ export async function buildPdfLinkIndex(pdf, isCurrent = () => true) {
       target = candidateAtDestination(nearDestination, destination);
     }
     if (!target) return;
+    const hitRect = destination && target.kind === 'citation' ? {
+      x: annotation.left / line.width, y: annotation.top / line.height,
+      width: (annotation.right - annotation.left) / line.width,
+      height: (annotation.bottom - annotation.top) / line.height,
+    } : null;
     if (!linksByPage.has(line.pageNum)) linksByPage.set(line.pageNum, []);
     linksByPage.get(line.pageNum).push({
-      id: `${line.pageNum}:${first.itemIndex}:${first.start}`, number, spans, target,
+      id: `${line.pageNum}:${first.itemIndex}:${first.start}`, number, spans, target, hitRect,
     });
   }
 
   for (const line of body) {
     if (!isCurrent()) break;
-    for (const group of line.text.matchAll(citationPattern)) {
+    const groups = [...line.text.matchAll(citationPattern)];
+    const lineRight = Math.max(...line.parts.map(part => part.x + part.width));
+    const annotations = pages.get(line.pageNum).links.filter(link =>
+      link.left >= line.x - 2 && link.right <= lineRight + 2 &&
+      line.y >= link.top - 3 && line.y <= link.bottom + 3).sort((a, b) => a.left - b.left);
+    for (const [groupIndex, group] of groups.entries()) {
       const numbers = [...group[0].matchAll(/\d+/g)];
       for (const [index, number] of numbers.entries()) {
         const previous = numbers[index - 1];
@@ -216,7 +231,16 @@ export async function buildPdfLinkIndex(pdf, isCurrent = () => true) {
           await addLink(line, middle, group.index + previous.index + previous[0].length,
             group.index + number.index, references.get(middle));
         }
-        await addLink(line, number[0], start, end, references.get(number[0]));
+        const namedAnnotations = annotations.filter(link => link.dest === `cite.bib${number[0]}`);
+        const matchingAnnotation = namedAnnotations.length === 1 &&
+          groups.filter(match => [...match[0].matchAll(/\d+/g)].some(value => value[0] === number[0])).length === 1
+          ? namedAnnotations[0] : null;
+        const orderedAnnotation = numbers.length === 1 && annotations.length === groups.length &&
+          groups.every(match => /^\[\s*\d+\s*\]$/.test(match[0])) ? annotations[groupIndex] : null;
+        await addLink(line, number[0], start, end, references.get(number[0]), undefined,
+          matchingAnnotation ?? (typeof orderedAnnotation?.dest === 'string' &&
+            /^cite\.bib\d+$/.test(orderedAnnotation.dest) && orderedAnnotation.dest !== `cite.bib${number[0]}`
+            ? null : orderedAnnotation));
       }
     }
     for (const match of line.text.matchAll(formulaPattern)) {

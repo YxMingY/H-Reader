@@ -36,8 +36,8 @@ Unicode true
 
 # The version information for this two must consist of 4 parts
 ; Numeric version resources require four components.
-VIProductVersion "1.0.2.0"
-VIFileVersion    "1.0.2.0"
+VIProductVersion "1.0.3.0"
+VIFileVersion    "1.0.3.0"
 
 VIAddVersionKey "CompanyName"     "${INFO_COMPANYNAME}"
 VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} Installer"
