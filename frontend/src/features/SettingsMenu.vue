@@ -12,14 +12,31 @@
           <button type="button" :aria-pressed="section === 'ai'" @click="section = 'ai'">AI 配置</button>
         </nav>
 
-        <section v-if="section === 'general'" class="settings-section">
-          <h4>聊天快捷键</h4>
-          <label class="settings-label" for="sidebar-send-shortcut">右侧栏发送键</label>
-          <select id="sidebar-send-shortcut" v-model="sidebarSendShortcut" class="settings-select">
-            <option value="enter">Enter 发送</option>
-            <option value="modified-enter">⌘ / Ctrl + Enter 发送</option>
-          </select>
-        </section>
+        <template v-if="section === 'general'">
+          <section class="settings-section">
+            <h4>聊天快捷键</h4>
+            <label class="settings-label" for="sidebar-send-shortcut">右侧栏发送键</label>
+            <select id="sidebar-send-shortcut" v-model="sidebarSendShortcut" class="settings-select">
+              <option value="enter">Enter 发送</option>
+              <option value="modified-enter">⌘ / Ctrl + Enter 发送</option>
+            </select>
+          </section>
+          <section v-if="update" class="settings-section">
+            <h4>软件更新</h4>
+            <p v-if="update.currentVersion" class="settings-hint">当前版本 {{ update.currentVersion }}</p>
+            <p v-if="update.checkError" class="settings-error" role="alert">{{ update.checkError }}</p>
+            <p v-else-if="update.checked && !update.version" class="settings-hint" role="status">当前已是最新版本</p>
+            <p v-else-if="update.version" class="settings-hint">发现新版本 {{ update.version }}</p>
+            <div class="settings-actions">
+              <button class="settings-button secondary" type="button" :disabled="update.checking || update.installing" @click="$emit('check-update')">
+                {{ update.checking ? '正在检查…' : '检查更新' }}
+              </button>
+              <button v-if="update.version" class="settings-button primary" type="button" :disabled="update.checking || update.installing" @click="$emit('show-update')">
+                查看更新
+              </button>
+            </div>
+          </section>
+        </template>
 
         <template v-else>
           <p v-if="loading" class="settings-hint" role="status">正在读取设置…</p>
@@ -159,9 +176,10 @@ const props = defineProps({
   saving: Boolean,
   error: String,
   saveProfile: { type: Function, required: true },
+  update: Object,
 });
 
-const emit = defineEmits(['update:open', 'save-selections']);
+const emit = defineEmits(['update:open', 'save-selections', 'check-update', 'show-update']);
 
 const providers = {
   aliyun: '阿里云百炼',

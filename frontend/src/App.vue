@@ -31,6 +31,9 @@
               :saving="settingsSaving"
               :error="settingsError"
               :save-profile="saveApiProfile"
+              :update="update"
+              @check-update="checkUpdate"
+              @show-update="updateOpen = true"
               @save-selections="saveApiSelections"
             />
           </div>
@@ -169,6 +172,13 @@
     <!-- 全局 Toast 确认框 -->
     <ToastConfirm ref="toastRef" />
     <ToastNotice />
+    <UpdateDialog
+      :open="updateOpen"
+      :update="update"
+      @dismiss="updateOpen = false"
+      @install="installUpdate"
+      @release="openUpdateRelease"
+    />
     
     <!-- 全局图片预览 -->
     <ImagePreview ref="imagePreviewRef" />
@@ -187,6 +197,8 @@ import SettingsMenu from './features/SettingsMenu.vue';
 import ToastConfirm from './components/ToastConfirm.vue';
 import ToastNotice from './components/ToastNotice.vue';
 import ImagePreview from './components/ImagePreview.vue';
+import UpdateDialog from './components/UpdateDialog.vue';
+import { useAppUpdate } from './composables/useAppUpdate.js';
 
 const isMac = isMacPlatform();
 const isMacFullscreen = ref(false);
@@ -243,6 +255,13 @@ const chatPanelRef = ref(null);
 const pageInputRef = ref(null);
 const toastRef = ref(null);
 const imagePreviewRef = ref(null);
+const { update, updateOpen, checkUpdate, installUpdate, openUpdateRelease } = useAppUpdate(async () => {
+  if (!readerRef.value) return;
+  if (!await readerRef.value.flushNote()) throw new Error('请先保存正在编辑的笔记');
+  if (currentBookPath.value && currentPage.value > 1) {
+    await BookService.SaveReadingProgress(currentBookPath.value, currentPage.value);
+  }
+});
 
 // ========================================
 // Composables 初始化
@@ -344,6 +363,7 @@ const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.v
 
 onMounted(() => {
   void loadApiSettings();
+  void checkUpdate();
   if (toastRef.value) setToastInstance(toastRef.value);
   if (imagePreviewRef.value) setPreviewInstance(imagePreviewRef.value);
   window.addEventListener('resize', syncChatWidth);
