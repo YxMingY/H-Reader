@@ -20,6 +20,7 @@ type hello struct {
 	Port       int
 	Trusted    bool
 	PublicDial bool
+	Preview    int `json:",omitempty"`
 }
 
 func (m *Manager) reject() {
@@ -62,6 +63,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	m.Lock()
 	saved, known := m.cfg.Peers[id]
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
+	if m.handler != nil {
+		me.Preview = 1
+	}
 	m.Unlock()
 	var other hello
 	if wsjson.Write(handshake, c, me) != nil || wsjson.Read(handshake, c, &other) != nil || !validName(other.Name) || other.Port < 1 || other.Port > 65535 {
@@ -70,7 +74,8 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	if !out {
 		a = net.JoinHostPort(host, strconv.Itoa(other.Port))
 	}
-	if !known || !other.Trusted {
+	newPair := !known || !other.Trusted
+	if newPair {
 		if !pair {
 			if known {
 				m.Lock()
@@ -143,6 +148,14 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		rank += 2
 	}
 	l := &link{rank: rank, cancel: cancel}
+	if me.Preview == 1 && other.Preview == 1 {
+		secret, err := state.ExportKeyingMaterial("hreader preview v1", nil, 32)
+		if err != nil {
+			m.Unlock()
+			return
+		}
+		l.rpc = newChannel(ctx, c, secret, m.id < id)
+	}
 	if old := m.online[id]; old != nil {
 		if old.rank >= l.rank {
 			m.Unlock()
@@ -151,6 +164,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		old.cancel()
 	}
 	m.online[id] = l
+	if newPair && out && l.rpc != nil {
+		m.paired = &pairPrompt{ID: id, Name: p.Name, Token: fmt.Sprintf("%x", randBytes(16))}
+	}
 	if time.Since(m.last[id]) > 8*time.Second {
 		m.notify("已连接到" + p.Name)
 		m.last[id] = time.Now()
@@ -163,8 +179,12 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		}
 		m.Unlock()
 	}()
-	// Keep reading control frames. Stage 3 accepts no application payload.
-	closed := c.CloseRead(ctx)
+	closed := ctx
+	if l.rpc == nil {
+		closed = c.CloseRead(ctx)
+	} else {
+		go func() { defer cancel(); l.rpc.serve(m.handler) }()
+	}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {

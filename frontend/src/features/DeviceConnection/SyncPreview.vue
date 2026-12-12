@@ -1,0 +1,210 @@
+<script setup>
+import { onUnmounted, ref, watch } from 'vue'
+import { api, state, syncDevice } from './devices'
+
+const result = ref(null)
+const failure = ref('')
+const busy = ref(false)
+const updating = ref(false)
+const prompt = ref(null)
+const dialog = ref(null)
+let previousFocus
+let seenPair = ''
+let generation = 0
+let pending
+let timer
+
+const categories = {
+  books: '书籍',
+  reading_progress: '阅读进度',
+  notes: '笔记',
+  highlights: '高亮',
+  annotations: '大头针',
+  chat_sessions: '聊天会话',
+  settings: '供应商与设置',
+}
+const operations = { Added: '新增', Updated: '更新', Deleted: '删除' }
+const size = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+function bytes(value) {
+  if (value < 1024) return `${value} B`
+  if (value < 1048576) return `${size.format(value / 1024)} KB`
+  return `${size.format(value / 1048576)} MB`
+}
+
+watch(dialog, (current, previous) => {
+  if (current) {
+    if (!previous) previousFocus = document.activeElement
+    current.focus()
+  } else {
+    previousFocus?.focus()
+    previousFocus = null
+  }
+}, { flush: 'post' })
+
+function trapFocus(event) {
+  const buttons = dialog.value?.querySelectorAll('button:not(:disabled)')
+  if (!buttons?.length) return
+  const first = buttons[0]
+  const last = buttons[buttons.length - 1]
+  const active = document.activeElement
+  if (event.shiftKey && (active === first || active === dialog.value)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+watch(() => state.value.paired, pair => {
+  if (!pair || pair.Token === seenPair) return
+  seenPair = pair.Token
+  if (!syncDevice.value) prompt.value = pair
+})
+watch(syncDevice, id => {
+  generation++
+  pending?.cancel?.()
+  pending = null
+  clearTimeout(timer)
+  result.value = null
+  failure.value = ''
+  busy.value = false
+  updating.value = false
+  if (id) {
+    prompt.value = null
+    void load(id, generation)
+  }
+})
+watch(() => state.value.online?.[syncDevice.value], online => {
+  if (syncDevice.value && !online) {
+    generation++
+    pending?.cancel?.()
+    clearTimeout(timer)
+    busy.value = false
+    updating.value = false
+    result.value = null
+    failure.value = '设备已离线，重新连接后可再次预览。'
+  }
+})
+onUnmounted(() => {
+  generation++
+  pending?.cancel?.()
+  clearTimeout(timer)
+})
+
+async function load(id, request) {
+  busy.value = true
+  failure.value = ''
+  try {
+    pending = api.PreviewSync(id)
+    const data = JSON.parse(await pending)
+    if (request !== generation) return
+    result.value = data
+    timer = setTimeout(() => check(id, request), 10000)
+  } catch (error) {
+    if (request === generation) failure.value = String(error)
+  } finally {
+    if (request === generation) {
+      busy.value = false
+      pending = null
+    }
+  }
+}
+
+async function check(id, request) {
+  const data = result.value
+  updating.value = true
+  try {
+    pending = api.SyncPreviewCurrent(id, data.LocalSummary, data.RemoteSummary)
+    const current = await pending
+    if (request !== generation) return
+    if (current) timer = setTimeout(() => check(id, request), 10000)
+    else {
+      result.value = null
+      await load(id, request)
+    }
+  } catch (error) {
+    if (request === generation) {
+      result.value = null
+      failure.value = String(error)
+    }
+  } finally {
+    if (request === generation) {
+      updating.value = false
+      pending = null
+    }
+  }
+}
+
+function close() {
+  syncDevice.value = ''
+  prompt.value = null
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="(syncDevice || prompt) && !state.pending" class="preview-backdrop" @keydown.esc.stop="close" @keydown.tab="trapFocus">
+      <section v-if="syncDevice" ref="dialog" class="preview-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-label="双向同步预览">
+        <h3>与 {{ state.peers?.[syncDevice]?.Name || '设备' }} 同步预览</h3>
+        <p v-if="busy" role="status">正在比较两台设备…</p>
+        <p v-else-if="updating" role="status">正在检查预览是否有更新…</p>
+        <p v-if="failure" role="alert">{{ failure }}</p>
+        <template v-if="result">
+          <table>
+            <caption>记录变更</caption>
+            <thead><tr><th scope="col">项目</th><th scope="col">本机接收</th><th scope="col">对方接收</th></tr></thead>
+            <tbody>
+              <template v-for="(label, type) in categories" :key="type">
+                <template v-for="(action, field) in operations" :key="field">
+                  <tr v-if="result.Local.ByType[type]?.[field] || result.Remote.ByType[type]?.[field]">
+                    <th scope="row">{{ action }}{{ label }}</th>
+                    <td>{{ result.Local.ByType[type]?.[field] || 0 }}</td>
+                    <td>{{ result.Remote.ByType[type]?.[field] || 0 }}</td>
+                  </tr>
+                </template>
+              </template>
+              <tr><th scope="row">聊天分支</th><td>{{ result.Local.Branches }}</td><td>{{ result.Remote.Branches }}</td></tr>
+              <tr><th scope="row">跳过</th><td>{{ result.Local.Skipped }}</td><td>{{ result.Remote.Skipped }}</td></tr>
+              <tr><th scope="row">缺少的附件</th><td>{{ bytes(result.Local.AttachmentBytes) }}</td><td>{{ bytes(result.Remote.AttachmentBytes) }}</td></tr>
+              <tr><th scope="row">API Key 冲突</th><td>{{ result.Local.KeyConflicts?.length || 0 }}</td><td>{{ result.Remote.KeyConflicts?.length || 0 }}</td></tr>
+            </tbody>
+          </table>
+          <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">
+            <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} API Key 冲突`">
+              <li v-for="conflict in direction.KeyConflicts" :key="conflict.ProfileID">
+                {{ side }}配置 {{ conflict.ProfileID }} 的 Key 冲突（本机 {{ side === '本机' ? conflict.LocalHint : conflict.OtherHint }}，对方 {{ side === '本机' ? conflict.OtherHint : conflict.LocalHint }}）
+              </li>
+            </ul>
+          </template>
+        </template>
+        <footer>
+          <button v-if="failure && state.online?.[syncDevice]" :disabled="busy" @click="load(syncDevice, generation)">重试</button>
+          <button @click="close">{{ busy ? '取消' : '关闭' }}</button>
+        </footer>
+      </section>
+      <section v-else ref="dialog" class="preview-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-label="尝试同步">
+        <h3>是否尝试与 {{ prompt.Name }} 同步？</h3>
+        <p>可以先查看双向差异。</p>
+        <footer>
+          <button @click="close">稍后</button>
+          <button @click="syncDevice = prompt.ID">尝试同步</button>
+        </footer>
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.preview-backdrop { position: fixed; inset: 0; z-index: 100001; display: grid; place-items: center; background: #12233c66; }
+.preview-dialog { box-sizing: border-box; width: min(540px, 92vw); max-height: 85vh; overflow: auto; padding: 22px; border-radius: 14px; background: white; color: #293951; font-size: 14px; overflow-wrap: anywhere; }
+h3 { margin: 0 0 14px; }
+table { width: 100%; border-collapse: collapse; }
+caption { text-align: left; margin-bottom: 8px; }
+th, td { padding: 8px; text-align: right; border-bottom: 1px solid #e2e8f1; }
+th:first-child { text-align: left; }
+tbody th { font-weight: 400; }
+footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+button { padding: 7px 12px; border: 1px solid #d5dfea; border-radius: 8px; background: #edf4ff; color: #225bbf; font: inherit; cursor: pointer; }
+[role="alert"] { color: #b43838; }
+</style>

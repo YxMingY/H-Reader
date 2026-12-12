@@ -1,20 +1,24 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"hreader/services/network"
 	"hreader/services/storage"
+	"hreader/services/syncer"
 )
 
 type NetworkService struct {
 	manager *network.Manager
+	sync    *syncer.Service
 	err     error
 }
 
 func newNetworkService() *NetworkService {
 	path, err := storage.Path("network", "identity.json")
-	s := &NetworkService{err: err}
+	s := &NetworkService{err: err, sync: syncer.New()}
 	if err == nil {
-		s.manager, s.err = network.Start(path)
+		s.manager, s.err = network.Start(path, s.sync.Handle)
 	}
 	return s
 }
@@ -65,4 +69,31 @@ func (s *NetworkService) Refresh() {
 	if s.manager != nil {
 		s.manager.Refresh()
 	}
+}
+
+func (s *NetworkService) PreviewSync(ctx context.Context, id string) (string, error) {
+	if s.err != nil {
+		return "", s.err
+	}
+	ch, err := s.manager.PreviewChannel(id)
+	if err != nil {
+		return "", err
+	}
+	p, err := s.sync.Preview(ctx, ch)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(p)
+	return string(data), err
+}
+
+func (s *NetworkService) SyncPreviewCurrent(ctx context.Context, id, local, remote string) (bool, error) {
+	if s.err != nil {
+		return false, s.err
+	}
+	ch, err := s.manager.PreviewChannel(id)
+	if err != nil {
+		return false, err
+	}
+	return s.sync.Current(ctx, ch, local, remote)
 }

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
-import { state, error, api, run } from './devices'
+import { state, error, api, run, syncDevice } from './devices'
 const name = ref(''), port = ref(0), publicAccess = ref(false)
 const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
@@ -52,6 +52,7 @@ async function remove(id) {
         <div class="row">
           <span>{{ peer.Name }}<small>{{ peer.Public || peer.Address || '来自远程连接' }}</small></span>
           <b :class="{up:state.online[id]}">{{ state.online[id]?'已连接':'离线' }}</b>
+          <button v-if="state.preview?.[id]" @click="syncDevice = id">同步预览</button>
           <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">

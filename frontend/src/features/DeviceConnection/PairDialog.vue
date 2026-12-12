@@ -1,4 +1,5 @@
 <script setup>
+import SyncPreview from './SyncPreview.vue'
 import { computed, onMounted, onUnmounted } from 'vue'
 import { api, notice, poll, run, state } from './devices'
 const request = computed(() => state.value.pending)
@@ -14,6 +15,7 @@ function decide(yes) {
 }
 </script>
 <template>
+  <SyncPreview />
   <Teleport to="body">
     <div v-if="request" class="pair-mask">
       <div role="dialog" aria-modal="true" aria-label="确认设备配对" class="pair-box">

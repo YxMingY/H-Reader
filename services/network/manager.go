@@ -29,6 +29,7 @@ type pairing struct {
 }
 
 type link struct {
+	rpc    *Channel
 	rank   int
 	cancel context.CancelFunc
 }
@@ -56,11 +57,15 @@ type Manager struct {
 	slots           chan struct{}
 	public          atomic.Bool
 	pairTimeout     time.Duration
+	handler         Handler
+	paired          *pairPrompt
 }
 
-func Start(path string) (*Manager, error) { return start(path, true, 60*time.Second) }
+func Start(path string, handler Handler) (*Manager, error) {
+	return start(path, true, 60*time.Second, handler)
+}
 
-func start(path string, discover bool, timeout time.Duration) (*Manager, error) {
+func start(path string, discover bool, timeout time.Duration, handlers ...Handler) (*Manager, error) {
 	s, cert, err := load(path)
 	if err != nil {
 		return nil, err
@@ -72,6 +77,9 @@ func start(path string, discover bool, timeout time.Duration) (*Manager, error) 
 		online: map[string]*link{}, seen: map[string]time.Time{}, nearby: map[string]string{},
 		busy: map[string]bool{}, probes: map[string]time.Time{}, last: map[string]time.Time{}, pairTimeout: timeout,
 		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
+	}
+	if len(handlers) > 0 {
+		m.handler = handlers[0]
 	}
 	m.public.Store(s.Public)
 	m.Lock()
@@ -113,12 +121,15 @@ func (m *Manager) Status() string {
 	m.Lock()
 	defer m.Unlock()
 	online := map[string]bool{}
-	for id := range m.online {
+	capable := map[string]bool{}
+	for id, link := range m.online {
+		capable[id] = link.rpc != nil
 		online[id] = true
 	}
 	b, _ := json.Marshal(map[string]any{
 		"name": m.cfg.Name, "port": m.port, "public": m.cfg.Public,
 		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
+		"preview": capable, "paired": m.paired,
 		"notice": m.notice, "serial": m.serial, "warning": m.warning,
 	})
 	return string(b)

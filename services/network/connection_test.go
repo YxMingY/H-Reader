@@ -1,7 +1,10 @@
 package network
 
 import (
+	"bytes"
+	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,7 +18,7 @@ import (
 	"hreader/services/storage"
 )
 
-func instance(t *testing.T, path string) *Manager {
+func instance(t *testing.T, path string, handlers ...Handler) *Manager {
 	t.Helper()
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "identity.json")
@@ -30,7 +33,7 @@ func instance(t *testing.T, path string) *Manager {
 			t.Fatal(err)
 		}
 	}
-	m, err := start(path, false, 60*time.Second)
+	m, err := start(path, false, 60*time.Second, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,5 +279,122 @@ func TestRemotePairAndVerifiedNearby(t *testing.T) {
 	defer b.Unlock()
 	if b.owner(wrong, "") != "" {
 		t.Fatal("associated a same-name device with the wrong identity")
+	}
+}
+
+func TestAuthenticatedPreviewChannel(t *testing.T) {
+	cancelled := make(chan struct{}, 1)
+	started := make(chan struct{}, 1)
+	handler := func(ctx context.Context, _ []byte, method string, body json.RawMessage) (any, error) {
+		if method == "wait" {
+			started <- struct{}{}
+			<-ctx.Done()
+			cancelled <- struct{}{}
+			return nil, ctx.Err()
+		}
+		return body, nil
+	}
+	a, b := instance(t, "", handler), instance(t, "", handler)
+	if _, err := a.PreviewChannel(b.id); err == nil {
+		t.Fatal("preview before pairing")
+	}
+	if err := a.ConnectManual("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if err := a.Decide(x.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decide(y.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	await(t, b, func() bool { return b.online[a.id] != nil })
+	left, err := a.PreviewChannel(b.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := b.PreviewChannel(a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(left.KeyDigestSecret(), right.KeyDigestSecret()) {
+		t.Fatal("connection secrets differ")
+	}
+	a.Lock()
+	hasPrompt := a.paired != nil && a.paired.ID == b.id
+	a.Unlock()
+	b.Lock()
+	remotePrompt := b.paired != nil
+	b.Unlock()
+	if !hasPrompt || remotePrompt {
+		t.Fatal("preview prompt must only appear on initiator")
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	results := make(chan error, 2)
+	value := string(bytes.Repeat([]byte("a"), chunkSize*2))
+	for _, ch := range []*Channel{left, right} {
+		go func() {
+			var reply string
+			err := ch.Call(ctx, "echo", value, &reply)
+			if err == nil && reply != value {
+				err = errors.New("chunked reply mismatch")
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	type claim struct {
+		end func()
+		err error
+	}
+	claims := make(chan claim, 2)
+	for _, ch := range []*Channel{left, right} {
+		go func() {
+			end, err := ch.BeginComparison(ctx)
+			claims <- claim{end, err}
+		}()
+	}
+	first, second := <-claims, <-claims
+	if (first.err == nil) == (second.err == nil) {
+		t.Fatalf("expected one preview reservation, got %v and %v", first.err, second.err)
+	}
+	if first.end != nil {
+		first.end()
+	}
+	if second.end != nil {
+		second.end()
+	}
+	end, err := right.BeginComparison(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end()
+	request, cancel := context.WithCancel(ctx)
+	go func() { var reply bool; results <- left.Call(request, "wait", nil, &reply) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	if err := <-results; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancelled:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := a.Update(b.id, "", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PreviewChannel(b.id); err == nil {
+		t.Fatal("preview after revocation")
 	}
 }

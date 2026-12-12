@@ -44,6 +44,14 @@ export function Decide(token, yes) {
 }
 
 /**
+ * @param {string} id
+ * @returns {$CancellablePromise<string>}
+ */
+export function PreviewSync(id) {
+    return $Call.ByID(2265058142, id);
+}
+
+/**
  * @returns {$CancellablePromise<void>}
  */
 export function Refresh() {
@@ -55,6 +63,16 @@ export function Refresh() {
  */
 export function Status() {
     return $Call.ByID(3323858241);
+}
+
+/**
+ * @param {string} id
+ * @param {string} local
+ * @param {string} remote
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function SyncPreviewCurrent(id, local, remote) {
+    return $Call.ByID(2956034129, id, local, remote);
 }
 
 /**
