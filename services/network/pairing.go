@@ -1,0 +1,242 @@
+package network
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+type hello struct {
+	Name       string
+	Port       int
+	Trusted    bool
+	PublicDial bool
+}
+
+func (m *Manager) reject() {
+	if p := m.pending; p != nil {
+		select {
+		case p.decision <- false:
+		default:
+		}
+		m.pending = nil
+	}
+}
+
+func (m *Manager) Decide(token string, yes bool) error {
+	m.Lock()
+	defer m.Unlock()
+	p := m.pending
+	if p == nil || token != p.Token || time.Now().UnixMilli() >= p.Expires {
+		return errors.New("配对已结束")
+	}
+	if !yes {
+		m.reject()
+	} else if !p.Confirmed {
+		p.Confirmed = true
+		p.decision <- true
+	}
+	return nil
+}
+
+func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pair bool, a, host string) {
+	defer c.CloseNow()
+	c.SetReadLimit(2048)
+	ctx, cancel := context.WithCancel(m.ctx)
+	defer cancel()
+	handshake, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	id := fingerprint(state.PeerCertificates[0])
+	if id == m.id {
+		return
+	}
+	m.Lock()
+	saved, known := m.cfg.Peers[id]
+	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && a == saved.Public}
+	m.Unlock()
+	var other hello
+	if wsjson.Write(handshake, c, me) != nil || wsjson.Read(handshake, c, &other) != nil || !validName(other.Name) || other.Port < 1 || other.Port > 65535 {
+		return
+	}
+	if !out {
+		a = net.JoinHostPort(host, strconv.Itoa(other.Port))
+	}
+	if !known || !other.Trusted {
+		if !pair {
+			if known {
+				m.Lock()
+				if current, stillKnown := m.cfg.Peers[id]; stillKnown && current == saved && m.pending == nil {
+					if err := m.savePeer(id, Peer{}); err != nil {
+						m.notify(err.Error())
+					} else {
+						m.notify(other.Name + " 已解除配对，请重新配对")
+					}
+				}
+				m.Unlock()
+			}
+			return
+		}
+		if !m.confirm(ctx, c, state, id, other.Name, a) {
+			return
+		}
+	}
+	m.Lock()
+	p, ok := m.cfg.Peers[id]
+	if !ok || m.ctx.Err() != nil || !pair && out && p.Public != saved.Public {
+		m.Unlock()
+		return
+	}
+	// Learn changed LAN ports and display names only from an authenticated peer.
+	learnAddress := !out && local(net.ParseIP(host)) && m.owner(a, id) == ""
+	if p.Name != other.Name || (learnAddress && p.Address != a) {
+		p.Name = other.Name
+		if learnAddress {
+			p.Address = a
+		}
+		if err := m.savePeer(id, p); err != nil {
+			m.notify(err.Error())
+			m.Unlock()
+			return
+		}
+	}
+	// Both ends rank the same physical socket first.
+	rank := 0
+	if out == (m.id < id) {
+		rank++
+	}
+	if me.PublicDial || (!out && other.PublicDial) {
+		rank += 2
+	}
+	l := &link{rank: rank, cancel: cancel}
+	if old := m.online[id]; old != nil {
+		if old.rank >= l.rank {
+			m.Unlock()
+			return
+		}
+		old.cancel()
+	}
+	m.online[id] = l
+	if time.Since(m.last[id]) > 8*time.Second {
+		m.notify("已连接到" + p.Name)
+		m.last[id] = time.Now()
+	}
+	m.Unlock()
+	defer func() {
+		m.Lock()
+		if m.online[id] == l {
+			delete(m.online, id)
+		}
+		m.Unlock()
+	}()
+	// Keep reading control frames. Stage 3 accepts no application payload.
+	closed := c.CloseRead(ctx)
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-closed.Done():
+			return
+		case <-tick.C:
+			ping, done := context.WithTimeout(ctx, 2*time.Second)
+			err := c.Ping(ping)
+			done()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.ConnectionState, id, name, a string) bool {
+	// TLS 1.3 exporter binds the code to the handshake and both authenticated keys.
+	ids := []string{m.id, id}
+	slices.Sort(ids)
+	raw, err := state.ExportKeyingMaterial("hreader pairing v1", []byte(ids[0]+ids[1]), 8)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(parent, m.pairTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	p := &pairing{ID: id, Name: name, Code: fmt.Sprintf("%06d", binary.BigEndian.Uint64(raw)%1000000), Token: fmt.Sprintf("%x", randBytes(16)), Expires: deadline.UnixMilli(), decision: make(chan bool, 1)}
+	m.Lock()
+	if m.pending != nil || m.owner(a, id) != "" {
+		m.Unlock()
+		return false
+	}
+	m.pending = p
+	m.Unlock()
+	defer func() {
+		m.Lock()
+		if m.pending == p {
+			m.pending = nil
+			m.notify("配对已取消或超时")
+		}
+		m.Unlock()
+	}()
+	// Keep reading after the peer's confirmation so a disconnect immediately
+	// dismisses the dialog, even while the local user is still deciding.
+	remote := make(chan bool, 2)
+	go func() {
+		var yes bool
+		if wsjson.Read(ctx, c, &yes) != nil || !yes {
+			remote <- false
+			return
+		}
+		remote <- true
+		var ready string
+		remote <- (wsjson.Read(ctx, c, &ready) == nil && ready == "ready")
+	}()
+	localOK, remoteOK, ready := false, false, false
+	for !localOK || !remoteOK || !ready {
+		select {
+		case <-ctx.Done():
+			return false
+		case yes := <-p.decision:
+			if !yes || wsjson.Write(ctx, c, true) != nil {
+				return false
+			}
+			localOK = true
+		case yes := <-remote:
+			if !yes {
+				return false
+			}
+			if remoteOK {
+				ready = true
+			} else {
+				remoteOK = true
+			}
+		}
+		if localOK && remoteOK && !ready {
+			if wsjson.Write(ctx, c, "ready") != nil {
+				return false
+			}
+		}
+	}
+	m.Lock()
+	defer m.Unlock()
+	if m.pending != p || ctx.Err() != nil || m.owner(a, id) != "" {
+		return false
+	}
+	peer := m.cfg.Peers[id]
+	peer.Name = name
+	peer.Address = a
+	if err = m.savePeer(id, peer); err != nil {
+		m.pending = nil
+		m.notify(err.Error())
+		return false
+	}
+	m.pending = nil
+	return true
+}
+
+var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")

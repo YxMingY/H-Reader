@@ -1,6 +1,7 @@
 <template>
   <div class="app-container">
     <ExportStatus />
+    <PairDialog />
     <!-- 顶部栏：现代简洁风格 -->
     <header class="header" :class="{ 'mac-header': isMac, 'mac-fullscreen': isMacFullscreen, 'reader-header': view === 'reader' }">
       <div class="header-left">
@@ -190,6 +191,7 @@ import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
 import { pdfReadingMode } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';
+import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
 import SettingsMenu from './features/SettingsMenu.vue';
 import ToastConfirm from './components/ToastConfirm.vue';

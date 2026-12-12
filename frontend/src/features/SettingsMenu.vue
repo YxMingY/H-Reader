@@ -11,6 +11,7 @@
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'general'" @click="section = 'general'">通用</button>
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'ai'" @click="section = 'ai'">AI 配置</button>
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'data'" @click="section = 'data'">数据管理</button>
+          <button type="button" :disabled="importBusy" :aria-pressed="section === 'devices'" @click="section = 'devices'">设备连接</button>
         </nav>
 
         <section v-if="section === 'general'" class="settings-section">
@@ -22,6 +23,7 @@
           </select>
         </section>
 
+        <DevicePanel v-else-if="section === 'devices'" />
         <section v-else-if="section === 'data'" class="settings-section">
           <h4>导出备份</h4>
           <p class="settings-hint">将全部书籍的阅读记录、笔记、聊天、图片和 AI 阅读模式保存为 .hreader 文件。备份不包含 PDF 原文件和书库路径。</p>
@@ -163,6 +165,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
+import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';

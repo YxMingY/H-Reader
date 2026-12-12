@@ -1,0 +1,194 @@
+package network
+
+import (
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"hreader/services/storage"
+)
+
+func instance(t *testing.T, path string) *Manager {
+	t.Helper()
+	if path == "" {
+		path = filepath.Join(t.TempDir(), "identity.json")
+	}
+	m, err := start(path, false, 60*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	if m.port == 0 {
+		t.Fatal(m.Status())
+	}
+	return m
+}
+
+func await(t *testing.T, m *Manager, f func() bool) {
+	t.Helper()
+	until := time.Now().Add(7 * time.Second)
+	for time.Now().Before(until) {
+		m.Lock()
+		ok := f()
+		m.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal(m.Status())
+}
+
+func pending(t *testing.T, m *Manager) pairing {
+	t.Helper()
+	await(t, m, func() bool { return m.pending != nil })
+	m.Lock()
+	defer m.Unlock()
+	return *m.pending
+}
+
+func TestPairReconnectRevoke(t *testing.T) {
+	a, b := instance(t, ""), instance(t, "")
+	if err := a.Connect("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if x.Code != y.Code || len(x.Code) != 6 {
+		t.Fatal("code mismatch")
+	}
+	a.Decide(x.Token, true)
+	b.Decide(y.Token, false)
+	await(t, a, func() bool { return a.pending == nil && len(a.cfg.Peers) == 0 })
+	if err := a.Connect("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y = pending(t, a), pending(t, b)
+	if a.Decide("stale", true) == nil {
+		t.Fatal("accepted stale decision")
+	}
+	a.Decide(x.Token, true)
+	b.Decide(y.Token, true)
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	await(t, b, func() bool { return b.online[a.id] != nil })
+	// Cross-dials must converge on the same direction on both sides.
+	results := make(chan error, 2)
+	go func() { results <- a.dial(fmt.Sprintf("127.0.0.1:%d", b.port), b.id, false) }()
+	go func() { results <- b.dial(fmt.Sprintf("127.0.0.1:%d", a.port), a.id, false) }()
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	await(t, a, func() bool { return len(a.online) == 1 && a.online[b.id].rank == 1 })
+	await(t, b, func() bool { return len(b.online) == 1 && b.online[a.id].rank == 1 })
+	b.Close()
+	await(t, a, func() bool { return len(a.online) == 0 })
+	c := instance(t, b.path)
+	if c.id != b.id {
+		t.Fatal("identity changed")
+	}
+	await(t, c, func() bool { return c.online[a.id] != nil })
+	d := instance(t, "")
+	if err := a.dial(fmt.Sprintf("127.0.0.1:%d", d.port), b.id, false); !errors.Is(err, mismatch) {
+		t.Fatal(err)
+	}
+	if err := a.Update(c.id, "", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, c, func() bool { return len(c.online) == 0 })
+	if err := c.dial(fmt.Sprintf("127.0.0.1:%d", a.port), a.id, false); err != nil {
+		t.Fatal(err)
+	}
+	await(t, c, func() bool { return len(c.cfg.Peers) == 0 })
+	await(t, a, func() bool { return a.pending == nil && len(a.online) == 0 && len(a.cfg.Peers) == 0 })
+}
+
+func TestMulticast(t *testing.T) {
+	if os.Getenv("HREADER_MDNS_TEST") == "" {
+		t.Skip("requires multicast on a private network")
+	}
+	a, b := instance(t, ""), instance(t, "")
+	go a.discover()
+	go b.discover()
+	await(t, a, func() bool { return slices.Contains(slices.Collect(maps.Values(a.nearby)), b.cfg.Name) })
+	await(t, b, func() bool { return slices.Contains(slices.Collect(maps.Values(b.nearby)), a.cfg.Name) })
+}
+
+func TestTimeout(t *testing.T) {
+	a, err := start(filepath.Join(t.TempDir(), "local.json"), false, 500*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b := instance(t, "")
+	if err = a.Connect("localhost", b.port); err != nil {
+		t.Fatal(err)
+	}
+	p := pending(t, b)
+	if err = b.Decide(p.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, b, func() bool { return b.pending == nil && len(b.cfg.Peers) == 0 })
+	await(t, a, func() bool { return a.pending == nil && len(a.cfg.Peers) == 0 })
+}
+
+func TestPublicFirstThenFallback(t *testing.T) {
+	// Hold the TLS handshake at a synthetic public endpoint. LAN must wait.
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	path := filepath.Join(t.TempDir(), "local.json")
+	cfg, cert, err := load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(cert.Certificate[0])
+	b := instance(t, "")
+	b.Lock()
+	err = b.savePeer(fingerprint(leaf), Peer{Name: cfg.Name, Address: "127.0.0.1:1"})
+	b.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Peers[b.id] = Peer{Name: b.cfg.Name, Address: fmt.Sprintf("[::1]:%d", b.port), Public: ln.Addr().String()}
+	if err = storage.WriteJSON(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	ln.SetDeadline(time.Now().Add(2 * time.Second))
+	a := instance(t, path)
+	first, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Lock()
+	online := len(a.online)
+	a.Unlock()
+	first.Close()
+	if online != 0 {
+		t.Fatal("LAN connected before public attempt finished")
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	await(t, b, func() bool { return b.online[a.id] != nil })
+}
+
+func TestAddress(t *testing.T) {
+	for _, s := range []string{"::1", "[::1]", "localhost", "192.168.1.2"} {
+		if _, err := address(s, 1234); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []string{"", "http://host", "abc:12", "host/path", "a@host"} {
+		if _, err := address(s, 1234); err == nil {
+			t.Fatalf("accepted %q", s)
+		}
+	}
+}

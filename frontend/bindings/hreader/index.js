@@ -6,11 +6,13 @@ import * as ExportService from "./exportservice.js";
 import * as GreetService from "./greetservice.js";
 import * as ImportService from "./importservice.js";
 import * as MigrationService from "./migrationservice.js";
+import * as NetworkService from "./networkservice.js";
 export {
     ExportService,
     GreetService,
     ImportService,
-    MigrationService
+    MigrationService,
+    NetworkService
 };
 
 export {

@@ -23,6 +23,10 @@ func init() {
 }
 
 func main() {
+	devices := newNetworkService()
+	if devices.manager != nil {
+		defer devices.manager.Close()
+	}
 	chats := &chat.ChatService{}
 	migration := newMigrationService(chats)
 	defer database.Close()
@@ -35,6 +39,7 @@ func main() {
 		Description: "A H File Reader",
 		Services: []application.Service{
 			application.NewService(&GreetService{}),
+			application.NewService(devices),
 			application.NewService(&config.PreferenceService{}),
 			application.NewService(&book.BookService{}),
 			application.NewService(&book.AnnotationService{}),

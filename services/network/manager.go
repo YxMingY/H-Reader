@@ -1,0 +1,300 @@
+package network
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+
+	"github.com/coder/websocket"
+	"hreader/services/storage"
+)
+
+type pairing struct {
+	ID, Name, Code, Token string
+	Expires               int64
+	Confirmed             bool
+	decision              chan bool
+}
+
+type link struct {
+	rank   int
+	cancel context.CancelFunc
+}
+
+type Manager struct {
+	sync.Mutex
+	ctx             context.Context
+	cancel          context.CancelFunc
+	path, id        string
+	cfg             settings
+	cert            tls.Certificate
+	server          *http.Server
+	port            int
+	pending         *pairing
+	online          map[string]*link
+	nearby          map[string]string
+	seen            map[string]time.Time
+	busy            map[string]bool
+	notice, warning string
+	serial          uint64
+	last            map[string]time.Time
+	refresh         chan struct{}
+	wake            chan struct{}
+	slots           chan struct{}
+	public          atomic.Bool
+	pairTimeout     time.Duration
+}
+
+func Start(path string) (*Manager, error) { return start(path, true, 60*time.Second) }
+
+func start(path string, discover bool, timeout time.Duration) (*Manager, error) {
+	s, cert, err := load(path)
+	if err != nil {
+		return nil, err
+	}
+	leaf, _ := x509.ParseCertificate(cert.Certificate[0])
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{
+		ctx: ctx, cancel: cancel, path: path, cfg: s, cert: cert, id: fingerprint(leaf),
+		online: map[string]*link{}, seen: map[string]time.Time{}, nearby: map[string]string{},
+		busy: map[string]bool{}, last: map[string]time.Time{}, pairTimeout: timeout,
+		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
+	}
+	m.public.Store(s.Public)
+	m.Lock()
+	if err = m.listen(s.Port); err != nil {
+		m.notify(err.Error())
+	} else if s.Port == 0 {
+		m.cfg.Port = m.port
+		if err = storage.WriteJSON(path, m.cfg); err != nil {
+			m.server.Close()
+			m.Unlock()
+			cancel()
+			return nil, err
+		}
+	}
+	m.Unlock()
+	if discover {
+		go m.discover()
+	}
+	go m.reconnect()
+	return m, nil
+}
+
+func (m *Manager) Close() {
+	m.cancel()
+	m.Lock()
+	defer m.Unlock()
+	if m.server != nil {
+		m.server.Close()
+	}
+	for _, l := range m.online {
+		l.cancel()
+	}
+}
+
+func (m *Manager) notify(msg string) { m.notice = msg; m.serial++ }
+
+func (m *Manager) Status() string {
+	m.Lock()
+	defer m.Unlock()
+	online := map[string]bool{}
+	for id := range m.online {
+		online[id] = true
+	}
+	b, _ := json.Marshal(map[string]any{
+		"name": m.cfg.Name, "port": m.port, "public": m.cfg.Public,
+		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
+		"notice": m.notice, "serial": m.serial, "warning": m.warning,
+	})
+	return string(b)
+}
+
+func validName(s string) bool {
+	return len(s) > 0 && len(s) <= 60 && !strings.ContainsAny(s, ".\\") && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+func (m *Manager) Configure(name string, port int, public bool) error {
+	m.Lock()
+	defer m.Unlock()
+	name = strings.TrimSpace(name)
+	if !validName(name) || port < 1 || port > 65535 {
+		return errors.New("请检查设备名（不含点或反斜杠，最多 60 字节）和端口")
+	}
+	prev := m.cfg
+	if m.port != port {
+		if err := m.listen(port); err != nil {
+			return err
+		}
+	}
+	m.cfg.Name, m.cfg.Port, m.cfg.Public = name, port, public
+	if err := storage.WriteJSON(m.path, m.cfg); err != nil {
+		m.cfg = prev
+		if prev.Port != port {
+			_ = m.listen(prev.Port)
+		}
+		return err
+	}
+	m.public.Store(public)
+	if prev.Public && !public || prev.Port != port || prev.Name != name {
+		for _, l := range m.online {
+			l.cancel()
+		}
+		m.reject()
+	}
+	m.Refresh()
+	return nil
+}
+
+func (m *Manager) Refresh() {
+	select {
+	case m.refresh <- struct{}{}:
+	default:
+	}
+}
+
+func address(host string, port int) (string, error) {
+	host = strings.TrimSpace(host)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	if host == "" || port < 1 || port > 65535 || strings.ContainsAny(host, " /?#@%\\") || strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		return "", errors.New("地址或端口无效")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+func (m *Manager) savePeer(id string, p Peer) error {
+	next := m.cfg
+	next.Peers = maps.Clone(next.Peers)
+	if p.Name == "" {
+		delete(next.Peers, id)
+	} else {
+		next.Peers[id] = p
+	}
+	if err := storage.WriteJSON(m.path, next); err != nil {
+		return err
+	}
+	m.cfg = next
+	return nil
+}
+
+func (m *Manager) Update(id, host string, port int, remove bool) error {
+	m.Lock()
+	defer m.Unlock()
+	p, ok := m.cfg.Peers[id]
+	if !ok {
+		return errors.New("设备未配对")
+	}
+	if remove {
+		p = Peer{}
+	} else if host == "" {
+		p.Public = ""
+	} else {
+		a, err := address(host, port)
+		if err != nil {
+			return err
+		}
+		if m.owner(a, id) != "" {
+			return errors.New("地址已绑定其他设备")
+		}
+		p.Public = a
+	}
+	if err := m.savePeer(id, p); err != nil {
+		return err
+	}
+	if l := m.online[id]; l != nil {
+		l.cancel()
+		delete(m.online, id)
+	}
+	if m.pending != nil && m.pending.ID == id {
+		m.reject()
+	}
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (m *Manager) owner(a, except string) string {
+	for id, p := range m.cfg.Peers {
+		if id != except && (strings.EqualFold(p.Address, a) || strings.EqualFold(p.Public, a)) {
+			return id
+		}
+	}
+	return ""
+}
+
+func (m *Manager) listen(port int) error {
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(m.accept), ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192, TLSConfig: &tls.Config{Certificates: []tls.Certificate{m.cert}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert, NextProtos: []string{"http/1.1"}}}
+	if m.server != nil {
+		m.server.Close()
+	}
+	m.server = srv
+	m.port = ln.Addr().(*net.TCPAddr).Port
+	go srv.Serve(tls.NewListener(&filteredListener{ln, &m.public}, srv.TLSConfig))
+	return nil
+}
+
+func local(ip net.IP) bool { return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() }
+
+const route = "/sync/v1/connect"
+
+func (m *Manager) accept(w http.ResponseWriter, r *http.Request) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	m.Lock()
+	allowed := m.cfg.Public || local(net.ParseIP(host))
+	m.Unlock()
+	if !allowed || r.URL.Path != route || r.Header.Get("Origin") != "" {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case m.slots <- struct{}{}:
+	default:
+		http.Error(w, "busy", 503)
+		return
+	}
+	defer func() { <-m.slots }()
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	m.session(c, r.TLS, false, r.URL.Query().Get("pair") == "1", "", host)
+}
+
+// Drop non-local connections before TLS unless the user enabled public access.
+type filteredListener struct {
+	net.Listener
+	public *atomic.Bool
+}
+
+func (l *filteredListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if l.public.Load() || local(c.RemoteAddr().(*net.TCPAddr).IP) {
+			return c, nil
+		}
+		c.Close()
+	}
+}
