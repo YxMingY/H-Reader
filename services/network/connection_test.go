@@ -20,6 +20,16 @@ func instance(t *testing.T, path string) *Manager {
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "identity.json")
 	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		cfg, _, err := load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Port = 0
+		if err := storage.WriteJSON(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	m, err := start(path, false, 60*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +132,9 @@ func TestMulticast(t *testing.T) {
 }
 
 func TestTimeout(t *testing.T) {
-	a, err := start(filepath.Join(t.TempDir(), "local.json"), false, 500*time.Millisecond)
+	a := instance(t, "")
+	a.pairTimeout = 500 * time.Millisecond
+	var err error
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +171,7 @@ func TestPublicFirstThenFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Port = 0
 	cfg.Peers[b.id] = Peer{Name: b.cfg.Name, Address: fmt.Sprintf("[::1]:%d", b.port), Public: ln.Addr().String()}
 	if err = storage.WriteJSON(path, cfg); err != nil {
 		t.Fatal(err)
@@ -190,5 +203,78 @@ func TestAddress(t *testing.T) {
 		if _, err := address(s, 1234); err == nil {
 			t.Fatalf("accepted %q", s)
 		}
+	}
+}
+
+func TestManualAddressSavedAndReconnects(t *testing.T) {
+	a, b := instance(t, ""), instance(t, "")
+	if err := a.Connect("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if err := a.Decide(x.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decide(y.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	if err := a.ConnectManual("localhost", b.port); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("localhost:%d", b.port)
+	await(t, a, func() bool {
+		return a.cfg.Peers[b.id].Public == want && a.online[b.id] != nil && a.online[b.id].rank >= 2
+	})
+	path := a.path
+	a.Close()
+	await(t, b, func() bool { return b.online[a.id] == nil })
+	c := instance(t, path)
+	await(t, c, func() bool {
+		return c.online[b.id] != nil && c.online[b.id].rank >= 2 && c.notice == "已连接到"+b.cfg.Name
+	})
+}
+
+func TestNewIdentityDefaultPort(t *testing.T) {
+	cfg, _, err := load(filepath.Join(t.TempDir(), "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Port != 19132 {
+		t.Fatalf("default port = %d", cfg.Port)
+	}
+}
+
+func TestRemotePairAndVerifiedNearby(t *testing.T) {
+	a, b, other := instance(t, ""), instance(t, ""), instance(t, "")
+	if err := a.ConnectManual("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if err := a.Decide(x.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decide(y.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, b, func() bool { return b.online[a.id] != nil })
+	a.Lock()
+	name := a.cfg.Name
+	a.Unlock()
+	b.Lock()
+	if got := b.cfg.Peers[a.id].Address; got != "" {
+		b.Unlock()
+		t.Fatalf("remote source stored as peer address: %s", got)
+	}
+	wrong := fmt.Sprintf("127.0.0.1:%d", other.port)
+	correct := fmt.Sprintf("127.0.0.1:%d", a.port)
+	b.nearby[wrong] = name
+	b.nearby[correct] = name
+	b.Unlock()
+	await(t, b, func() bool { return b.cfg.Peers[a.id].Address == correct })
+	b.Lock()
+	defer b.Unlock()
+	if b.owner(wrong, "") != "" {
+		t.Fatal("associated a same-name device with the wrong identity")
 	}
 }

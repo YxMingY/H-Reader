@@ -22,7 +22,22 @@ func (m *Manager) Connect(host string, port int) error {
 	return m.dial(a, id, true)
 }
 
+func (m *Manager) ConnectManual(host string, port int) error {
+	a, err := address(host, port)
+	if err != nil {
+		return err
+	}
+	m.Lock()
+	id := m.owner(a, "")
+	m.Unlock()
+	return m.dialMode(a, id, true, true)
+}
+
 func (m *Manager) dial(a, id string, pair bool) error {
+	return m.dialMode(a, id, pair, false)
+}
+
+func (m *Manager) dialMode(a, id string, pair, manual bool) error {
 	ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
 	defer cancel()
 	// Self-signed identities are pinned by SPKI. Unknown keys require manual SAS confirmation.
@@ -45,7 +60,7 @@ func (m *Manager) dial(a, id string, pair bool) error {
 	if err != nil {
 		return err
 	}
-	go m.session(c, r.TLS, true, pair, a, "")
+	go m.session(c, r.TLS, true, pair, manual, a, "")
 	return nil
 }
 
@@ -55,7 +70,7 @@ func (m *Manager) reconnect() {
 	for {
 		m.Lock()
 		for id, p := range m.cfg.Peers {
-			if m.online[id] != nil || m.busy[id] || m.pending != nil {
+			if m.busy[id] || m.pending != nil || m.online[id] != nil && (p.Public == "" || m.online[id].rank >= 2) {
 				continue
 			}
 			m.busy[id] = true

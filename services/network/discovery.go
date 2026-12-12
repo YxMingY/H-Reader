@@ -2,6 +2,8 @@ package network
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -195,4 +197,71 @@ func (m *Manager) join(ctx context.Context, iface *net.Interface, n *net.IPNet, 
 		}
 	}()
 	return nil
+}
+
+// Verify discovery candidates against saved certificate identities before associating addresses.
+func (m *Manager) verifyNearby() {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		m.Lock()
+		for id, peer := range m.cfg.Peers {
+			for addr, name := range m.nearby {
+				key := id + "|" + addr
+				if name != peer.Name || addr == peer.Address || time.Since(m.probes[key]) < 30*time.Second {
+					continue
+				}
+				select {
+				case m.slots <- struct{}{}:
+					m.probes[key] = time.Now()
+					go m.verifyNearbyAddress(id, name, addr)
+				default:
+				}
+			}
+		}
+		for key, last := range m.probes {
+			if time.Since(last) > time.Minute {
+				delete(m.probes, key)
+			}
+		}
+		m.Unlock()
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Manager) verifyNearbyAddress(id, name, addr string) {
+	defer func() { <-m.slots }()
+	ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
+	defer cancel()
+	dialer := tls.Dialer{Config: &tls.Config{
+		Certificates: []tls.Certificate{m.cert}, MinVersion: tls.VersionTLS13,
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 || fingerprint(state.PeerCertificates[0]) != id {
+				return errors.New("device identity mismatch")
+			}
+			return nil
+		},
+	}}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return
+	}
+	conn.Close()
+	m.Lock()
+	defer m.Unlock()
+	peer, ok := m.cfg.Peers[id]
+	if !ok || peer.Name != name || m.nearby[addr] != name || m.owner(addr, id) != "" || m.ctx.Err() != nil {
+		return
+	}
+	if peer.Address != addr {
+		peer.Address = addr
+		if err := m.savePeer(id, peer); err != nil {
+			m.notify(err.Error())
+		}
+	}
 }

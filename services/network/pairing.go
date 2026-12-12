@@ -48,7 +48,7 @@ func (m *Manager) Decide(token string, yes bool) error {
 	return nil
 }
 
-func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pair bool, a, host string) {
+func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pair, manual bool, a, host string) {
 	defer c.CloseNow()
 	c.SetReadLimit(2048)
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -61,7 +61,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	}
 	m.Lock()
 	saved, known := m.cfg.Peers[id]
-	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && a == saved.Public}
+	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	m.Unlock()
 	var other hello
 	if wsjson.Write(handshake, c, me) != nil || wsjson.Read(handshake, c, &other) != nil || !validName(other.Name) || other.Port < 1 || other.Port > 65535 {
@@ -85,7 +85,11 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			}
 			return
 		}
-		if !m.confirm(ctx, c, state, id, other.Name, a) {
+		pairAddress := a
+		if !out && other.PublicDial {
+			pairAddress = ""
+		}
+		if !m.confirm(ctx, c, state, id, other.Name, pairAddress) {
 			return
 		}
 	}
@@ -95,8 +99,30 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		m.Unlock()
 		return
 	}
-	// Learn changed LAN ports and display names only from an authenticated peer.
-	learnAddress := !out && local(net.ParseIP(host)) && m.owner(a, id) == ""
+	// Learn addresses and display names only from an authenticated peer.
+	if manual && out {
+		if m.owner(a, id) != "" {
+			m.Unlock()
+			return
+		}
+		if p.Public != a {
+			p.Public = a
+			if err := m.savePeer(id, p); err != nil {
+				m.notify(err.Error())
+				m.Unlock()
+				return
+			}
+		}
+	}
+	if !out && other.PublicDial && p.Address == a {
+		p.Address = ""
+		if err := m.savePeer(id, p); err != nil {
+			m.notify(err.Error())
+			m.Unlock()
+			return
+		}
+	}
+	learnAddress := !out && !other.PublicDial && local(net.ParseIP(host)) && m.owner(a, id) == ""
 	if p.Name != other.Name || (learnAddress && p.Address != a) {
 		p.Name = other.Name
 		if learnAddress {

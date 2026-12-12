@@ -40,6 +40,13 @@ func (s *NetworkService) Connect(host string, port int) error {
 	return s.manager.Connect(host, port)
 }
 
+func (s *NetworkService) ConnectManual(host string, port int) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.manager.ConnectManual(host, port)
+}
+
 func (s *NetworkService) Decide(token string, yes bool) error {
 	if s.err != nil {
 		return s.err

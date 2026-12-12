@@ -47,6 +47,7 @@ type Manager struct {
 	nearby          map[string]string
 	seen            map[string]time.Time
 	busy            map[string]bool
+	probes          map[string]time.Time
 	notice, warning string
 	serial          uint64
 	last            map[string]time.Time
@@ -69,7 +70,7 @@ func start(path string, discover bool, timeout time.Duration) (*Manager, error) 
 	m := &Manager{
 		ctx: ctx, cancel: cancel, path: path, cfg: s, cert: cert, id: fingerprint(leaf),
 		online: map[string]*link{}, seen: map[string]time.Time{}, nearby: map[string]string{},
-		busy: map[string]bool{}, last: map[string]time.Time{}, pairTimeout: timeout,
+		busy: map[string]bool{}, probes: map[string]time.Time{}, last: map[string]time.Time{}, pairTimeout: timeout,
 		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
 	}
 	m.public.Store(s.Public)
@@ -90,6 +91,7 @@ func start(path string, discover bool, timeout time.Duration) (*Manager, error) 
 		go m.discover()
 	}
 	go m.reconnect()
+	go m.verifyNearby()
 	return m, nil
 }
 
@@ -230,6 +232,9 @@ func (m *Manager) Update(id, host string, port int, remove bool) error {
 }
 
 func (m *Manager) owner(a, except string) string {
+	if a == "" {
+		return ""
+	}
 	for id, p := range m.cfg.Peers {
 		if id != except && (strings.EqualFold(p.Address, a) || strings.EqualFold(p.Public, a)) {
 			return id
@@ -277,7 +282,7 @@ func (m *Manager) accept(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	m.session(c, r.TLS, false, r.URL.Query().Get("pair") == "1", "", host)
+	m.session(c, r.TLS, false, r.URL.Query().Get("pair") == "1", false, "", host)
 }
 
 // Drop non-local connections before TLS unless the user enabled public access.

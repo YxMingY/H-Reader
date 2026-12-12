@@ -26,6 +26,15 @@ export function Connect(host, port) {
 }
 
 /**
+ * @param {string} host
+ * @param {number} port
+ * @returns {$CancellablePromise<void>}
+ */
+export function ConnectManual(host, port) {
+    return $Call.ByID(3079106413, host, port);
+}
+
+/**
  * @param {string} token
  * @param {boolean} yes
  * @returns {$CancellablePromise<void>}

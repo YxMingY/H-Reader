@@ -2,7 +2,7 @@
 import { ref, watch, computed } from 'vue'
 import { state, error, api, run } from './devices'
 const name = ref(''), port = ref(0), publicAccess = ref(false)
-const host = ref(''), target = ref(''), editing = ref(''), address = ref(''), remotePort = ref('')
+const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
 watch(() => state.value.name, () => {
   name.value = state.value.name
@@ -15,19 +15,16 @@ function split(addr) {
   const i = addr.lastIndexOf(':')
   return [addr.slice(0,i), Number(addr.slice(i+1))]
 }
-async function connect(h,p) {
+async function connect(h,p,manual = false) {
   connecting.value = true
-  await run(() => api.Connect(h,p))
+  await run(() => manual ? api.ConnectManual(h,p) : api.Connect(h,p))
   connecting.value = false
 }
-function manage(id, peer) {
+function manage(id) {
   editing.value = editing.value === id ? '' : id
-  const [h,p] = split(peer.Public || peer.Address)
-  address.value = peer.Public ? h : ''
-  remotePort.value = p
 }
-async function update(id, remove) {
-  if (await run(() => api.Update(id,address.value.trim(),Number(remotePort.value),remove),remove?'已解除配对':'已保存公网地址')) editing.value = ''
+async function remove(id) {
+  if (await run(() => api.Update(id,'',0,true),'已解除配对')) editing.value = ''
 }
 </script>
 <template>
@@ -53,22 +50,16 @@ async function update(id, remove) {
       <p v-if="!Object.keys(state.peers).length">暂无配对设备</p>
       <div v-for="(peer,id) in state.peers" :key="id">
         <div class="row">
-          <span>{{ peer.Name }}<small>{{ peer.Public || peer.Address }}</small></span>
+          <span>{{ peer.Name }}<small>{{ peer.Public || peer.Address || '来自远程连接' }}</small></span>
           <b :class="{up:state.online[id]}">{{ state.online[id]?'已连接':'离线' }}</b>
-          <button @click="manage(id,peer)">管理</button>
+          <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">
-          <p>优先连接公网地址，留空可清除。</p>
-          <form @submit.prevent="update(id,false)">
-            <input v-model="address" placeholder="公网 IP 或域名" aria-label="公网地址">
-            <input type="number" v-model.number="remotePort" min="1" max="65535" :required="!!address" aria-label="公网端口">
-            <button>保存</button>
-          </form>
-          <button class="danger" @click="update(id,true)">解除配对</button>
+          <button class="danger" @click="remove(id)">解除配对</button>
         </template>
       </div>
       <h4>手动连接</h4>
-      <form @submit.prevent="connect(host,target)">
+      <form @submit.prevent="connect(host,target,true)">
         <input v-model.trim="host" placeholder="IP 地址或域名" required aria-label="IP 地址或域名">
         <input type="number" v-model.number="target" placeholder="端口" min="1" max="65535" required aria-label="目标端口">
         <button :disabled="connecting">{{ connecting?'连接中':'连接' }}</button>

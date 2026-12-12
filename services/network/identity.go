@@ -38,6 +38,7 @@ func load(path string) (settings, tls.Certificate, error) {
 		rand.Read(s.Key)
 		s.Name = fmt.Sprintf("H-Reader-%x", randBytes(3))
 		s.Peers = make(map[string]Peer)
+		s.Port = 19132
 	} else if err != nil {
 		return s, cert, err
 	} else if err = json.Unmarshal(b, &s); err != nil {
