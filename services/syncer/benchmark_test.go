@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"hreader/services/database"
 	"hreader/services/exchange"
 )
 
@@ -13,7 +14,10 @@ func BenchmarkSyntheticPreviewSnapshotReuse(b *testing.B) {
 	state := exchange.NewState()
 	for index := range recordCount {
 		id := fmt.Sprintf("%040x:note-%08d", index+1, index)
-		state.Records[exchange.Key{Entity: "notes", ID: id}] = exchange.Record{Data: fmt.Sprintf(`{"id":"note-%08d","text":"synthetic QA note"}`, index)}
+		state.Records[exchange.Key{Entity: "notes", ID: id}] = exchange.Record{
+			Version: database.Change{ID: fmt.Sprintf("change-%08d", index), Device: "synthetic-device", Operation: "insert", ChangedMS: int64(index + 1)},
+			Data:    fmt.Sprintf(`{"id":"note-%08d","text":"synthetic QA note"}`, index),
+		}
 	}
 	service := New()
 	var coldTotal, hotTotal time.Duration
