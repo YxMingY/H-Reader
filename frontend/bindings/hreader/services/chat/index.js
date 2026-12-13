@@ -8,10 +8,21 @@ export {
 };
 
 export {
+    ACPAgentInput,
+    ACPAgentView,
+    ACPCatalogAgentView,
+    ACPCatalogView,
+    ACPLocalCandidateView,
+    ACPLocalView,
+    ACPSaveAgentInput,
+    ACPSettingsView,
+    ACPTestResult,
     APIProfileInput,
     APIProfileView,
     APISelections,
     APISettingsView,
+    AgentChoice,
+    AgentInfo,
     ChatMessageRecord,
     ChatSessionDetail,
     ChatSessionSummary,

@@ -19,7 +19,7 @@
     <section class="guide-row" aria-labelledby="onboarding-ai">
       <div class="row-copy">
         <h2 id="onboarding-ai">AI 设置</h2>
-        <p>{{ hasApiKey ? '已保存 API Key' : '可稍后配置，阅读 PDF 无需 API Key。' }}</p>
+        <p>{{ hasApiKey ? '已配置 AI 对话' : '可稍后配置内置模型或外部 Agent，阅读 PDF 无需 API Key。' }}</p>
       </div>
       <button class="guide-button" @click="emit('settings-opened')">打开设置</button>
     </section>

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"embed"
-
+	"fmt"
 	"log"
+	"os"
 	"time"
 
+	"hreader/services/acp"
 	"hreader/services/book"
 	"hreader/services/chat"
 	"hreader/services/config"
@@ -23,6 +26,16 @@ func init() {
 }
 
 func main() {
+	// ACP agents launch this executable as a per-session, read-only PDF MCP
+	// server. Handle that before any Wails or GUI initialization.
+	if acp.IsMCPBridgeArgs(os.Args[1:]) {
+		if err := acp.RunMCPBridge(context.Background(), os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	chats := &chat.ChatService{}
 	migration := newMigrationService(chats)
 	defer database.Close()

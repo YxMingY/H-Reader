@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import * as service from '../bindings/hreader/services/config/preferenceservice.js'
 import { Status } from '../bindings/hreader/migrationservice.js'
 import { initializePreferences } from './preferences.js'
+import './features/settings/settings.css'
 
 async function start() {
   const initial = await Status()

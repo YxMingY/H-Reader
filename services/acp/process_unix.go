@@ -1,0 +1,27 @@
+//go:build !windows
+
+package acp
+
+import (
+	"os/exec"
+	"syscall"
+)
+
+type unixProcessGuard struct{}
+
+func newProcessGuard() processGuard { return unixProcessGuard{} }
+
+func (unixProcessGuard) configure(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+func (unixProcessGuard) attach(*exec.Cmd) error { return nil }
+
+func (unixProcessGuard) kill(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		_ = cmd.Process.Kill()
+	}
+}

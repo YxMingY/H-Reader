@@ -28,12 +28,19 @@
             <SettingsMenu
               v-model:open="settingsOpen"
               :settings="apiSettings"
+              :acp-settings="acpSettings"
               :loading="settingsLoading"
               :saving="settingsSaving"
               :error="settingsError"
               :save-profile="saveApiProfile"
               :before-import="beforeImport"
               :after-import="afterImport"
+              :save-acp-agent="saveAcpAgent"
+              :remove-acp-agent="removeAcpAgent"
+              :install-acp-agent="installAcpAgent"
+              :update-acp-agent="updateAcpAgent"
+              :connect-local-acp-agent="connectLocalAcpAgent"
+              :set-default-acp-agent="setDefaultAcpAgent"
               @save-selections="saveApiSelections"
             />
           </div>
@@ -130,7 +137,7 @@
       <main class="main-content content-pane">
         <Bookshelf 
           v-show="view === 'library'" 
-          :has-api-key="hasAnyApiKey"
+          :has-api-key="hasAiProvider"
           @select="openBook" 
           @settings-opened="toggleSettings"
         />
@@ -163,6 +170,7 @@
           :book-key="chatScopeKey"
           :reader-ref="readerRef"
           :api-settings="apiSettings"
+          :acp-settings="acpSettings"
           :saving-api-settings="settingsSaving"
           :save-sidebar-model="saveSidebarModel"
         />
@@ -261,15 +269,22 @@ const imagePreviewRef = ref(null);
  */
 const {
   apiSettings,
+  acpSettings,
   settingsOpen,
   settingsLoading,
   settingsSaving,
   settingsError,
-  loadApiSettings,
+  loadSettings,
   toggleSettings,
   saveApiProfile,
   saveApiSelections,
   saveSidebarModel,
+  saveAcpAgent,
+  removeAcpAgent,
+  installAcpAgent,
+  updateAcpAgent,
+  connectLocalAcpAgent,
+  setDefaultAcpAgent,
 } = useAppSettings({ chatService: ChatService });
 
 /**
@@ -354,16 +369,18 @@ async function afterImport() {
   await initializePreferences(preferenceService);
   pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
   sidebarSendShortcut.value = preferences.getItem('hreader.sidebarSendShortcut') || 'enter';
-  await Promise.all([loadApiSettings(), readerRef.value?.refreshImported(), chatPanelRef.value?.refreshImported()]);
+  await Promise.all([loadSettings(), readerRef.value?.refreshImported(), chatPanelRef.value?.refreshImported()]);
 }
 
-const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => profile.hasKey));
+const hasAiProvider = computed(() =>
+  apiSettings.value.profiles.some(profile => profile.hasKey) || acpSettings.value.agents.length > 0
+);
 
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
 const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.value : 'library'));
 
 onMounted(() => {
-  void loadApiSettings();
+  void loadSettings();
   if (toastRef.value) setToastInstance(toastRef.value);
   if (imagePreviewRef.value) setPreviewInstance(imagePreviewRef.value);
   window.addEventListener('resize', syncChatWidth);

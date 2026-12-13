@@ -2,18 +2,24 @@ import { ref } from 'vue';
 
 export function useAppSettings({ chatService }) {
   const apiSettings = ref({ profiles: [], selections: { sidebar: { profileId: '', model: '' }, inline: { profileId: '', model: '' } } });
+  const acpSettings = ref({ agents: [], defaultAgent: '' });
   const settingsOpen = ref(false);
   const settingsLoading = ref(false);
   const settingsSaving = ref(false);
   const settingsError = ref('');
 
-  const loadApiSettings = async () => {
+  const loadSettings = async () => {
     settingsLoading.value = true;
     settingsError.value = '';
     try {
-      apiSettings.value = await chatService.GetAPISettings();
+      const [api, acp] = await Promise.all([
+        chatService.GetAPISettings(),
+        chatService.GetACPSettings(),
+      ]);
+      apiSettings.value = api;
+      acpSettings.value = acp;
     } catch (err) {
-      settingsError.value = '读取 API 配置失败：' + (err?.message || String(err));
+      settingsError.value = '读取设置失败：' + (err?.message || String(err));
     } finally {
       settingsLoading.value = false;
     }
@@ -22,23 +28,27 @@ export function useAppSettings({ chatService }) {
   const toggleSettings = () => {
     if (settingsSaving.value) return;
     settingsOpen.value = !settingsOpen.value;
-    if (settingsOpen.value && !settingsLoading.value) void loadApiSettings();
+    if (settingsOpen.value && !settingsLoading.value) void loadSettings();
   };
 
-  const save = async (operation) => {
+  const run = async (operation, failureLabel) => {
     if (settingsSaving.value) return false;
     settingsSaving.value = true;
     settingsError.value = '';
     try {
-      apiSettings.value = await operation();
+      const result = await operation();
+      if (result && Array.isArray(result.agents)) acpSettings.value = result;
+      else apiSettings.value = result;
       return true;
     } catch (err) {
-      settingsError.value = '保存失败：' + (err?.message || String(err));
+      settingsError.value = failureLabel + (err?.message || String(err));
       return false;
     } finally {
       settingsSaving.value = false;
     }
   };
+
+  const save = (operation) => run(operation, '保存失败：');
 
   const saveApiProfile = (profile) => save(() => chatService.SaveAPIProfile(profile));
 
@@ -53,16 +63,31 @@ export function useAppSettings({ chatService }) {
     }
   };
 
+  const saveAcpAgent = (agent) => save(() => chatService.SaveACPAgent(agent));
+  const removeAcpAgent = (id) => run(() => chatService.RemoveACPAgent(id), '移除失败：');
+  const setDefaultAcpAgent = (id) => save(() => chatService.SetDefaultACPProfile(id));
+  const installAcpAgent = (id) => run(() => chatService.InstallACPAgent(id), '安装失败：');
+  const updateAcpAgent = (id) => run(() => chatService.UpdateACPAgent(id), '更新失败：');
+  const connectLocalAcpAgent = (id) => run(() => chatService.ConnectACPLocalAgent(id), '连接失败：');
+
   return {
     apiSettings,
+    acpSettings,
     settingsOpen,
     settingsLoading,
     settingsSaving,
     settingsError,
-    loadApiSettings,
+    loadSettings,
+    loadApiSettings: loadSettings,
     toggleSettings,
     saveApiProfile,
     saveApiSelections,
     saveSidebarModel,
+    saveAcpAgent,
+    removeAcpAgent,
+    setDefaultAcpAgent,
+    installAcpAgent,
+    updateAcpAgent,
+    connectLocalAcpAgent,
   };
 }

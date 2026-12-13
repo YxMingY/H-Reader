@@ -154,7 +154,7 @@ func (c *ChatService) resolveScope(scopeType, bookPath string) (*chatScopeMeta, 
 //
 // 返回：
 //   - 会话摘要对象
-func summaryFromStoredSession(s *storedChatSession) ChatSessionSummary {
+func (c *ChatService) summaryFromStoredSession(s *storedChatSession) ChatSessionSummary {
 	return ChatSessionSummary{
 		SessionID:          s.SessionID,
 		ScopeType:          s.ScopeType,
@@ -165,6 +165,7 @@ func summaryFromStoredSession(s *storedChatSession) ChatSessionSummary {
 		UpdatedAt:          s.UpdatedAt,
 		MessageCount:       s.MessageCount,
 		LastMessagePreview: s.LastMessagePreview,
+		Agent:              c.agentInfo(s),
 	}
 }
 

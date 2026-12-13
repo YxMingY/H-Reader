@@ -16,9 +16,10 @@
  * @returns {Object} 会话管理相关的状态和方法
  */
 
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { showNotice } from '../../../composables/useNotice.js';
 import { ChatService } from '../../../../bindings/hreader/services/chat';
+import { BUILTIN_AGENT, defaultAgentChoice } from './acpAgents.js';
 
 export function useSession(props, scopeBookPath, errorMessage, scrollToBottom, resetScrollState, clearInput, sending) {
   // ========================================
@@ -40,6 +41,11 @@ export function useSession(props, scopeBookPath, errorMessage, scrollToBottom, r
     return false;
   };
   const sessionContext = ref(null);
+  const selectedAgent = ref(defaultAgentChoice(props.acpSettings));
+  const activeAgent = ref(null);
+  watch(() => props.acpSettings, (settings) => {
+    if (!activeSessionId.value) selectedAgent.value = defaultAgentChoice(settings);
+  });
   
   /** 当前会话的消息列表：按时间顺序排列 */
   const messages = ref([]);
@@ -141,6 +147,7 @@ const loadSession = async (sessionId, options = {}) => {
     if (!canLeaveSession()) return false;
     activeSessionId.value = detail.summary.session_id;
     messages.value = detail.messages || [];
+    activeAgent.value = detail.summary.agent || { ...BUILTIN_AGENT, pinned: messages.value.length > 0, restoreFailed: false };
     if (messages.value.length) newSessionIds.delete(sessionId);
     sessionContext.value = { sessionId: detail.summary.session_id, ...detail.context };
     if (!options.keepSelection) {
@@ -161,17 +168,59 @@ const loadSession = async (sessionId, options = {}) => {
  * 
  * @returns {Object|null} 创建的会话摘要，失败返回 null
  */
-const createSession = async () => {
+const createSession = async (agent = selectedAgent.value) => {
   errorMessage.value = '';
   try {
-    const summary = await ChatService.CreateSession(props.scopeType, scopeBookPath.value, '');
+    const summary = await ChatService.CreateSessionWithAgent(props.scopeType, scopeBookPath.value, '', agent || BUILTIN_AGENT);
     newSessionIds.add(summary.session_id);
+    activeAgent.value = summary.agent;
     upsertSessionSummary(summary);
     return summary;
   } catch (err) {
     errorMessage.value = `创建会话失败：${err?.message || err}`;
     return null;
   }
+};
+
+const canSelectAgent = () => {
+  if (!activeSessionId.value) return true;
+  return !loadingMessages.value && !activeAgent.value?.pinned &&
+    messages.value.length === 0 && !sending?.value;
+};
+
+const selectSessionAgent = async (choice) => {
+  if (!activeSessionId.value) {
+    selectedAgent.value = choice;
+    return true;
+  }
+  if (!canSelectAgent()) {
+    errorMessage.value = '会话已经开始，无法更换 Agent。';
+    return false;
+  }
+  errorMessage.value = '';
+  try {
+    const summary = await ChatService.SetSessionAgent(
+      props.scopeType, scopeBookPath.value, activeSessionId.value, choice,
+    );
+    activeAgent.value = summary.agent;
+    selectedAgent.value = choice;
+    upsertSessionSummary(summary);
+    return true;
+  } catch (err) {
+    errorMessage.value = `切换 Agent 失败：${err?.message || err}`;
+    return false;
+  }
+};
+
+const createSessionWithAgentAndEnter = async (agent) => {
+  if (!canLeaveSession()) return false;
+  selectedAgent.value = agent;
+  const summary = await createSession(agent);
+  if (!summary || !canLeaveSession()) return false;
+  if (!await loadSession(summary.session_id)) return false;
+  clearInput();
+  await scrollToBottom();
+  return true;
 };
 
 /**
@@ -220,6 +269,9 @@ const backToSessions = async () => {
   if (activeSessionId.value !== sessionId) return;
   activeSessionId.value = '';
   messages.value = [];
+  activeAgent.value = null;
+  sessionContext.value = null;
+  selectedAgent.value = defaultAgentChoice(props.acpSettings);
   clearInput();
   errorMessage.value = '';
 };
@@ -245,6 +297,9 @@ const deleteSession = async (sessionId) => {
     if (activeSessionId.value === sessionId) {
       activeSessionId.value = '';
       messages.value = [];
+      activeAgent.value = null;
+      sessionContext.value = null;
+      selectedAgent.value = defaultAgentChoice(props.acpSettings);
       if (sessions.value.length > 0) {
         await loadSession(sessions.value[0].session_id, { keepSelection: true });
         await scrollToBottom();
@@ -285,6 +340,11 @@ return {
   canLeaveSession,
   sessions,
   activeSessionId,
+  activeAgent,
+  selectedAgent,
+  canSelectAgent,
+  selectSessionAgent,
+  createSessionWithAgentAndEnter,
   sessionContext,
   messages,
   loadingSessions,

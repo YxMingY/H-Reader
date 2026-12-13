@@ -10,8 +10,6 @@ import (
 	"hreader/llmkit"
 	"strings"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ============================================================================
@@ -56,6 +54,9 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 	if err != nil {
 		return "", err
 	}
+	if strings.EqualFold(stored.AgentKind, agentKindACP) {
+		return "", fmt.Errorf("外部 Agent 会话请使用流式对话")
+	}
 
 	conv, err := c.newSessionConversation(stored.LLMStateJSON)
 	if err != nil {
@@ -70,6 +71,9 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 	}
 
 	conv.AddText(text)
+	if err := c.pinSessionAgentLocked(scope, stored); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), chatTimeout)
 	defer cancel()
 
@@ -120,7 +124,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 	return c.startChatStream(requestID, func(parent context.Context) {
 		emit := func(name string, payload any) {
 			if parent.Err() == nil {
-				_ = application.Get().Event.Emit(name+":"+requestID, payload)
+				c.emit(name+":"+requestID, payload)
 			}
 		}
 		c.mu.Lock()
@@ -138,6 +142,10 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 		stored, err := c.loadStoredSession(scope, sessionID)
 		if err != nil {
 			emit("chat_stream_error", err.Error())
+			return
+		}
+		if strings.EqualFold(stored.AgentKind, agentKindACP) {
+			c.streamACPSessionTurn(parent, emit, scope, stored, text, imagePaths, requestID, pdf)
 			return
 		}
 
@@ -162,6 +170,10 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			modelText = pdfSelectionMessage(*pdf)
 		}
 		conv.AddText(modelText)
+		if err := c.pinSessionAgentLocked(scope, stored); err != nil {
+			emit("chat_stream_error", err.Error())
+			return
+		}
 		ctx, cancel := llmkit.WithStreamTimeouts(parent, streamFirstTimeout, streamIdleTimeout, streamTotalTimeout)
 		defer cancel()
 
@@ -229,6 +241,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 		)
 		stored.MessageCount = len(stored.Messages)
 		stored.LastMessagePreview = clippedPreview(full)
+		stored.AgentPinned = true
 
 		autoTitle := shouldGenerateSessionTitle(stored)
 		if autoTitle {

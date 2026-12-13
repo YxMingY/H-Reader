@@ -17,12 +17,12 @@
 
     <!-- 正常书架界面 -->
     <template v-else>
-      <!-- API Key 未设置提示 -->
+      <!-- AI 对话未配置提示 -->
       <div v-if="!hasApiKey" class="api-key-warning">
         <span class="warning-icon">⚠️</span>
         <div class="warning-content">
-          <strong>API Key 未配置</strong>
-          <span>AI 对话功能暂时不可用。</span>
+          <strong>AI 对话尚未配置</strong>
+          <span>设置内置模型或外部 Agent 后即可使用。</span>
           <button class="btn-link" @click="openSettings">立即设置</button>
         </div>
       </div>

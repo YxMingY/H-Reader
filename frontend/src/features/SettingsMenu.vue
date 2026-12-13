@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div v-if="open" class="settings-layer" @click.self="close">
-      <div class="settings-panel" role="dialog" aria-modal="true" aria-label="设置">
+      <div class="settings-panel settings-scope" role="dialog" aria-modal="true" aria-label="设置">
         <div class="settings-header">
           <h3 class="settings-title">设置</h3>
           <button class="settings-close" type="button" :disabled="saving" @click="close" aria-label="关闭设置">×</button>
@@ -11,6 +11,7 @@
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'general'" @click="section = 'general'">通用</button>
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'ai'" @click="section = 'ai'">AI 配置</button>
           <button type="button" :disabled="importBusy" :aria-pressed="section === 'data'" @click="section = 'data'">数据管理</button>
+          <button type="button" :disabled="importBusy" :aria-pressed="section === 'agents'" @click="section = 'agents'">外部 Agent</button>
         </nav>
 
         <section v-if="section === 'general'" class="settings-section">
@@ -35,7 +36,7 @@
           <ImportPanel :before-import="beforeImport" :after-import="afterImport" @busy="importBusy = $event" />
         </section>
 
-        <template v-else>
+        <template v-else-if="section === 'ai'">
           <p v-if="loading" class="settings-hint" role="status">正在读取设置…</p>
           <p v-if="error && !editing" class="settings-error" role="alert">{{ error }}</p>
 
@@ -156,6 +157,22 @@
             </section>
           </template>
         </template>
+
+        <template v-else>
+          <AgentSettings
+            :acp-settings="acpSettings"
+            :loading="loading"
+            :saving="saving"
+            :error="error"
+            :warning="acpSettings.warning"
+            :save-acp-agent="saveAcpAgent"
+            :set-default-acp-agent="setDefaultAcpAgent"
+            :install-acp-agent="installAcpAgent"
+            :update-acp-agent="updateAcpAgent"
+            :remove-acp-agent="removeAcpAgent"
+            :connect-local-acp-agent="connectLocalAcpAgent"
+          />
+        </template>
       </div>
     </div>
   </Teleport>
@@ -167,16 +184,24 @@ import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
 import { ChatService } from '../../bindings/hreader/services/chat';
+import AgentSettings from './settings/AgentSettings.vue';
 
 const props = defineProps({
   open: Boolean,
   beforeImport: Function,
   afterImport: Function,
   settings: { type: Object, required: true },
+  acpSettings: { type: Object, default: () => ({ agents: [], defaultAgent: '' }) },
   loading: Boolean,
   saving: Boolean,
   error: String,
   saveProfile: { type: Function, required: true },
+  saveAcpAgent: { type: Function, required: true },
+  setDefaultAcpAgent: { type: Function, required: true },
+  installAcpAgent: { type: Function, required: true },
+  updateAcpAgent: { type: Function, required: true },
+  removeAcpAgent: { type: Function, required: true },
+  connectLocalAcpAgent: { type: Function, required: true },
 });
 
 const emit = defineEmits(['update:open', 'save-selections']);
@@ -289,8 +314,11 @@ function sameSelection(a, b) {
 }
 
 watch(() => props.open, (open) => {
-  if (open) section.value = 'general';
-  else dismissEditor();
+  if (open) {
+    section.value = 'general';
+  } else {
+    dismissEditor();
+  }
   for (const { id } of routes) choices[id] = { ...props.settings.selections[id] };
 }, { immediate: true });
 
@@ -473,7 +501,8 @@ function submitSelections() {
   width: min(620px, calc(100vw - 40px));
   box-sizing: border-box;
   max-height: calc(100dvh - 88px);
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   border-radius: 16px;
   border: 1px solid rgba(0, 0, 0, 0.08);
   background: rgba(255, 255, 255, 0.96);
@@ -510,18 +539,6 @@ function submitSelections() {
 .settings-close:hover {
   background: rgba(0, 0, 0, 0.05);
   color: var(--text-primary);
-}
-
-.settings-section, .profile-editor {
-  margin: 16px 0 0;
-  padding: 14px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border-color);
-}
-
-.settings-section h4 {
-  margin: 0 0 12px;
-  font-size: 14px;
 }
 
 .model-input-row {
@@ -602,107 +619,5 @@ function submitSelections() {
   color: var(--text-secondary);
   font-size: 12px;
 }
-
-.settings-error {
-  color: #a22626;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.settings-label:not(:first-child) {
-  margin-top: 12px;
-}
-
-.settings-label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.settings-input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: #fff;
-  padding: 11px 12px;
-  font-size: 14px;
-  color: var(--text-primary);
-  outline: none;
-}
-
-.settings-input:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.12);
-}
-
-.settings-select {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: #fff;
-  padding: 11px 12px;
-  font-size: 14px;
-  color: var(--text-primary);
-  outline: none;
-  cursor: pointer;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23666' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 36px;
-}
-
-.settings-select:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.12);
-}
-
-.settings-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
-.settings-actions {
-  margin-top: 18px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.settings-button {
-  min-width: 78px;
-  height: 34px;
-  border: none;
-  border-radius: 10px;
-  padding: 0 14px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.settings-button.secondary {
-  background: #f0f2f5;
-  color: var(--text-primary);
-}
-
-.settings-button.primary {
-  background: var(--accent-color);
-  color: #fff;
-}
-
-.settings-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.settings-button:not(:disabled):hover {
-  opacity: 0.95;
-}
-
 
 </style>

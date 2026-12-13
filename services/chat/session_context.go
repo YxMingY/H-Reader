@@ -111,6 +111,9 @@ func (c *ChatService) SetSessionContextBudget(scopeType, bookPath, sessionID str
 	if err != nil {
 		return SessionContext{}, err
 	}
+	if strings.EqualFold(stored.AgentKind, agentKindACP) {
+		return SessionContext{}, fmt.Errorf("外部 Agent 会话不使用内置上下文预算")
+	}
 	stored.ContextBudget = budget
 	if err := c.persistSession(scope, stored); err != nil {
 		return SessionContext{}, err
@@ -133,6 +136,9 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	stored, err := c.loadStoredSession(scope, sessionID)
 	if err != nil {
 		return llmkit.ContextPreview{}, err
+	}
+	if strings.EqualFold(stored.AgentKind, agentKindACP) {
+		return llmkit.ContextPreview{}, fmt.Errorf("外部 Agent 会话不使用内置上下文预览")
 	}
 	conv := (&llmkit.Client{}).NewTracedConversation(nil)
 	if stored.LLMStateJSON != "" {

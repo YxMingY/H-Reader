@@ -48,6 +48,20 @@
       </div>
     </div>
 
+    <div class="chat-agent-bar">
+      <label class="chat-agent-label" for="chat-agent-select">Agent</label>
+      <select id="chat-agent-select" class="chat-agent-select" :value="currentAgentKey"
+        :disabled="agentSelectionDisabled" @change="changeAgent($event)">
+        <option v-for="option in agentOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
+      </select>
+      <span v-if="activeSessionId && activeAgent?.pinned" class="chat-agent-locked" title="会话开始后 Agent 已固定">已固定</span>
+    </div>
+
+    <div v-if="activeSessionId && activeAgent?.restoreFailed" class="chat-agent-warning" role="alert">
+      <span>外部 Agent 会话无法恢复，历史记录仍可查看。</span>
+      <button type="button" @click="startNewAgentSession">开始新会话</button>
+    </div>
+
     <!-- 会话列表视图：当没有活跃会话时显示 -->
     <SessionList
       v-if="!activeSessionId"
@@ -71,6 +85,7 @@
         :streaming-message-index="streamSessionId === activeSessionId ? streamAssistantIndex : -1"
         :reader-ref="readerRef"
         :session-id="activeSessionId"
+        :allow-message-actions="!externalAgent"
         :is-last-round="isLastRound"
         :handle-delete-round="handleDeleteRound"
         :handle-edit-message="handleMessageEdit"
@@ -79,6 +94,8 @@
         @edit-message="handleEditMessage"
       />
     
+      <AcpPermissionPrompt :requests="permissionRequests" :resolve="resolvePermission" />
+
       <!-- 消息输入区域：包含附件预览、输入框和操作按钮 -->
       <ChatContextStatus
         v-if="currentContext"
@@ -100,6 +117,7 @@
         :send-disabled="changingContextBudget || returningToSessions || switchingModel || savingApiSettings"
         :model-profiles="apiSettings.profiles"
         :model-selection="apiSettings.selections.sidebar"
+        :external-agent="externalAgent"
         :switching-model="switchingModel"
         @select-model="selectModel"
         :error-message="errorMessage"
@@ -115,7 +133,7 @@
           <PdfSelectionList :anchors="pdfDraftAnchors" compact removable @remove="removePdfSelection" />
           <div v-if="scopeType === 'book' && readerRef" class="pdf-chat-options">
             <PdfReadingMode />
-            <label v-if="pdfToolsEnabled"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
+            <label v-if="pdfToolsEnabled && !externalAgent"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
           </div>
         </template>
       </InputArea>
@@ -146,11 +164,13 @@ import { useChatInput, useChatStream, useSession, useTools, useScrollBottom, use
 import { SessionList, MessageDisplay, InputArea } from './components';
 import ChatContextStatus from './components/ChatContextStatus.vue';
 import PdfSelectionList from './components/PdfSelectionList.vue';
+import AcpPermissionPrompt from './components/AcpPermissionPrompt.vue';
 import { usePdfSelections } from './composables/usePdfSelections.js';
 import PdfReadingMode from '../../components/PdfReadingMode.vue';
 import { pdfToolsEnabled, proactivePdfReading } from '../../composables/usePdfReadingMode.js';
 import { useContextPreview } from './composables/useContextPreview.js';
 import { useSessionTitleEditing } from './composables/useSessionTitleEditing.js';
+import { agentChoiceFromKey, agentKey, buildAgentOptions, isExternalAgent } from './composables/acpAgents.js';
 
 // ========================================
 // Props 定义
@@ -158,6 +178,7 @@ import { useSessionTitleEditing } from './composables/useSessionTitleEditing.js'
 
 const props = defineProps({
   apiSettings: { type: Object, required: true },
+  acpSettings: { type: Object, default: () => ({ agents: [], defaultAgent: '' }) },
   savingApiSettings: Boolean,
   saveSidebarModel: { type: Function, required: true },
   /** 作用域类型：'library' | 'book' */
@@ -316,7 +337,12 @@ const {
 const { 
   canLeaveSession,
   sessions, 
-  activeSessionId, 
+  activeSessionId,
+  activeAgent,
+  selectedAgent,
+  canSelectAgent,
+  selectSessionAgent,
+  createSessionWithAgentAndEnter,
   sessionContext,
   messages, 
   loadingSessions, 
@@ -391,11 +417,37 @@ const {
   onStreamChunk,
   onStreamDone,
   onStreamError,
+  permissionRequests,
+  resolvePermission,
 } = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, proactivePdfReading);
 
 
 const changingContextBudget = ref(false);
 const switchingModel = ref(false);
+
+const agentOptions = computed(() => buildAgentOptions(props.acpSettings));
+const currentAgent = computed(() => (activeSessionId.value ? activeAgent.value : selectedAgent.value));
+const externalAgent = computed(() => isExternalAgent(currentAgent.value));
+const currentAgentKey = computed(() => agentKey(currentAgent.value));
+const agentSelectionDisabled = computed(() => sending.value || switchingModel.value ||
+  props.savingApiSettings || (!!activeSessionId.value && !canSelectAgent()));
+
+async function changeAgent(event) {
+  if (agentSelectionDisabled.value) {
+    event.target.value = currentAgentKey.value;
+    return;
+  }
+  const choice = agentChoiceFromKey(event.target.value);
+  if (!await selectSessionAgent(choice)) {
+    event.target.value = currentAgentKey.value;
+    errorMessage.value = errorMessage.value || '切换 Agent 失败。';
+  }
+}
+
+async function startNewAgentSession() {
+  if (sending.value || props.savingApiSettings) return;
+  await createSessionWithAgentAndEnter({ ...(activeAgent.value || selectedAgent.value) });
+}
 
 function sendMessage(options) {
   if (switchingModel.value || props.savingApiSettings) return;
@@ -426,7 +478,7 @@ async function selectModel(selection) {
 }
 
 const currentContext = computed(() => (
-  sessionContext.value?.sessionId === activeSessionId.value ? sessionContext.value : null
+  !externalAgent.value && sessionContext.value?.sessionId === activeSessionId.value ? sessionContext.value : null
 ));
 const lastModelUsage = computed(() => {
   const pending = streamSessionId.value === activeSessionId.value ? streamAssistantIndex.value : -1;
@@ -442,7 +494,8 @@ const contextPreview = useContextPreview(() => ({
   imageCount: previewAttachments.value.length, attachments: previewAttachments.value, anchors: pdfDraftAnchors.value,
   reader: props.readerRef, documentId: props.readerRef?.getPdfDocumentId?.(),
   tools: props.scopeType === 'book' && !!props.readerRef && pdfToolsEnabled.value,
-  vision: pdfVisionEnabled.value, proactive: proactivePdfReading.value, sending: sending.value,
+  vision: pdfVisionEnabled.value, proactive: proactivePdfReading.value,
+  sending: sending.value || externalAgent.value,
   context: currentContext.value, messageCount: messages.value.length,
   modelSelection: props.apiSettings.selections.sidebar,
 }), (...args) => ChatService.PreviewSessionQuestion(...args));
@@ -626,6 +679,70 @@ defineExpose({
   gap: 16px;
   padding: 18px 18px 14px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.chat-agent-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  background: rgba(247, 249, 252, 0.9);
+}
+
+.chat-agent-label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chat-agent-select {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  padding: 0 26px 0 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-agent-select:disabled { opacity: .6; cursor: default; }
+
+.chat-agent-locked {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.chat-agent-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(180, 35, 24, 0.16);
+  background: rgba(180, 35, 24, 0.06);
+  color: #8a231b;
+  font-size: 12px;
+}
+
+.chat-agent-warning button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(138, 35, 27, 0.3);
+  border-radius: 8px;
+  background: #fff;
+  color: #8a231b;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .chat-header-copy {

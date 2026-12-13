@@ -56,7 +56,7 @@
       <button class="attachment-button" type="button" @click="handlePickImages" aria-label="添加图片" title="添加图片">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>
       </button>
-      <div v-if="modelGroups.length" class="model-picker" @focusout="closeModelPickerOnBlur" @keydown.esc.stop="closeModelPicker">
+      <div v-if="modelGroups.length && !externalAgent" class="model-picker" @focusout="closeModelPickerOnBlur" @keydown.esc.stop="closeModelPicker">
         <button
           ref="modelButton"
           class="chat-header-btn model-button"
@@ -130,6 +130,7 @@ import { previewImage } from '../../../composables/useImagePreview';
 const props = defineProps({
   modelProfiles: { type: Array, default: () => [] },
   modelSelection: { type: Object, default: () => ({}) },
+  externalAgent: Boolean,
   switchingModel: Boolean,
   sendDisabled: Boolean,
   /** 当前输入的文本内容（使用 :value + @update:draft 实现双向绑定） */

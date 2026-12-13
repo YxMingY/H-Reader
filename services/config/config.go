@@ -18,7 +18,18 @@ import (
 type Config struct {
 	LibrarySettings
 	API     *APISettings `json:"api,omitempty"`
+	ACP     *ACPSettings `json:"acp,omitempty"`
 	loadErr error
+}
+
+// deviceSettings contains configuration that belongs to this device.
+type deviceSettings struct {
+	LibrarySettings
+	ACP *ACPSettings `json:"acp,omitempty"`
+}
+
+func (c *Config) deviceSettings() deviceSettings {
+	return deviceSettings{LibrarySettings: c.LibrarySettings, ACP: c.ACP}
 }
 
 type LibrarySettings struct {
@@ -103,9 +114,9 @@ func InitializeWithProgress(report database.Reporter) error {
 			return nil, nil, err
 		}
 		if c.API == nil {
-			return c.LibrarySettings, nil, nil
+			return c.deviceSettings(), nil, nil
 		}
-		return c.LibrarySettings, c.API, nil
+		return c.deviceSettings(), c.API, nil
 	}, report)
 }
 
@@ -159,10 +170,11 @@ func (c *Config) LoadFromFile() error {
 	if err := InitializeStorage(); err != nil {
 		return err
 	}
-	var next Config
-	if err := readOptional(&next.LibrarySettings, "config", "settings.json"); err != nil {
+	var stored deviceSettings
+	if err := readOptional(&stored, "config", "settings.json"); err != nil {
 		return err
 	}
+	next := Config{LibrarySettings: stored.LibrarySettings, ACP: stored.ACP}
 	if err := readOptional(&next.API, "data", "providers.json"); err != nil {
 		return err
 	}
@@ -217,7 +229,7 @@ func (c *Config) UpdateLibrarySettings(update func(*LibrarySettings) error) erro
 	if err := update(&next.LibrarySettings); err != nil {
 		return err
 	}
-	if err := writeSettings(next.LibrarySettings, "config", "settings.json"); err != nil {
+	if err := writeSettings(next.deviceSettings(), "config", "settings.json"); err != nil {
 		return err
 	}
 	c.LibrarySettings = next.LibrarySettings

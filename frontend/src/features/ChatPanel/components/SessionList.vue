@@ -54,6 +54,7 @@
           <!-- 会话元数据：消息数量和更新时间 -->
           <div class="chat-session-meta">
             <span>{{ session.message_count }} 条消息</span>
+            <span v-if="session.agent?.name">{{ session.agent.name }}</span>
             <span>{{ session.updated_at }}</span>
           </div>
         </div>

@@ -24,7 +24,26 @@ const (
 	streamFirstTimeout = 3 * time.Minute
 	streamIdleTimeout  = 90 * time.Second
 	streamTotalTimeout = 10 * time.Minute
+
+	agentKindBuiltin = "builtin"
+	agentKindACP     = "acp"
 )
+
+// AgentChoice is the agent selected for a chat. An empty kind means the
+// built-in H-Reader agent; old sessions therefore need no migration.
+type AgentChoice struct {
+	Kind      string `json:"kind"`
+	ProfileID string `json:"profileId,omitempty"`
+}
+
+// AgentInfo describes the pinned agent of a saved chat session.
+type AgentInfo struct {
+	Kind          string `json:"kind"`
+	ProfileID     string `json:"profileId,omitempty"`
+	Name          string `json:"name"`
+	Pinned        bool   `json:"pinned"`
+	RestoreFailed bool   `json:"restoreFailed,omitempty"`
+}
 
 // ============================================================================
 // 公开的数据结构（Wails 前端可见）
@@ -36,15 +55,16 @@ const (
 //   - 快速展示所有会话列表，避免加载完整的消息历史
 //   - 在 UI 中显示会话卡片（标题、时间、预览）
 type ChatSessionSummary struct {
-	SessionID          string `json:"session_id"`           // 唯一标识，格式: s_<nanoseconds>
-	ScopeType          string `json:"scope_type"`           // "library" 或 "book"
-	BookHash           string `json:"book_hash,omitempty"`  // 书籍内容 SHA1（仅 book 作用域）
-	BookPath           string `json:"book_path,omitempty"`  // 书籍文件路径（仅 book 作用域）
-	Title              string `json:"title"`                // 用户设置的会话名称
-	CreatedAt          string `json:"created_at"`           // RFC3339 时间戳
-	UpdatedAt          string `json:"updated_at"`           // 最后更新时间（用于排序）
-	MessageCount       int    `json:"message_count"`        // 消息总数
-	LastMessagePreview string `json:"last_message_preview"` // 最后一条消息的前 80 字符预览
+	SessionID          string    `json:"session_id"`           // 唯一标识，格式: s_<nanoseconds>
+	ScopeType          string    `json:"scope_type"`           // "library" 或 "book"
+	BookHash           string    `json:"book_hash,omitempty"`  // 书籍内容 SHA1（仅 book 作用域）
+	BookPath           string    `json:"book_path,omitempty"`  // 书籍文件路径（仅 book 作用域）
+	Title              string    `json:"title"`                // 用户设置的会话名称
+	CreatedAt          string    `json:"created_at"`           // RFC3339 时间戳
+	UpdatedAt          string    `json:"updated_at"`           // 最后更新时间（用于排序）
+	MessageCount       int       `json:"message_count"`        // 消息总数
+	LastMessagePreview string    `json:"last_message_preview"` // 最后一条消息的前 80 字符预览
+	Agent              AgentInfo `json:"agent"`
 }
 
 // ChatMessageRecord 存储在会话中的单条消息记录
@@ -121,6 +141,11 @@ type storedChatSession struct {
 	UpdatedAt             string              `json:"updated_at"`
 	MessageCount          int                 `json:"message_count"`
 	LastMessagePreview    string              `json:"last_message_preview"`
+	AgentKind             string              `json:"agent_kind,omitempty"`
+	AgentProfileID        string              `json:"agent_profile_id,omitempty"`
+	AgentPinned           bool                `json:"agent_pinned,omitempty"`
+	ACPSessionID          string              `json:"acp_session_id,omitempty"`
+	ACPRestoreFailed      bool                `json:"acp_restore_failed,omitempty"`
 	LLMStateJSON          string              `json:"llm_state_json"` // TracedConversation 状态，恢复时用 ImportJSON() 反序列化
 	Messages              []ChatMessageRecord `json:"messages"`       // 消息历史（应用层维护）
 }

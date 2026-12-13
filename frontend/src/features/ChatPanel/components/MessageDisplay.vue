@@ -93,7 +93,7 @@
             </svg>
           </button>
           <button
-            v-if="message.role === 'user' && isLastRound(index)"
+            v-if="allowMessageActions && message.role === 'user' && isLastRound(index)"
             type="button"
             class="action-btn"
             @click="onEditMessage(index, $event)"
@@ -105,7 +105,7 @@
             </svg>
           </button>
           <button
-            v-if="(message.role === 'user' || message.role === 'assistant') && isLastRound(index)"
+            v-if="allowMessageActions && (message.role === 'user' || message.role === 'assistant') && isLastRound(index)"
             type="button"
             class="action-btn"
             @click="onDeleteRound(index, $event)"
@@ -175,6 +175,11 @@ const props = defineProps({
   sessionId: {
     type: String,
     default: ''
+  },
+  /** External agents do not support local edit or rollback. */
+  allowMessageActions: {
+    type: Boolean,
+    default: true,
   },
   /** 判断是否是最新一轮对话的函数 */
   isLastRound: {

@@ -52,6 +52,7 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
   let pendingSend;
   let pdfToolController;
   const stopping = ref(false);
+  const permissionRequests = ref([]);
   let annotationContext;
 
   /** 事件取消订阅函数列表：用于组件卸载时清理 */
@@ -98,6 +99,7 @@ const resetStreamingState = () => {
   savedMessageActions = undefined;
   annotationContext = undefined;
   stopping.value = false;
+  permissionRequests.value = [];
   sending.value = false;
 };
 
@@ -251,8 +253,13 @@ async function stopMessage() {
       if (pendingSend !== attempt || !await ChatService.CancelChatQuestion(attempt.requestID)) return;
     }
     if (pendingSend !== attempt) return;
+    const cancelledSessionId = streamSessionId.value;
     restoreFailedSend();
     resetStreamingState();
+    if (cancelledSessionId && activeSessionId.value === cancelledSessionId) {
+      await loadSession(cancelledSessionId, { keepSelection: true });
+      await refreshSessions();
+    }
   } catch (error) {
     if (pendingSend === attempt) errorMessage.value = `停止失败：${error?.message || error}`;
   } finally {
@@ -331,11 +338,16 @@ const onStreamDone = async (event) => {
   if (annotationError) errorMessage.value = annotationError;
 };
 
-const onStreamError = (event) => {
+const onStreamError = async (event) => {
   if (!pendingSend) return;
+  const failedSessionId = streamSessionId.value;
   restoreFailedSend();
   resetStreamingState();
   errorMessage.value = String(event?.data || '流式回复失败');
+  if (failedSessionId && activeSessionId.value === failedSessionId) {
+    await loadSession(failedSessionId, { keepSelection: true });
+    await refreshSessions();
+  }
 };
 
 /**
@@ -371,7 +383,27 @@ function startStreamEvents(attempt) {
     })),
     Events.On(`chat_done:${requestID}`, onCurrent(onStreamDone)),
     Events.On(`chat_stream_error:${requestID}`, onCurrent(onStreamError)),
+    Events.On(`acp_permission_request:${requestID}`, onCurrent(({ data }) => {
+      if (!data?.permissionId || permissionRequests.value.some(item => item.permissionId === data.permissionId)) return;
+      permissionRequests.value = [...permissionRequests.value, data];
+    })),
+    Events.On(`acp_permission_closed:${requestID}`, onCurrent(({ data }) => {
+      permissionRequests.value = permissionRequests.value
+        .filter(item => item.permissionId !== data?.permissionId);
+    })),
   );
+}
+
+async function resolvePermission(permissionId, optionId) {
+  const attempt = pendingSend;
+  if (!attempt?.requestID) return;
+  permissionRequests.value = permissionRequests.value
+    .filter(item => item.permissionId !== permissionId);
+  try {
+    await ChatService.ResolveACPPermission(attempt.requestID, permissionId, optionId || '');
+  } catch (error) {
+    if (pendingSend === attempt) errorMessage.value = error?.message || String(error);
+  }
 }
 
 function stopStreamEvents() {
@@ -407,6 +439,8 @@ return {
   onStreamChunk,
   onStreamDone,
   onStreamError,
+  permissionRequests,
+  resolvePermission,
 };  
 
 

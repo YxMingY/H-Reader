@@ -292,3 +292,19 @@ func TestSupplierSelectionAndChoices(t *testing.T) {
 		t.Fatal("new profiles", p.Added)
 	}
 }
+
+func TestACPForkKeepsHistoryWithoutReusingExternalSession(t *testing.T) {
+	original := Record{Data: `{"session_id":"s_1","agent_kind":"acp","agent_profile_id":"codex","acp_session_id":"original"}`}
+	history := History{Messages: []Message{{ID: "message", Data: `{"role":"user","content":"question"}`}}}
+	fork, messages, err := forkCopy("chat::s_2", original, history)
+	must(t, err)
+	var fields map[string]json.RawMessage
+	must(t, json.Unmarshal([]byte(fork.Data), &fields))
+	if string(fields["session_id"]) != `"s_2"` || string(fields["agent_profile_id"]) != `"codex"` ||
+		fields["acp_session_id"] != nil || string(fields["acp_restore_failed"]) != "true" {
+		t.Fatalf("unexpected ACP fork header: %s", fork.Data)
+	}
+	if len(messages.Messages) != 1 || messages.Messages[0].Data != history.Messages[0].Data {
+		t.Fatal("fork lost the original chat transcript")
+	}
+}

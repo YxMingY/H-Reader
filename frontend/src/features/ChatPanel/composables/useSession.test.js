@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { BUILTIN_AGENT, defaultAgentChoice } from './acpAgents.js';
 
 const source = readFileSync(new URL('./useSession.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export function useSession', 'function useSession');
-const load = new Function('ref', 'ChatService', 'showNotice', `${source}\nreturn useSession;`);
+const load = new Function('ref', 'watch', 'ChatService', 'showNotice', 'BUILTIN_AGENT', 'defaultAgentChoice',
+  `${source}\nreturn useSession;`);
 
 function setup(overrides = {}) {
   const calls = [];
@@ -17,11 +19,15 @@ function setup(overrides = {}) {
       return { summary: { session_id: args[2] }, messages: [{ role: 'user', content: 'loaded' }] };
     },
     CreateSession: async (...args) => { calls.push(['create', ...args]); return { session_id: 'new' }; },
+    CreateSessionWithAgent: async (...args) => { calls.push(['create', ...args]); return { session_id: 'new' }; },
+    SetSessionAgent: async (_scope, _path, id, choice) => ({
+      session_id: id, agent: { ...choice, name: choice.kind === 'acp' ? 'External' : BUILTIN_AGENT.name, pinned: false },
+    }),
     DeleteSession: async (...args) => calls.push(['delete', ...args]),
     ...overrides,
   };
-  const session = load(ref, bridge, message => notices.push(message))(
-    { scopeType: 'book' }, ref('/test.pdf'), ref(''),
+  const session = load(ref, watch, bridge, message => notices.push(message), BUILTIN_AGENT, defaultAgentChoice)(
+    { scopeType: 'book', acpSettings: { agents: [], defaultAgent: '' } }, ref('/test.pdf'), ref(''),
     async () => calls.push(['scroll']), () => {}, () => calls.push(['clear']), sending,
   );
   session.activeSessionId.value = 'current';

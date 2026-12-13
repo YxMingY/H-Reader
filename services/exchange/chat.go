@@ -112,11 +112,21 @@ func rewrite(data, field, value string) (string, error) {
 // Fork copies need independent primary keys, even for the common prefix.
 // Keep the original data for matching subsequent snapshots by content.
 func forkCopy(target string, r Record, h History) (Record, History, error) {
-	data, err := rewrite(r.Data, "session_id", sessionID(target))
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(r.Data), &fields); err != nil || fields == nil {
+		return Record{}, History{}, fmt.Errorf("无效的 session_id 记录")
+	}
+	fields["session_id"], _ = json.Marshal(sessionID(target))
+	if string(fields["agent_kind"]) == `"acp"` {
+		// An imported fork cannot continue the external session of the original.
+		delete(fields, "acp_session_id")
+		fields["acp_restore_failed"] = json.RawMessage("true")
+	}
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return Record{}, History{}, err
 	}
-	r.Data = data
+	r.Data = string(data)
 	r.Version.Record = target
 	h.Messages = slices.Clone(h.Messages)
 	remap := func(id string) string { return uuid.NewSHA1(uuid.NameSpaceURL, []byte(target+"\x00"+id)).String() }
