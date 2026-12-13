@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -18,6 +20,45 @@ type Snapshot struct {
 	Counts   map[string]int64
 	Assets   map[string]int64
 	Files    map[string][]byte
+}
+
+// Version is a cheap, portable validity token for a read-only snapshot.
+// It deliberately includes the local device identity, so a restored database
+// with a reused sequence cannot validate a snapshot from the old database.
+type Version struct {
+	Device   string
+	Sequence int64
+	Config   string
+}
+
+func (v Version) String() string {
+	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config
+}
+
+func CurrentVersion(ctx context.Context) (Version, error) {
+	s, err := Current()
+	if err != nil {
+		return Version{}, err
+	}
+	var version Version
+	if err := s.db.QueryRowContext(ctx, "SELECT id,(SELECT coalesce(max(seq),0) FROM change_log) FROM devices WHERE local=1").Scan(&version.Device, &version.Sequence); err != nil {
+		return Version{}, err
+	}
+	hash := sha256.New()
+	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), name))
+		if os.IsNotExist(err) {
+			_, _ = hash.Write([]byte(name + "\x00missing\x00"))
+			continue
+		}
+		if err != nil {
+			return Version{}, err
+		}
+		_, _ = hash.Write([]byte(name + "\x00"))
+		_, _ = hash.Write(data)
+	}
+	version.Config = hex.EncodeToString(hash.Sum(nil))
+	return version, nil
 }
 
 // SnapshotTo populates an empty file. nil hashes means the entire profile.

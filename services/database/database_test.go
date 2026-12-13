@@ -146,6 +146,34 @@ func TestConcurrentUpdatesAndRevisions(t *testing.T) {
 	}
 }
 
+func TestCurrentVersionIncludesConfigAndIdentity(t *testing.T) {
+	root := t.TempDir()
+	openTest(t, root, true)
+	first, err := CurrentVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, filepath.Join(root, "config", "preferences.json"), `{"hreader.pdfReadingMode":"continuous"}`)
+	second, err := CurrentVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second || first.Device != second.Device || first.Sequence != second.Sequence {
+		t.Fatalf("configuration change was not isolated in version: %+v / %+v", first, second)
+	}
+	if err := Close(); err != nil {
+		t.Fatal(err)
+	}
+	openTest(t, root, false)
+	third, err := CurrentVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Device != first.Device || third.Sequence != first.Sequence || third.Config != second.Config {
+		t.Fatalf("version was not stable across reopen: %+v / %+v", second, third)
+	}
+}
+
 func TestMigrationRetryAndMissingDatabase(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "data")

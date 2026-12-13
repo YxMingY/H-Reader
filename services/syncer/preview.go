@@ -3,11 +3,17 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"strings"
+	"sync"
 	"time"
 
+	"hreader/services/database"
 	"hreader/services/exchange"
 	"hreader/services/network"
 )
@@ -26,6 +32,25 @@ type Direction struct {
 type Preview struct {
 	Local, Remote               Direction
 	LocalSummary, RemoteSummary string
+	LocalVersion, RemoteVersion string
+	Diagnostics                 Diagnostics
+}
+
+type Diagnostics struct {
+	RoundID           string
+	Attempts          int
+	LocalMetrics      SnapshotMetrics
+	RemoteMetrics     SnapshotMetrics
+	LocalMS           int64
+	RemoteMS          int64
+	CompareMS         int64
+	ValidateMS        int64
+	ElapsedMS         int64
+	SentBytes         uint64
+	ReceivedBytes     uint64
+	PeerSentBytes     uint64
+	PeerReceivedBytes uint64
+	CacheHit          bool
 }
 
 type transfer struct {
@@ -133,15 +158,46 @@ func compare(local, remote groups) (Direction, error) {
 
 // Service handles the same read-only operations on either side of the link.
 type Service struct {
-	load func(context.Context, []byte) (groups, error)
+	load   func(context.Context, []byte) (groups, error)
+	mu     sync.Mutex
+	caches map[string]cachedSnapshot
 }
 
-func New() *Service { return &Service{load: capture} }
+type cachedSnapshot struct {
+	groups  groups
+	version string
+	metrics SnapshotMetrics
+	created time.Time
+}
+
+const (
+	maxCachedSnapshots = 4
+	snapshotCacheTTL   = 2 * time.Minute
+)
+
+func New() *Service { return &Service{load: capture, caches: map[string]cachedSnapshot{}} }
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "version":
+		if s.caches == nil {
+			return nil, errors.New("对方无法读取同步版本")
+		}
+		return database.CurrentVersion(ctx)
+	case "metrics":
+		if s.caches == nil {
+			return SnapshotMetrics{}, nil
+		}
+		_, metrics, err := s.remoteSnapshot(ctx, secret)
+		return metrics, err
 	case "summary":
-		g, err := s.load(ctx, secret)
+		var g groups
+		var err error
+		if s.caches == nil {
+			g, err = s.load(ctx, secret)
+		} else {
+			g, _, err = s.remoteSnapshot(ctx, secret)
+		}
 		if err != nil {
 			return nil, errors.New("对方无法读取同步快照")
 		}
@@ -151,7 +207,13 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 		if err := json.Unmarshal(data, &req); err != nil {
 			return nil, errors.New("无效的同步请求")
 		}
-		g, err := s.load(ctx, secret)
+		var g groups
+		var err error
+		if s.caches == nil {
+			g, err = s.load(ctx, secret)
+		} else {
+			g, _, err = s.remoteSnapshot(ctx, secret)
+		}
 		if err != nil {
 			return nil, errors.New("对方无法读取同步快照")
 		}
@@ -172,8 +234,44 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 	}
 }
 
+func (s *Service) remoteSnapshot(ctx context.Context, secret []byte) (groups, SnapshotMetrics, error) {
+	version, err := database.CurrentVersion(ctx)
+	if err != nil {
+		return nil, SnapshotMetrics{}, err
+	}
+	sum := sha256.Sum256(secret)
+	key := fmt.Sprintf("remote:%s:%s", hex.EncodeToString(sum[:]), version.String())
+	s.mu.Lock()
+	if cached, ok := s.caches[key]; ok && time.Since(cached.created) <= snapshotCacheTTL {
+		s.mu.Unlock()
+		return cached.groups, SnapshotMetrics{CacheHits: 1}, nil
+	}
+	s.mu.Unlock()
+	g, metrics, err := captureMeasured(ctx, secret)
+	if err != nil {
+		return nil, metrics, err
+	}
+	after, err := database.CurrentVersion(ctx)
+	if err != nil {
+		return nil, metrics, err
+	}
+	if after != version {
+		return nil, metrics, errors.New("本机数据已变化，请重新预览")
+	}
+	s.mu.Lock()
+	s.caches[key] = cachedSnapshot{groups: g, version: version.String(), metrics: metrics, created: time.Now()}
+	for cacheKey := range s.caches {
+		if strings.HasPrefix(cacheKey, "remote:") && strings.HasPrefix(cacheKey, fmt.Sprintf("remote:%s:", hex.EncodeToString(sum[:]))) && cacheKey != key {
+			delete(s.caches, cacheKey)
+		}
+	}
+	s.mu.Unlock()
+	return g, metrics, nil
+}
+
 func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, error) {
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	finish, err := ch.BeginComparison(ctx)
 	if err != nil {
@@ -181,19 +279,63 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 	}
 	defer finish()
 	secret := ch.KeyDigestSecret()
+	roundID := ch.NewTransferRoundID()
+	endRound := ch.BeginTransferRound(roundID)
+	defer endRound()
+	diagnostics := Diagnostics{RoundID: roundID}
 	for attempt := 0; attempt < 3; attempt++ {
-		local, err := s.load(ctx, secret)
+		diagnostics.Attempts = attempt + 1
+		type snapshotResult struct {
+			groups  groups
+			metrics SnapshotMetrics
+			err     error
+		}
+		localStart := time.Now()
+		localReady := make(chan snapshotResult, 1)
+		go func() {
+			local, metrics, err := s.snapshot(ctx, ch, secret)
+			localReady <- snapshotResult{local, metrics, err}
+		}()
+		remoteStart := time.Now()
+		var b summary
+		err := ch.Call(ctx, "summary", nil, &b)
+		localResult := <-localReady
+		diagnostics.LocalMS += time.Since(localStart).Milliseconds()
+		diagnostics.LocalMetrics.Snapshots += localResult.metrics.Snapshots
+		diagnostics.LocalMetrics.CacheHits += localResult.metrics.CacheHits
+		diagnostics.LocalMetrics.SnapshotMS += localResult.metrics.SnapshotMS
+		diagnostics.LocalMetrics.ReadMS += localResult.metrics.ReadMS
+		diagnostics.LocalMetrics.SerializeMS += localResult.metrics.SerializeMS
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return Preview{}, errors.New("同步预览已取消或超时，可重新尝试")
+			}
+			return Preview{}, err
+		}
+		if localResult.err != nil {
+			return Preview{}, localResult.err
+		}
+		local := localResult.groups
+		localVersion, err := database.CurrentVersion(ctx)
 		if err != nil {
 			return Preview{}, err
 		}
 		a := local.summary()
-		var b summary
-		if err = ch.Call(ctx, "summary", nil, &b); err != nil {
-			return Preview{}, err
+		diagnostics.RemoteMS += time.Since(remoteStart).Milliseconds()
+		var remoteVersion database.Version
+		if ch.PreviewVersion() >= 2 {
+			if err = ch.Call(ctx, "version", nil, &remoteVersion); err != nil {
+				return Preview{}, err
+			}
 		}
+		compareStart := time.Now()
 		var res comparison
 		if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
 			return Preview{}, err
+		}
+		diagnostics.CompareMS += time.Since(compareStart).Milliseconds()
+		if ch.PreviewVersion() >= 2 {
+			_ = ch.Call(ctx, "metrics", nil, &diagnostics.RemoteMetrics)
 		}
 		if res.Groups == nil {
 			continue
@@ -206,18 +348,90 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		if err != nil {
 			return Preview{}, err
 		}
-		fresh, err := s.current(ctx, ch, summaryID(a), summaryID(b))
+		validateStart := time.Now()
+		fresh, err := s.current(ctx, ch, summaryID(a), summaryID(b), localVersion.String(), remoteVersion.String())
+		diagnostics.ValidateMS += time.Since(validateStart).Milliseconds()
 		if err != nil {
 			return Preview{}, err
 		}
 		if fresh {
-			return Preview{d, res.Changes, summaryID(a), summaryID(b)}, nil
+			diagnostics.ElapsedMS = time.Since(started).Milliseconds()
+			stats := ch.RoundTransferStats(roundID)
+			diagnostics.SentBytes = stats.SentBytes
+			diagnostics.ReceivedBytes = stats.ReceivedBytes
+			endRound()
+			if peer, peerErr := ch.PeerRoundTransferStats(ctx, roundID); peerErr == nil {
+				diagnostics.PeerSentBytes = peer.SentBytes
+				diagnostics.PeerReceivedBytes = peer.ReceivedBytes
+			}
+			return Preview{Local: d, Remote: res.Changes, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localVersion.String(), RemoteVersion: remoteVersion.String(), Diagnostics: diagnostics}, nil
 		}
 	}
 	return Preview{}, errors.New("两端数据仍在变化，请稍后重试")
 }
 
-func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remote string) (bool, error) {
+func (s *Service) snapshot(ctx context.Context, ch *network.Channel, secret []byte) (groups, SnapshotMetrics, error) {
+	version, err := database.CurrentVersion(ctx)
+	if err != nil {
+		return nil, SnapshotMetrics{}, err
+	}
+	key := fmt.Sprintf("%p:%d:%s", ch, ch.PreviewVersion(), version.String())
+	s.mu.Lock()
+	if cached, ok := s.caches[key]; ok && time.Since(cached.created) <= snapshotCacheTTL {
+		s.mu.Unlock()
+		return cached.groups, SnapshotMetrics{CacheHits: 1}, nil
+	}
+	s.mu.Unlock()
+	type buildResult struct {
+		groups  groups
+		metrics SnapshotMetrics
+		err     error
+	}
+	result := make(chan buildResult, 1)
+	go func() {
+		groups, metrics, err := captureMeasured(ctx, secret)
+		result <- buildResult{groups, metrics, err}
+	}()
+	var groups groups
+	var metrics SnapshotMetrics
+	select {
+	case <-ctx.Done():
+		return nil, metrics, ctx.Err()
+	case built := <-result:
+		groups, metrics, err = built.groups, built.metrics, built.err
+	}
+	if err != nil {
+		return nil, metrics, err
+	}
+	after, err := database.CurrentVersion(ctx)
+	if err != nil {
+		return nil, metrics, err
+	}
+	if after != version {
+		return nil, metrics, errors.New("本机数据已变化，请重新预览")
+	}
+	s.mu.Lock()
+	s.caches[key] = cachedSnapshot{groups: groups, version: version.String(), metrics: metrics, created: time.Now()}
+	for cacheKey := range s.caches {
+		if cacheKey != key && strings.HasPrefix(cacheKey, fmt.Sprintf("%p:", ch)) {
+			delete(s.caches, cacheKey)
+		}
+	}
+	for len(s.caches) > maxCachedSnapshots {
+		oldestKey := ""
+		var oldest time.Time
+		for cacheKey, cached := range s.caches {
+			if oldestKey == "" || cached.created.Before(oldest) {
+				oldestKey, oldest = cacheKey, cached.created
+			}
+		}
+		delete(s.caches, oldestKey)
+	}
+	s.mu.Unlock()
+	return groups, metrics, nil
+}
+
+func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
 	finish, err := ch.BeginPreview()
 	if err != nil {
 		return false, err
@@ -225,15 +439,25 @@ func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remot
 	defer finish()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	return s.current(ctx, ch, local, remote)
+	return s.current(ctx, ch, local, remote, localVersion, remoteVersion)
 }
 
-func (s *Service) current(ctx context.Context, ch *network.Channel, local, remote string) (bool, error) {
-	now, err := s.load(ctx, ch.KeyDigestSecret())
+func (s *Service) current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
+	now, err := database.CurrentVersion(ctx)
 	if err != nil {
 		return false, err
 	}
-	if summaryID(now.summary()) != local {
+	if localVersion != "" && now.String() != localVersion {
+		return false, nil
+	}
+	if ch.PreviewVersion() >= 2 {
+		var other database.Version
+		if err := ch.Call(ctx, "version", nil, &other); err != nil {
+			return false, err
+		}
+		return remoteVersion != "" && other.String() == remoteVersion, nil
+	}
+	if s.cachedSummary(ch, now) != local {
 		return false, nil
 	}
 	var other summary
@@ -241,4 +465,26 @@ func (s *Service) current(ctx context.Context, ch *network.Channel, local, remot
 		return false, err
 	}
 	return summaryID(other) == remote, nil
+}
+
+func (s *Service) cachedSummary(ch *network.Channel, version database.Version) string {
+	prefix := fmt.Sprintf("%p:%d:", ch, ch.PreviewVersion())
+	key := prefix + version.String()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cached, ok := s.caches[key]; ok {
+		return summaryID(cached.groups.summary())
+	}
+	return ""
+}
+
+func (s *Service) Invalidate(ch *network.Channel) {
+	prefix := fmt.Sprintf("%p:", ch)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.caches {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.caches, key)
+		}
+	}
 }

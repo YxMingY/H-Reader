@@ -102,6 +102,7 @@ function previewError(error) {
     }
   }
   if (/context deadline exceeded|timeout/i.test(message)) return '比较超时，请稍后重试。'
+  if (/已取消或超时/.test(message)) return '预览已取消或超时，可以重新尝试。'
   if (/context canceled|failed to (read|write)|closed network/i.test(message)) {
     return '设备连接已中断，请在重新连接后重试。'
   }
@@ -131,7 +132,7 @@ async function check(id, request) {
   const data = result.value
   updating.value = true
   try {
-    pending = api.SyncPreviewCurrent(id, data.LocalSummary, data.RemoteSummary)
+    pending = api.SyncPreviewCurrent(id, data.LocalSummary, data.RemoteSummary, data.LocalVersion || '', data.RemoteVersion || '')
     const current = await pending
     if (request !== generation) return
     if (current) timer = setTimeout(() => check(id, request), 10000)
@@ -166,8 +167,21 @@ function close() {
         <p v-if="busy" role="status">正在比较两台设备…</p>
         <p v-else-if="updating" role="status">正在检查预览是否有更新…</p>
         <p v-if="failure" role="alert">{{ failure }}</p>
-        <template v-if="result">
-          <table>
+         <template v-if="result">
+           <details class="diagnostics">
+             <summary>诊断信息</summary>
+             <dl>
+               <dt>本轮</dt><dd>{{ result.Diagnostics?.RoundID || '不可用' }}</dd>
+               <dt>尝试次数</dt><dd>{{ result.Diagnostics?.Attempts || 0 }}</dd>
+               <dt>总耗时</dt><dd>{{ result.Diagnostics?.ElapsedMS ?? '不可用' }} ms</dd>
+               <dt>本机快照</dt><dd>{{ result.Diagnostics?.LocalMetrics?.Snapshots ?? '不可用' }} 次</dd>
+               <dt>对端快照</dt><dd>{{ result.Diagnostics?.RemoteMetrics?.Snapshots ?? '不可用' }} 次</dd>
+               <dt>本机收发</dt><dd>{{ bytes(result.Diagnostics?.SentBytes || 0) }} / {{ bytes(result.Diagnostics?.ReceivedBytes || 0) }}</dd>
+               <dt>对端收发</dt><dd>{{ bytes(result.Diagnostics?.PeerSentBytes || 0) }} / {{ bytes(result.Diagnostics?.PeerReceivedBytes || 0) }}</dd>
+               <dt>阶段耗时</dt><dd>本机 {{ result.Diagnostics?.LocalMS ?? '不可用' }} ms，对端 {{ result.Diagnostics?.RemoteMS ?? '不可用' }} ms，比较 {{ result.Diagnostics?.CompareMS ?? '不可用' }} ms，复核 {{ result.Diagnostics?.ValidateMS ?? '不可用' }} ms</dd>
+             </dl>
+           </details>
+           <table>
             <caption>记录变更</caption>
             <thead><tr><th scope="col">项目</th><th scope="col">本机接收</th><th scope="col">对方接收</th></tr></thead>
             <tbody>
@@ -216,6 +230,11 @@ function close() {
 .preview-dialog { box-sizing: border-box; width: min(540px, 92vw); max-height: 85vh; overflow: auto; padding: 22px; border-radius: 14px; background: white; color: #293951; font-size: 14px; overflow-wrap: anywhere; }
 h3 { margin: 0 0 14px; }
 table { width: 100%; border-collapse: collapse; }
+.diagnostics { margin: 14px 0; padding: 10px 12px; border: 1px solid #e2e8f1; border-radius: 8px; }
+.diagnostics summary { cursor: pointer; font-weight: 600; }
+.diagnostics dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 10px 0 0; }
+.diagnostics dt { color: #65758b; }
+.diagnostics dd { margin: 0; text-align: right; }
 caption { text-align: left; margin-bottom: 8px; }
 th, td { padding: 8px; text-align: right; border-bottom: 1px solid #e2e8f1; }
 th:first-child { text-align: left; }

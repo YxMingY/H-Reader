@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"hreader/services/database"
 	"hreader/services/exchange"
@@ -37,6 +38,14 @@ type group struct {
 
 type groups map[string]json.RawMessage
 type summary map[string]string
+
+type SnapshotMetrics struct {
+	Snapshots   int
+	CacheHits   int
+	SnapshotMS  int64
+	ReadMS      int64
+	SerializeMS int64
+}
 
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
@@ -177,22 +186,31 @@ func (g groups) unpack() (exchange.State, map[string]int64, error) {
 }
 
 func capture(ctx context.Context, secret []byte) (groups, error) {
+	g, _, err := captureMeasured(ctx, secret)
+	return g, err
+}
+
+func captureMeasured(ctx context.Context, secret []byte) (groups, SnapshotMetrics, error) {
+	var metrics SnapshotMetrics
 	dir, err := os.MkdirTemp("", "hreader-sync-preview-*")
 	if err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
 	defer os.RemoveAll(dir)
 	file, err := os.CreateTemp(dir, "snapshot-*.db")
 	if err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
 	path := file.Name()
 	if err := file.Close(); err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
+	started := time.Now()
 	meta, err := database.SnapshotTo(ctx, path, nil, true, false)
+	metrics.Snapshots = 1
+	metrics.SnapshotMS = time.Since(started).Milliseconds()
 	if err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
 	p := filepath.ToSlash(path)
 	if !strings.HasPrefix(p, "/") {
@@ -201,12 +219,17 @@ func capture(ctx context.Context, secret []byte) (groups, error) {
 	u := url.URL{Scheme: "file", Path: p, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
 	defer db.Close()
+	started = time.Now()
 	state, err := exchange.ReadSnapshot(ctx, db, meta.Files)
+	metrics.ReadMS = time.Since(started).Milliseconds()
 	if err != nil {
-		return nil, err
+		return nil, metrics, err
 	}
-	return pack(state, meta.Assets, secret)
+	started = time.Now()
+	g, err := pack(state, meta.Assets, secret)
+	metrics.SerializeMS = time.Since(started).Milliseconds()
+	return g, metrics, err
 }

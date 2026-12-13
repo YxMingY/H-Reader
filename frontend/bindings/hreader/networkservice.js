@@ -69,10 +69,12 @@ export function Status() {
  * @param {string} id
  * @param {string} local
  * @param {string} remote
+ * @param {string} localVersion
+ * @param {string} remoteVersion
  * @returns {$CancellablePromise<boolean>}
  */
-export function SyncPreviewCurrent(id, local, remote) {
-    return $Call.ByID(2956034129, id, local, remote);
+export function SyncPreviewCurrent(id, local, remote, localVersion, remoteVersion) {
+    return $Call.ByID(2956034129, id, local, remote, localVersion, remoteVersion);
 }
 
 /**
