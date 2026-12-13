@@ -173,6 +173,10 @@ function close() {
              <dl>
                <dt>本轮</dt><dd>{{ result.Diagnostics?.RoundID || '不可用' }}</dd>
                <dt>尝试次数</dt><dd>{{ result.Diagnostics?.Attempts || 0 }}</dd>
+               <template v-if="result.Diagnostics?.Mode">
+                 <dt>比较方式</dt><dd>{{ result.Diagnostics.Mode }}<span v-if="result.Diagnostics.Fallback">（{{ result.Diagnostics.Fallback }}）</span></dd>
+                 <dt v-if="result.Diagnostics.Mode === '分页核对'">分页</dt><dd v-if="result.Diagnostics.Mode === '分页核对'">清单 {{ result.Diagnostics.ManifestPages }} 页，正文 {{ result.Diagnostics.BodyPages }} 页 / {{ result.Diagnostics.BodyRecords }} 条</dd>
+               </template>
                <dt>总耗时</dt><dd>{{ result.Diagnostics?.ElapsedMS ?? '不可用' }} ms</dd>
                <dt>本机快照</dt><dd>{{ result.Diagnostics?.LocalMetrics?.Snapshots ?? '不可用' }} 次</dd>
                <dt>对端快照</dt><dd>{{ result.RemoteVersion ? result.Diagnostics.RemoteMetrics.Snapshots + ' 次' : '不可用' }}</dd>

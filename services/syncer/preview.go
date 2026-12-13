@@ -49,6 +49,11 @@ type Diagnostics struct {
 	PeerSentBytes     uint64
 	PeerReceivedBytes uint64
 	CacheHit          bool
+	Mode              string
+	Fallback          string
+	ManifestPages     int
+	BodyPages         int
+	BodyRecords       int
 }
 
 type transfer struct {
@@ -182,6 +187,7 @@ type cachedSnapshot struct {
 	version string
 	metrics SnapshotMetrics
 	created time.Time
+	indexes map[string]*recordIndex
 }
 
 type snapshotBuild struct {
@@ -206,6 +212,10 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "preview.manifest":
+		return s.serveManifest(ctx, secret, data)
+	case "preview.bodies":
+		return s.serveBodies(ctx, secret, data)
 	case "version":
 		if s.caches == nil {
 			return nil, errors.New("对方无法读取同步版本")
@@ -299,7 +309,7 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 		build.err = ctx.Err()
 	}
 	if build.err == nil {
-		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now()}
+		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now(), indexes: map[string]*recordIndex{}}
 		pruneCaches(s.caches, maxCachedSnapshots)
 	}
 	close(build.done)
@@ -320,7 +330,11 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 	roundID := ch.NewTransferRoundID()
 	endRound := ch.BeginTransferRound(roundID)
 	defer endRound()
-	diagnostics := Diagnostics{RoundID: roundID}
+	diagnostics := Diagnostics{RoundID: roundID, Mode: "分页核对"}
+	if ch.PreviewVersion() < 3 {
+		diagnostics.Mode = "分组核对"
+		diagnostics.Fallback = "对方版本不支持分页"
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		diagnostics.Attempts = attempt + 1
 		type snapshotResult struct {
@@ -362,15 +376,34 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		local := localResult.groups
 		a := local.summary()
 		compareStart := time.Now()
-		var res comparison
-		if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
-			return Preview{}, err
+		var remote groups
+		var other Direction
+		if ch.PreviewVersion() >= 3 {
+			var stats pageStats
+			remote, stats, err = pagedGroups(ctx, ch.Call, local, a, peer)
+			diagnostics.ManifestPages += stats.ManifestPages
+			diagnostics.BodyPages += stats.BodyPages
+			diagnostics.BodyRecords += stats.BodyRecords
+			diagnostics.RemoteMetrics.add(stats.Metrics)
+			if errors.Is(err, errPagedStale) {
+				continue
+			}
+			if err != nil {
+				return Preview{}, err
+			}
+			other, err = compare(remote, local)
+		} else {
+			var res comparison
+			if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
+				return Preview{}, err
+			}
+			diagnostics.RemoteMetrics.add(res.Metrics)
+			if res.Groups == nil {
+				continue
+			}
+			remote, err = combine(local, b, res.Groups)
+			other = res.Changes
 		}
-		diagnostics.RemoteMetrics.add(res.Metrics)
-		if res.Groups == nil {
-			continue
-		}
-		remote, err := combine(local, b, res.Groups)
 		if err != nil {
 			return Preview{}, err
 		}
@@ -397,7 +430,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 					diagnostics.PeerReceivedBytes = peer.ReceivedBytes
 				}
 			}
-			return Preview{Local: d, Remote: res.Changes, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version, Diagnostics: diagnostics}, nil
+			return Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version, Diagnostics: diagnostics}, nil
 		}
 	}
 	return Preview{}, errors.New("两端数据仍在变化，请稍后重试")
