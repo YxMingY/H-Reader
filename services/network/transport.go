@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -138,7 +139,7 @@ func (c *Channel) KeyDigestSecret() []byte {
 	return append([]byte(nil), c.secret...)
 }
 
-func (c *Channel) write(f frame) error {
+func (c *Channel) write(f frame) (err error) {
 	if len(f.Body) > maxBody {
 		return errors.New("同步预览消息超过 64 MiB")
 	}
@@ -150,6 +151,13 @@ func (c *Channel) write(f frame) error {
 	defer c.writeMu.Unlock()
 	ctx, cancel := context.WithTimeout(c.ctx, 25*time.Second)
 	defer cancel()
+	defer func() {
+		if err != nil {
+			log.Printf("network preview write failed request=%d bytes=%d timeout=%t canceled=%t cause=%T",
+				f.ID, f.Bytes, errors.Is(ctx.Err(), context.DeadlineExceeded), c.ctx.Err() != nil, err)
+			err = errors.New("设备连接已中断，请在重新连接后重试。")
+		}
+	}()
 	if err := wsjson.Write(ctx, c.conn, f); err != nil {
 		return err
 	}
@@ -235,15 +243,18 @@ func (c *Channel) Call(ctx context.Context, method string, input, output any) er
 	}
 }
 
-func (c *Channel) serve(handler Handler) {
+func (c *Channel) serve(handler Handler) error {
 	var active uint64
 	var stop context.CancelFunc
 	var done <-chan struct{}
 	var last uint64
 	for {
 		f, err := c.read()
-		if err != nil || f.ID == 0 {
-			return
+		if err != nil {
+			return err
+		}
+		if f.ID == 0 {
+			return errors.New("同步消息缺少编号")
 		}
 		switch f.Kind {
 		case "response":
@@ -261,13 +272,13 @@ func (c *Channel) serve(handler Handler) {
 			}
 		case "request":
 			if f.ID <= last {
-				return
+				return errors.New("同步请求编号重复")
 			}
 			last = f.ID
 			if f.Method == "preview.begin" || f.Method == "preview.end" {
 				body, _ := json.Marshal(c.reservation(f.Method))
-				if c.write(frame{ID: f.ID, Kind: "response", Body: body}) != nil {
-					return
+				if err := c.write(frame{ID: f.ID, Kind: "response", Body: body}); err != nil {
+					return err
 				}
 				continue
 			}
@@ -275,8 +286,8 @@ func (c *Channel) serve(handler Handler) {
 				select {
 				case <-done:
 				default:
-					if c.write(frame{ID: f.ID, Kind: "response", Error: "对方正在处理同步预览"}) != nil {
-						return
+					if err := c.write(frame{ID: f.ID, Kind: "response", Error: "对方正在处理同步预览"}); err != nil {
+						return err
 					}
 					continue
 				}
@@ -302,7 +313,7 @@ func (c *Channel) serve(handler Handler) {
 				}
 			}()
 		default:
-			return
+			return errors.New("未知同步消息类型")
 		}
 	}
 }

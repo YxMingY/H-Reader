@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,6 +196,28 @@ func TestPublicFirstThenFallback(t *testing.T) {
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })
 	await(t, b, func() bool { return b.online[a.id] != nil })
+	var status struct {
+		Connections  map[string]connectionInfo
+		PublicStatus map[string]string
+		Peers        map[string]Peer
+	}
+	if err := json.Unmarshal([]byte(a.Status()), &status); err != nil {
+		t.Fatal(err)
+	}
+	info := status.Connections[b.id]
+	if !info.Local || info.Incoming || info.Address != cfg.Peers[b.id].Address ||
+		status.Peers[b.id].Public != ln.Addr().String() || status.PublicStatus[b.id] != "上次连接失败" {
+		t.Fatalf("wrong fallback route: %+v", status)
+	}
+	// Wait through a full reconnect cycle while the LAN socket is healthy.
+	ln.SetDeadline(time.Now().Add(3500 * time.Millisecond))
+	if extra, err := ln.Accept(); err == nil {
+		extra.Close()
+		t.Fatal("retried public endpoint while LAN was healthy")
+	} else if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(err)
+	}
+
 }
 
 func TestAddress(t *testing.T) {
@@ -396,5 +420,95 @@ func TestAuthenticatedPreviewChannel(t *testing.T) {
 	}
 	if _, err := a.PreviewChannel(b.id); err == nil {
 		t.Fatal("preview after revocation")
+	}
+}
+
+// Hold one direction of the TLS stream long enough to miss the old two-second
+// heartbeat deadline while an actual multi-frame preview request is in flight.
+func TestPreviewSurvivesStalledStream(t *testing.T) {
+	echo := func(_ context.Context, _ []byte, _ string, data json.RawMessage) (any, error) {
+		return data, nil
+	}
+	a, b := instance(t, "", echo), instance(t, "", echo)
+	proxy, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	var pause atomic.Bool
+	go func() {
+		client, err := proxy.Accept()
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		server, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", b.port))
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		go io.Copy(client, server)
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+			if pause.Swap(false) {
+				time.Sleep(4500 * time.Millisecond)
+			}
+			if _, err := server.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}()
+	if err := a.Connect("127.0.0.1", proxy.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if err := a.Decide(x.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decide(y.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	await(t, b, func() bool { return b.online[a.id] != nil })
+	ch, err := a.PreviewChannel(b.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	release, err := ch.BeginComparison(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pause.Store(true)
+	data := bytes.Repeat([]byte("x"), 2<<20)
+	var reply []byte
+	if err := ch.Call(ctx, "compare", data, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(reply, data) || pause.Load() {
+		t.Fatal("stalled transfer did not complete")
+	}
+	// A later connection with a higher rank must leave this preview intact.
+	if err := a.ConnectManual("localhost", b.port); err != nil {
+		t.Fatal(err)
+	}
+	await(t, a, func() bool { return a.cfg.Peers[b.id].Public != "" })
+	release()
+	for i := range 12 {
+		finish, err := ch.BeginComparison(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer int
+		err = ch.Call(ctx, "summary", i, &answer)
+		finish()
+		if err != nil || answer != i {
+			t.Fatalf("request %d: got %d, err %v", i, answer, err)
+		}
 	}
 }

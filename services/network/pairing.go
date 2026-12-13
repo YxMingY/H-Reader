@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"slices"
 	"strconv"
@@ -20,7 +21,8 @@ type hello struct {
 	Port       int
 	Trusted    bool
 	PublicDial bool
-	Preview    int `json:",omitempty"`
+	Existing   string `json:",omitempty"`
+	Preview    int    `json:",omitempty"`
 }
 
 func (m *Manager) reject() {
@@ -49,7 +51,8 @@ func (m *Manager) Decide(token string, yes bool) error {
 	return nil
 }
 
-func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pair, manual bool, a, host string) {
+func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pair, manual bool, a, endpoint string) {
+	host, _, _ := net.SplitHostPort(endpoint)
 	defer c.CloseNow()
 	c.SetReadLimit(2048)
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -65,6 +68,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
 		me.Preview = 1
+		if existing := m.online[id]; existing != nil {
+			me.Existing = existing.token
+		}
 	}
 	m.Unlock()
 	var other hello
@@ -139,6 +145,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			return
 		}
 	}
+	if out && a == p.Public {
+		m.publicStatus[id] = "上次连接成功"
+	}
 	// Both ends rank the same physical socket first.
 	rank := 0
 	if out == (m.id < id) {
@@ -147,13 +156,27 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	if me.PublicDial || (!out && other.PublicDial) {
 		rank += 2
 	}
-	l := &link{rank: rank, cancel: cancel}
+	// Both peers must agree to keep the same authenticated connection.
+	// Simultaneous initial dials still converge via the rank above.
+	if me.Existing != "" && me.Existing == other.Existing {
+		m.Unlock()
+		return
+	}
+	l := &link{rank: rank, cancel: cancel, info: connectionInfo{
+		Address: endpoint, Local: local(net.ParseIP(host)), Incoming: !out,
+	}}
 	if me.Preview == 1 && other.Preview == 1 {
 		secret, err := state.ExportKeyingMaterial("hreader preview v1", nil, 32)
 		if err != nil {
 			m.Unlock()
 			return
 		}
+		token, err := state.ExportKeyingMaterial("hreader link id v1", nil, 16)
+		if err != nil {
+			m.Unlock()
+			return
+		}
+		l.token = fmt.Sprintf("%x", token)
 		l.rpc = newChannel(ctx, c, secret, m.id < id)
 	}
 	if old := m.online[id]; old != nil {
@@ -161,9 +184,11 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			m.Unlock()
 			return
 		}
+		log.Printf("network peer=%.8s replacing simultaneous connection rank=%d new=%d", id, old.rank, l.rank)
 		old.cancel()
 	}
 	m.online[id] = l
+	log.Printf("network peer=%.8s connected local=%t incoming=%t", id, l.info.Local, !out)
 	if newPair && out && l.rpc != nil {
 		m.paired = &pairPrompt{ID: id, Name: p.Name, Token: fmt.Sprintf("%x", randBytes(16))}
 	}
@@ -183,7 +208,12 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	if l.rpc == nil {
 		closed = c.CloseRead(ctx)
 	} else {
-		go func() { defer cancel(); l.rpc.serve(m.handler) }()
+		go func() {
+			defer cancel()
+			if err := l.rpc.serve(m.handler); err != nil && ctx.Err() == nil {
+				log.Printf("network peer=%.8s read loop ended cause=%T close_status=%d", id, err, websocket.CloseStatus(err))
+			}
+		}()
 	}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -192,10 +222,16 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		case <-closed.Done():
 			return
 		case <-tick.C:
-			ping, done := context.WithTimeout(ctx, 2*time.Second)
+			// Pong handling shares the stream with preview chunks. Allow a slow
+			// frame to complete before declaring the peer offline.
+			ping, done := context.WithTimeout(ctx, 10*time.Second)
 			err := c.Ping(ping)
+			timedOut := errors.Is(ping.Err(), context.DeadlineExceeded)
 			done()
 			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("network peer=%.8s heartbeat failed timeout=%t cause=%T", id, timedOut, err)
+				}
 				return
 			}
 		}

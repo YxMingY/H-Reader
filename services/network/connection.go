@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log"
 	"maps"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 
 	"github.com/coder/websocket"
@@ -56,11 +58,16 @@ func (m *Manager) dialMode(a, id string, pair, manual bool) error {
 	if pair {
 		url += "?pair=1"
 	}
+	// Capture the endpoint actually selected by DNS and the TCP dialer.
+	var endpoint string
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { endpoint = info.Conn.RemoteAddr().String() },
+	})
 	c, r, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
 		return err
 	}
-	go m.session(c, r.TLS, true, pair, manual, a, "")
+	go m.session(c, r.TLS, true, pair, manual, a, endpoint)
 	return nil
 }
 
@@ -70,7 +77,7 @@ func (m *Manager) reconnect() {
 	for {
 		m.Lock()
 		for id, p := range m.cfg.Peers {
-			if m.busy[id] || m.pending != nil || m.online[id] != nil && (p.Public == "" || m.online[id].rank >= 2) {
+			if m.busy[id] || m.pending != nil || m.online[id] != nil {
 				continue
 			}
 			m.busy[id] = true
@@ -104,7 +111,7 @@ func (m *Manager) retry(id string, p Peer, found map[string]string) {
 		}
 		seen[a] = true
 		m.Lock()
-		ok := m.cfg.Peers[id] == p && (m.online[id] == nil || a == p.Public && m.online[id].rank < 2)
+		ok := m.cfg.Peers[id] == p && m.online[id] == nil
 		m.Unlock()
 		if !ok {
 			return
@@ -112,6 +119,20 @@ func (m *Manager) retry(id string, p Peer, found map[string]string) {
 		err := m.dial(a, id, false)
 		if err == nil {
 			return
+		}
+		if a == p.Public {
+			m.Lock()
+			if m.cfg.Peers[id].Public == a {
+				status := "上次连接失败"
+				if errors.Is(err, mismatch) {
+					status = "身份不匹配"
+				}
+				if m.publicStatus[id] != status {
+					log.Printf("network peer=%.8s public_dial_failed cause=%T", id, err)
+				}
+				m.publicStatus[id] = status
+			}
+			m.Unlock()
 		}
 		if errors.Is(err, mismatch) {
 			m.Lock()

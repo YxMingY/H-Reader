@@ -11,6 +11,10 @@ watch(() => state.value.name, () => {
 }, { immediate: true })
 const nearby = computed(() => Object.entries(state.value.nearby || {}).filter(([addr]) =>
   !Object.values(state.value.peers).some(peer => peer.Address === addr || peer.Public === addr)))
+function connectionLabel(connection) {
+  const route = connection.Local ? '局域网' : '公网'
+  return route + ' · ' + connection.Address + (connection.Incoming ? '（对方发起）' : '')
+}
 function split(addr) {
   const i = addr.lastIndexOf(':')
   return [addr.slice(0,i), Number(addr.slice(i+1))]
@@ -50,12 +54,16 @@ async function remove(id) {
       <p v-if="!Object.keys(state.peers).length">暂无配对设备</p>
       <div v-for="(peer,id) in state.peers" :key="id">
         <div class="row">
-          <span>{{ peer.Name }}<small>{{ peer.Public || peer.Address || '来自远程连接' }}</small></span>
+          <span>{{ peer.Name }}
+            <small v-if="state.connections?.[id]">{{ connectionLabel(state.connections[id]) }}</small>
+          </span>
           <b :class="{up:state.online[id]}">{{ state.online[id]?'已连接':'离线' }}</b>
           <button v-if="state.preview?.[id]" @click="syncDevice = id">同步预览</button>
           <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">
+          <p v-if="peer.Public">已保存的公网入口　{{ peer.Public }}（{{ state.publicStatus?.[id] || '本次启动尚无连接结果' }}）</p>
+          <p v-if="peer.Address">已保存的局域网地址　{{ peer.Address }}</p>
           <button class="danger" @click="remove(id)">解除配对</button>
         </template>
       </div>

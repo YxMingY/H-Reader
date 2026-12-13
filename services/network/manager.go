@@ -28,7 +28,15 @@ type pairing struct {
 	decision              chan bool
 }
 
+type connectionInfo struct {
+	Address  string
+	Local    bool
+	Incoming bool
+}
+
 type link struct {
+	info   connectionInfo
+	token  string
 	rpc    *Channel
 	rank   int
 	cancel context.CancelFunc
@@ -45,6 +53,7 @@ type Manager struct {
 	port            int
 	pending         *pairing
 	online          map[string]*link
+	publicStatus    map[string]string
 	nearby          map[string]string
 	seen            map[string]time.Time
 	busy            map[string]bool
@@ -74,7 +83,7 @@ func start(path string, discover bool, timeout time.Duration, handlers ...Handle
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		ctx: ctx, cancel: cancel, path: path, cfg: s, cert: cert, id: fingerprint(leaf),
-		online: map[string]*link{}, seen: map[string]time.Time{}, nearby: map[string]string{},
+		online: map[string]*link{}, publicStatus: map[string]string{}, seen: map[string]time.Time{}, nearby: map[string]string{},
 		busy: map[string]bool{}, probes: map[string]time.Time{}, last: map[string]time.Time{}, pairTimeout: timeout,
 		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
 	}
@@ -122,13 +131,16 @@ func (m *Manager) Status() string {
 	defer m.Unlock()
 	online := map[string]bool{}
 	capable := map[string]bool{}
+	connections := map[string]connectionInfo{}
 	for id, link := range m.online {
+		connections[id] = link.info
 		capable[id] = link.rpc != nil
 		online[id] = true
 	}
 	b, _ := json.Marshal(map[string]any{
 		"name": m.cfg.Name, "port": m.port, "public": m.cfg.Public,
 		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
+		"connections": connections, "publicStatus": m.publicStatus,
 		"preview": capable, "paired": m.paired,
 		"notice": m.notice, "serial": m.serial, "warning": m.warning,
 	})
@@ -199,6 +211,9 @@ func (m *Manager) savePeer(id string, p Peer) error {
 	}
 	if err := storage.WriteJSON(m.path, next); err != nil {
 		return err
+	}
+	if p.Public != m.cfg.Peers[id].Public || p.Name == "" {
+		delete(m.publicStatus, id)
 	}
 	m.cfg = next
 	return nil
@@ -293,7 +308,7 @@ func (m *Manager) accept(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	m.session(c, r.TLS, false, r.URL.Query().Get("pair") == "1", false, "", host)
+	m.session(c, r.TLS, false, r.URL.Query().Get("pair") == "1", false, "", r.RemoteAddr)
 }
 
 // Drop non-local connections before TLS unless the user enabled public access.

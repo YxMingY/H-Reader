@@ -92,6 +92,22 @@ onUnmounted(() => {
   clearTimeout(timer)
 })
 
+function previewError(error) {
+  let message = error?.message || String(error)
+  if (message.startsWith('{')) {
+    try {
+      message = JSON.parse(message).message || ''
+    } catch {
+      message = ''
+    }
+  }
+  if (/context deadline exceeded|timeout/i.test(message)) return '比较超时，请稍后重试。'
+  if (/context canceled|failed to (read|write)|closed network/i.test(message)) {
+    return '设备连接已中断，请在重新连接后重试。'
+  }
+  return message || '同步预览失败，请重试。'
+}
+
 async function load(id, request) {
   busy.value = true
   failure.value = ''
@@ -102,7 +118,7 @@ async function load(id, request) {
     result.value = data
     timer = setTimeout(() => check(id, request), 10000)
   } catch (error) {
-    if (request === generation) failure.value = String(error)
+    if (request === generation) failure.value = previewError(error)
   } finally {
     if (request === generation) {
       busy.value = false
@@ -126,7 +142,7 @@ async function check(id, request) {
   } catch (error) {
     if (request === generation) {
       result.value = null
-      failure.value = String(error)
+      failure.value = previewError(error)
     }
   } finally {
     if (request === generation) {
