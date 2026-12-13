@@ -43,7 +43,7 @@ func upgradeExchange(tx *sql.Tx) error {
 			return err
 		}
 	}
-	return createChangeTriggers(tx, true)
+	return createChangeTriggers(tx, true, false)
 }
 
 type Change struct {

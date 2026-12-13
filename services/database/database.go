@@ -97,11 +97,21 @@ func OpenWithProgress(root string, upgrade bool, report Reporter) error {
 				if err := upgradeExchange(tx); err != nil {
 					return err
 				}
-				return upgradeSync(tx)
+				if err := upgradeSync(tx); err != nil {
+					return err
+				}
+				return upgradeSyncRoutes(tx)
 			})
 		case 3:
-			err = transaction(db, upgradeSync)
+			err = transaction(db, func(tx *sql.Tx) error {
+				if err := upgradeSync(tx); err != nil {
+					return err
+				}
+				return upgradeSyncRoutes(tx)
+			})
 		case 4:
+			err = transaction(db, upgradeSyncRoutes)
+		case 5:
 		default:
 			err = fmt.Errorf("不支持的数据库版本 %d", v)
 		}

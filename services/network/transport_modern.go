@@ -199,13 +199,25 @@ type modernTask struct {
 	completed atomic.Bool
 }
 
+type peerContextKey struct{}
+
+type AuthenticatedPair struct {
+	Local, Peer string
+}
+
+func PeerFromContext(ctx context.Context) AuthenticatedPair {
+	pair, _ := ctx.Value(peerContextKey{}).(AuthenticatedPair)
+	return pair
+}
+
 func (c *Channel) serveModern(handler Handler) error {
 	type control struct {
 		f     frame
 		after func()
 	}
 	controls := make(chan control, 16)
-	ctx, stop := context.WithCancel(c.ctx)
+	linkCtx := context.WithValue(c.ctx, peerContextKey{}, AuthenticatedPair{c.localID, c.peerID})
+	ctx, stop := context.WithCancel(linkCtx)
 	defer stop()
 	go func() {
 		for {

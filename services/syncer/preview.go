@@ -54,6 +54,7 @@ type Diagnostics struct {
 	ManifestPages     int
 	BodyPages         int
 	BodyRecords       int
+	Pending           int64
 }
 
 type transfer struct {
@@ -212,6 +213,10 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "preview.incremental":
+		return s.serveIncremental(ctx, data)
+	case "preview.scopeSummary":
+		return s.serveScopedSummary(ctx, secret, data)
 	case "preview.manifest":
 		return s.serveManifest(ctx, secret, data)
 	case "preview.bodies":
@@ -337,6 +342,33 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		diagnostics.Attempts = attempt + 1
+		var incremental *incrementalPlan
+		if ch.PreviewVersion() >= 3 {
+			var fallback string
+			incremental, fallback, err = s.incremental(ctx, ch)
+			if errors.Is(err, errPagedStale) {
+				continue
+			}
+			if err != nil {
+				return Preview{}, err
+			}
+			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
+			if incremental != nil {
+				diagnostics.Mode, diagnostics.Pending = "增量核对", incremental.pending
+				if len(incremental.groups) == 0 {
+					fresh, currentErr := s.current(ctx, ch, "", "", incremental.local.String(), incremental.remote.String())
+					if currentErr != nil {
+						return Preview{}, currentErr
+					}
+					if !fresh {
+						continue
+					}
+					empty := Direction{ByType: map[string]Counts{}}
+					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
+					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
+				}
+			}
+		}
 		type snapshotResult struct {
 			version string
 			elapsed int64
@@ -353,7 +385,9 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		remoteStart := time.Now()
 		var peer snapshotSummary
 		var err error
-		if ch.PreviewVersion() >= 2 {
+		if incremental != nil {
+			err = ch.Call(ctx, "preview.scopeSummary", scopedSummaryRequest{incremental.remote.String(), incremental.groups}, &peer)
+		} else if ch.PreviewVersion() >= 2 {
 			err = ch.Call(ctx, "summary", true, &peer)
 		} else {
 			err = ch.Call(ctx, "summary", nil, &peer.Summary)
@@ -374,6 +408,12 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			return Preview{}, localResult.err
 		}
 		local := localResult.groups
+		if incremental != nil {
+			if localResult.version != incremental.local.String() || peer.Version != incremental.remote.String() {
+				continue
+			}
+			local = filterGroups(local, incremental.groups)
+		}
 		a := local.summary()
 		compareStart := time.Now()
 		var remote groups
@@ -419,21 +459,25 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			return Preview{}, err
 		}
 		if fresh {
-			diagnostics.ElapsedMS = time.Since(started).Milliseconds()
-			stats := ch.RoundTransferStats(roundID)
-			diagnostics.SentBytes = stats.SentBytes
-			diagnostics.ReceivedBytes = stats.ReceivedBytes
-			endRound()
-			if ch.PreviewVersion() >= 2 {
-				if peer, peerErr := ch.PeerRoundTransferStats(ctx, roundID); peerErr == nil {
-					diagnostics.PeerSentBytes = peer.SentBytes
-					diagnostics.PeerReceivedBytes = peer.ReceivedBytes
-				}
-			}
-			return Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version, Diagnostics: diagnostics}, nil
+			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
+			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}
 	return Preview{}, errors.New("两端数据仍在变化，请稍后重试")
+}
+
+func finishPreview(ctx context.Context, ch *network.Channel, result Preview, diagnostics Diagnostics, started time.Time, endRound func()) Preview {
+	diagnostics.ElapsedMS = time.Since(started).Milliseconds()
+	stats := ch.RoundTransferStats(diagnostics.RoundID)
+	diagnostics.SentBytes, diagnostics.ReceivedBytes = stats.SentBytes, stats.ReceivedBytes
+	endRound()
+	if ch.PreviewVersion() >= 2 {
+		if peer, err := ch.PeerRoundTransferStats(ctx, diagnostics.RoundID); err == nil {
+			diagnostics.PeerSentBytes, diagnostics.PeerReceivedBytes = peer.SentBytes, peer.ReceivedBytes
+		}
+	}
+	result.Diagnostics = diagnostics
+	return result
 }
 
 func pruneCaches(caches map[string]cachedSnapshot, capacity int) {
