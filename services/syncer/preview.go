@@ -184,7 +184,11 @@ const (
 )
 
 func New() *Service {
-	return &Service{load: capture, caches: map[string]cachedSnapshot{}, builds: map[string]*snapshotBuild{}}
+	return &Service{
+		load:   capture,
+		caches: map[string]cachedSnapshot{},
+		builds: map[string]*snapshotBuild{},
+	}
 }
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
@@ -283,7 +287,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	finish, err := ch.BeginComparison(ctx)
+	finish, err := ch.BeginComparisonWithRound(ctx, "preview")
 	if err != nil {
 		return Preview{}, err
 	}

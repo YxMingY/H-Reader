@@ -57,6 +57,7 @@ type Channel struct {
 	claiming       bool
 	reservedUntil  time.Time
 	previewVersion int
+	remoteReserved bool
 	sentBytes      atomic.Uint64
 	receivedBytes  atomic.Uint64
 	roundSeq       atomic.Uint64
@@ -99,6 +100,10 @@ func (c *Channel) BeginPreview() (func(), error) {
 // BeginComparison reserves a preview on both ends. When both devices
 // request it at once, the same device wins on both sides.
 func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
+	return c.BeginComparisonWithRound(ctx, "")
+}
+
+func (c *Channel) BeginComparisonWithRound(ctx context.Context, round string) (func(), error) {
 	finish, err := c.BeginPreview()
 	if err != nil {
 		return nil, err
@@ -118,7 +123,7 @@ func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
 		finish()
 	}
 	var granted bool
-	err = c.Call(ctx, "preview.begin", nil, &granted)
+	err = c.Call(ctx, "preview.begin", map[string]string{"round": round}, &granted)
 	if err == nil && !granted {
 		release()
 		return nil, errors.New("对方正在预览此设备")
@@ -128,7 +133,7 @@ func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
 		cleanup, cancel := context.WithTimeout(c.ctx, 2*time.Second)
 		defer cancel()
 		var released bool
-		_ = c.Call(cleanup, "preview.end", nil, &released)
+		_ = c.Call(cleanup, "preview.end", map[string]string{"round": round}, &released)
 	}
 	if err != nil {
 		end()
@@ -146,12 +151,15 @@ func (c *Channel) reservation(method string) bool {
 			return false
 		}
 		c.reservedUntil = time.Now().Add(previewReservationTimeout)
+		c.remoteReserved = true
 		return true
 	case "preview.end":
 		c.mu.Lock()
+		reserved := c.remoteReserved
+		c.remoteReserved = false
 		c.reservedUntil = time.Time{}
 		c.mu.Unlock()
-		return true
+		return reserved
 	default:
 		return false
 	}
