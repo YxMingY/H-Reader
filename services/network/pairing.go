@@ -67,7 +67,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	saved, known := m.cfg.Peers[id]
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
-		me.Preview = 1
+		me.Preview = 2
 		if existing := m.online[id]; existing != nil {
 			me.Existing = existing.token
 		}
@@ -165,7 +165,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	l := &link{rank: rank, cancel: cancel, info: connectionInfo{
 		Address: endpoint, Local: local(net.ParseIP(host)), Incoming: !out,
 	}}
-	if me.Preview == 1 && other.Preview == 1 {
+	if me.Preview > 0 && other.Preview > 0 {
 		secret, err := state.ExportKeyingMaterial("hreader preview v1", nil, 32)
 		if err != nil {
 			m.Unlock()
@@ -177,7 +177,8 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			return
 		}
 		l.token = fmt.Sprintf("%x", token)
-		l.rpc = newChannel(ctx, c, secret, m.id < id)
+		version := min(me.Preview, other.Preview)
+		l.rpc = newChannel(ctx, c, secret, m.id < id, version)
 	}
 	if old := m.online[id]; old != nil {
 		if old.rank >= l.rank {

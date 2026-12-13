@@ -423,6 +423,54 @@ func TestAuthenticatedPreviewChannel(t *testing.T) {
 	}
 }
 
+func TestPreviewTransferRoundByteAccounting(t *testing.T) {
+	echo := func(_ context.Context, _ []byte, _ string, data json.RawMessage) (any, error) {
+		return data, nil
+	}
+	a, b := instance(t, "", echo), instance(t, "", echo)
+	if err := a.Connect("127.0.0.1", b.port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if err := a.Decide(x.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Decide(y.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil })
+	await(t, b, func() bool { return b.online[a.id] != nil })
+	left, err := a.PreviewChannel(b.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := b.PreviewChannel(a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endLeft := left.BeginTransferRound("qa-round")
+	defer endLeft()
+	endRight := right.BeginTransferRound("qa-round")
+	defer endRight()
+	value := string(bytes.Repeat([]byte("x"), 2<<20))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var response string
+	if err := left.Call(ctx, "echo", value, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response != value {
+		t.Fatal("echo payload changed")
+	}
+	sent := left.RoundTransferStats("qa-round")
+	received := right.RoundTransferStats("qa-round")
+	if sent.SentBytes == 0 || sent.SentBytes != received.ReceivedBytes || sent.ReceivedBytes != received.SentBytes {
+		t.Fatalf("peer transfer totals disagree: left=%+v right=%+v", sent, received)
+	}
+	endLeft()
+	endRight()
+}
+
 // Hold one direction of the TLS stream long enough to miss the old two-second
 // heartbeat deadline while an actual multi-frame preview request is in flight.
 func TestPreviewSurvivesStalledStream(t *testing.T) {
