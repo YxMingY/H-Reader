@@ -260,34 +260,46 @@ func (s *Service) remoteSnapshot(ctx context.Context, secret []byte) (groups, Sn
 		s.mu.Unlock()
 		return cached.groups, SnapshotMetrics{CacheHits: 1}, nil
 	}
-	s.mu.Unlock()
-	g, metrics, err := captureMeasured(ctx, secret)
-	if err != nil {
-		return nil, metrics, err
-	}
-	after, err := database.CurrentVersion(ctx)
-	if err != nil {
-		return nil, metrics, err
-	}
-	if after != version {
-		return nil, metrics, errors.New("本机数据已变化，请重新预览")
-	}
-	s.mu.Lock()
-	s.caches[key] = cachedSnapshot{groups: g, version: version.String(), metrics: metrics, created: time.Now()}
-	for cacheKey := range s.caches {
-		if strings.HasPrefix(cacheKey, "remote:") && strings.HasPrefix(cacheKey, fmt.Sprintf("remote:%s:", hex.EncodeToString(sum[:]))) && cacheKey != key {
-			delete(s.caches, cacheKey)
+	if build := s.builds[key]; build != nil {
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, SnapshotMetrics{}, ctx.Err()
+		case <-build.done:
+			return build.groups, build.metrics, build.err
 		}
 	}
+	if len(s.caches) >= maxCachedSnapshots {
+		pruneCaches(s.caches, maxCachedSnapshots-1)
+	}
+	build := &snapshotBuild{done: make(chan struct{})}
+	s.builds[key] = build
 	s.mu.Unlock()
-	return g, metrics, nil
+	build.groups, build.metrics, build.err = captureMeasured(ctx, secret)
+	if build.err == nil {
+		after, versionErr := database.CurrentVersion(ctx)
+		if versionErr != nil {
+			build.err = versionErr
+		} else if after != version {
+			build.err = errors.New("本机数据已变化，请重新预览")
+		}
+	}
+	s.mu.Lock()
+	delete(s.builds, key)
+	if build.err == nil {
+		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now()}
+		pruneCaches(s.caches, maxCachedSnapshots)
+	}
+	close(build.done)
+	s.mu.Unlock()
+	return build.groups, build.metrics, build.err
 }
 
 func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	finish, err := ch.BeginComparisonWithRound(ctx, "preview")
+	finish, err := ch.BeginComparison(ctx)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -403,6 +415,9 @@ func (s *Service) snapshot(ctx context.Context, ch *network.Channel, secret []by
 		case <-build.done:
 			return build.groups, build.metrics, build.err
 		}
+	}
+	if len(s.caches) >= maxCachedSnapshots {
+		pruneCaches(s.caches, maxCachedSnapshots-1)
 	}
 	build := &snapshotBuild{done: make(chan struct{})}
 	s.builds[key] = build
@@ -521,6 +536,7 @@ func (s *Service) syntheticSnapshot(state exchange.State) (groups, SnapshotMetri
 	}
 	s.mu.Lock()
 	s.caches[key] = cachedSnapshot{groups: packed, version: version, metrics: metrics, created: time.Now()}
+	pruneCaches(s.caches, maxCachedSnapshots)
 	s.mu.Unlock()
 	return packed, metrics, nil
 }
