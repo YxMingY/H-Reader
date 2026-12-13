@@ -159,7 +159,11 @@ func (i *Import) Commit(ctx context.Context, choices map[string]string, prefs bo
 			}
 		}
 	}
-	err = database.CommitImport(i.snap, files, func(tx *sql.Tx) error { return writePlan(tx, i.snap.Device, p, assets) })
+	commit := database.CommitImport
+	if i.mode == "restore" {
+		commit = database.CommitRestore
+	}
+	err = commit(i.snap, files, func(tx *sql.Tx) error { return writePlan(tx, i.snap.Device, p, assets) })
 	if err == nil {
 		i.Close()
 	} else if errors.Is(err, database.ErrPreviewStale) {

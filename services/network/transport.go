@@ -44,25 +44,26 @@ type TransferStats struct {
 // Each direction has one outstanding request. The read loop stays free to
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
-	ctx            context.Context
-	conn           *websocket.Conn
-	secret         []byte
-	mu             sync.Mutex
-	writeMu        sync.Mutex
-	next           uint64
-	wait           chan frame
-	preview        chan struct{}
-	preferred      bool
-	claiming       bool
-	reservedUntil  time.Time
-	previewVersion int
-	remoteReserved bool
-	sentBytes      atomic.Uint64
-	receivedBytes  atomic.Uint64
-	roundSeq       atomic.Uint64
-	roundMu        sync.Mutex
-	activeRound    string
-	roundStats     map[string]TransferStats
+	ctx             context.Context
+	conn            *websocket.Conn
+	secret          []byte
+	mu              sync.Mutex
+	writeMu         sync.Mutex
+	next            uint64
+	wait            chan frame
+	preview         chan struct{}
+	preferred       bool
+	claiming        bool
+	reservedUntil   time.Time
+	previewVersion  int
+	localID, peerID string
+	remoteReserved  bool
+	sentBytes       atomic.Uint64
+	receivedBytes   atomic.Uint64
+	roundSeq        atomic.Uint64
+	roundMu         sync.Mutex
+	activeRound     string
+	roundStats      map[string]TransferStats
 }
 
 func newChannel(ctx context.Context, c *websocket.Conn, secret []byte, preferred bool, previewVersion int) *Channel {
@@ -167,6 +168,9 @@ func (c *Channel) KeyDigestSecret() []byte {
 }
 
 func (c *Channel) PreviewVersion() int { return c.previewVersion }
+
+// PeerIdentities returns the TLS identity fingerprints of the authenticated pair.
+func (c *Channel) PeerIdentities() (local, peer string) { return c.localID, c.peerID }
 
 func (c *Channel) TransferStats() TransferStats {
 	return TransferStats{SentBytes: c.sentBytes.Load(), ReceivedBytes: c.receivedBytes.Load()}

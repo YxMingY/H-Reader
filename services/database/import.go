@@ -95,6 +95,16 @@ func recoverImport(db querier, dir string) error {
 // CommitImport holds the profile's sole writer through the stale check,
 // database changes, JSON publication and journal cleanup.
 func CommitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
+	return commitImport(snap, files, apply, false)
+}
+
+// CommitRestore invalidates synchronization metadata in the same transaction
+// that publishes restored business data. Restore never imports peer metadata.
+func CommitRestore(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
+	return commitImport(snap, files, apply, true)
+}
+
+func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error, restore bool) error {
 	s, err := Current()
 	if err != nil {
 		return err
@@ -147,6 +157,11 @@ func CommitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) er
 	}
 	if err = apply(tx); err != nil {
 		return err
+	}
+	if restore {
+		if err = resetSync(tx); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec("DELETE FROM applying_remote"); err != nil {
 		return err

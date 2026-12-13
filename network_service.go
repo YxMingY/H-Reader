@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"hreader/services/database"
 	"hreader/services/network"
 	"hreader/services/storage"
 	"hreader/services/syncer"
@@ -18,7 +19,7 @@ func newNetworkService() *NetworkService {
 	path, err := storage.Path("network", "identity.json")
 	s := &NetworkService{err: err, sync: syncer.New()}
 	if err == nil {
-		s.manager, s.err = network.Start(path, s.sync.Handle)
+		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer)
 	}
 	return s
 }

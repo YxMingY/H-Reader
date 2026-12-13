@@ -67,14 +67,23 @@ type Manager struct {
 	public          atomic.Bool
 	pairTimeout     time.Duration
 	handler         Handler
+	revoke          func(local, peer string) error
 	paired          *pairPrompt
 }
 
-func Start(path string, handler Handler) (*Manager, error) {
-	return start(path, true, 60*time.Second, handler)
+func Start(path string, handler Handler, revoke func(local, peer string) error) (*Manager, error) {
+	return startWithRevocation(path, true, 60*time.Second, handler, revoke)
 }
 
 func start(path string, discover bool, timeout time.Duration, handlers ...Handler) (*Manager, error) {
+	var handler Handler
+	if len(handlers) > 0 {
+		handler = handlers[0]
+	}
+	return startWithRevocation(path, discover, timeout, handler, nil)
+}
+
+func startWithRevocation(path string, discover bool, timeout time.Duration, handler Handler, revoke func(local, peer string) error) (*Manager, error) {
 	s, cert, err := load(path)
 	if err != nil {
 		return nil, err
@@ -87,9 +96,8 @@ func start(path string, discover bool, timeout time.Duration, handlers ...Handle
 		busy: map[string]bool{}, probes: map[string]time.Time{}, last: map[string]time.Time{}, pairTimeout: timeout,
 		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
 	}
-	if len(handlers) > 0 {
-		m.handler = handlers[0]
-	}
+	m.handler = handler
+	m.revoke = revoke
 	m.public.Store(s.Public)
 	m.Lock()
 	if err = m.listen(s.Port); err != nil {
@@ -205,6 +213,9 @@ func (m *Manager) savePeer(id string, p Peer) error {
 	next := m.cfg
 	next.Peers = maps.Clone(next.Peers)
 	if p.Name == "" {
+		if err := m.revokeSync(id); err != nil {
+			return err
+		}
 		delete(next.Peers, id)
 	} else {
 		next.Peers[id] = p
@@ -217,6 +228,13 @@ func (m *Manager) savePeer(id string, p Peer) error {
 	}
 	m.cfg = next
 	return nil
+}
+
+func (m *Manager) revokeSync(id string) error {
+	if m.revoke == nil {
+		return nil
+	}
+	return m.revoke(m.id, id)
 }
 
 func (m *Manager) Update(id, host string, port int, remove bool) error {

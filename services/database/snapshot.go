@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,10 +30,11 @@ type Version struct {
 	Device   string
 	Sequence int64
 	Config   string
+	Epoch    string
 }
 
 func (v Version) String() string {
-	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config
+	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config + ":" + v.Epoch
 }
 
 func CurrentVersion(ctx context.Context) (Version, error) {
@@ -40,11 +42,18 @@ func CurrentVersion(ctx context.Context) (Version, error) {
 	if err != nil {
 		return Version{}, err
 	}
-	var version Version
-	if err := s.db.QueryRowContext(ctx, "SELECT id,(SELECT coalesce(max(seq),0) FROM change_log) FROM devices WHERE local=1").Scan(&version.Device, &version.Sequence); err != nil {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
 		return Version{}, err
 	}
-	hash := sha256.New()
+	defer conn.Close()
+	var version Version
+	var secret []byte
+	if err := conn.QueryRowContext(ctx, `SELECT devices.id,(SELECT coalesce(max(seq),0) FROM change_log),epoch,config_secret
+		FROM devices CROSS JOIN sync_profile WHERE local=1 AND sync_profile.id=1`).Scan(&version.Device, &version.Sequence, &version.Epoch, &secret); err != nil {
+		return Version{}, err
+	}
+	hash := hmac.New(sha256.New, secret)
 	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), name))
 		if os.IsNotExist(err) {
@@ -54,7 +63,7 @@ func CurrentVersion(ctx context.Context) (Version, error) {
 		if err != nil {
 			return Version{}, err
 		}
-		_, _ = hash.Write([]byte(name + "\x00"))
+		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
 		_, _ = hash.Write(data)
 	}
 	version.Config = hex.EncodeToString(hash.Sum(nil))
