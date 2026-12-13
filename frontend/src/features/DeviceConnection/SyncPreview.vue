@@ -175,9 +175,9 @@ function close() {
                <dt>尝试次数</dt><dd>{{ result.Diagnostics?.Attempts || 0 }}</dd>
                <dt>总耗时</dt><dd>{{ result.Diagnostics?.ElapsedMS ?? '不可用' }} ms</dd>
                <dt>本机快照</dt><dd>{{ result.Diagnostics?.LocalMetrics?.Snapshots ?? '不可用' }} 次</dd>
-               <dt>对端快照</dt><dd>{{ result.Diagnostics?.RemoteMetrics?.Snapshots ?? '不可用' }} 次</dd>
+               <dt>对端快照</dt><dd>{{ result.RemoteVersion ? result.Diagnostics.RemoteMetrics.Snapshots + ' 次' : '不可用' }}</dd>
                <dt>本机收发</dt><dd>{{ bytes(result.Diagnostics?.SentBytes || 0) }} / {{ bytes(result.Diagnostics?.ReceivedBytes || 0) }}</dd>
-               <dt>对端收发</dt><dd>{{ bytes(result.Diagnostics?.PeerSentBytes || 0) }} / {{ bytes(result.Diagnostics?.PeerReceivedBytes || 0) }}</dd>
+               <dt>对端收发</dt><dd v-if="!result.RemoteVersion">不可用</dd><dd v-else>{{ bytes(result.Diagnostics?.PeerSentBytes || 0) }} / {{ bytes(result.Diagnostics?.PeerReceivedBytes || 0) }}</dd>
                <dt>阶段耗时</dt><dd>本机 {{ result.Diagnostics?.LocalMS ?? '不可用' }} ms，对端 {{ result.Diagnostics?.RemoteMS ?? '不可用' }} ms，比较 {{ result.Diagnostics?.CompareMS ?? '不可用' }} ms，复核 {{ result.Diagnostics?.ValidateMS ?? '不可用' }} ms</dd>
              </dl>
            </details>

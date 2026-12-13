@@ -474,6 +474,17 @@ func TestPreviewTransferRoundByteAccounting(t *testing.T) {
 // Hold one direction of the TLS stream long enough to miss the old two-second
 // heartbeat deadline while an actual multi-frame preview request is in flight.
 func TestPreviewSurvivesStalledStream(t *testing.T) {
+	testPreviewStream(t, false)
+}
+
+func TestPreviewSustainedSlowStream(t *testing.T) {
+	if os.Getenv("HREADER_SLOW_TEST") != "1" {
+		t.Skip("set HREADER_SLOW_TEST=1 for 64 KiB/s proxy")
+	}
+	testPreviewStream(t, true)
+}
+
+func testPreviewStream(t *testing.T, slow bool) {
 	echo := func(_ context.Context, _ []byte, _ string, data json.RawMessage) (any, error) {
 		return data, nil
 	}
@@ -502,8 +513,11 @@ func TestPreviewSurvivesStalledStream(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if pause.Swap(false) {
+			if pause.Swap(false) && !slow {
 				time.Sleep(4500 * time.Millisecond)
+			}
+			if slow {
+				time.Sleep(time.Second * time.Duration(n) / (64 << 10))
 			}
 			if _, err := server.Write(buf[:n]); err != nil {
 				return
@@ -526,7 +540,7 @@ func TestPreviewSurvivesStalledStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	release, err := ch.BeginComparison(ctx)
 	if err != nil {
@@ -559,4 +573,54 @@ func TestPreviewSurvivesStalledStream(t *testing.T) {
 			t.Fatalf("request %d: got %d, err %v", i, answer, err)
 		}
 	}
+}
+
+func TestPreviewNegotiation(t *testing.T) {
+	modern := hello{Preview: 1, PreviewMax: 2}
+	for _, tc := range []struct {
+		peer hello
+		want int
+	}{{hello{}, 0}, {hello{Preview: 1}, 1}, {modern, 2}} {
+		if negotiatedPreview(modern, tc.peer) != tc.want || negotiatedPreview(tc.peer, modern) != tc.want {
+			t.Fatalf("unexpected negotiation with %+v", tc.peer)
+		}
+	}
+}
+func TestNearbyRetriesTransientDialWithoutSavingPublic(t *testing.T) {
+	if retryableDial(mismatch) || retryableDial(context.Canceled) || !retryableDial(fmt.Errorf("handshake: %w", context.DeadlineExceeded)) {
+		t.Fatal("unexpected retry policy")
+	}
+	a, b := instance(t, ""), instance(t, "")
+	proxy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	go func() {
+		first, err := proxy.Accept()
+		if err != nil {
+			return
+		}
+		first.Close()
+		second, err := proxy.Accept()
+		if err != nil {
+			return
+		}
+		defer second.Close()
+		server, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", b.port))
+		if err != nil {
+			return
+		}
+		defer server.Close()
+		go io.Copy(second, server)
+		io.Copy(server, second)
+	}()
+	if err := a.Connect("127.0.0.1", proxy.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	x, y := pending(t, a), pending(t, b)
+	if x.Code != y.Code || a.Decide(x.Token, true) != nil || b.Decide(y.Token, true) != nil {
+		t.Fatal("pairing failed")
+	}
+	await(t, a, func() bool { return a.online[b.id] != nil && a.cfg.Peers[b.id].Public == "" })
 }

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 const (
@@ -250,7 +249,11 @@ func (c *Channel) addRoundReceived(id string, n uint64) {
 	c.roundMu.Unlock()
 }
 
-func (c *Channel) write(f frame) (err error) {
+func (c *Channel) write(f frame) error {
+	return c.writeContext(c.ctx, f)
+}
+
+func (c *Channel) writeContext(parent context.Context, f frame) (err error) {
 	if len(f.Body) > maxBody {
 		return errors.New("同步预览消息超过 64 MiB")
 	}
@@ -264,6 +267,15 @@ func (c *Channel) write(f frame) (err error) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	// An interrupted multi-part frame cannot be followed by a cancel frame.
+	// Discard that stream and let normal reconnect establish a clean boundary.
+	if len(chunks) > 0 {
+		stop := context.AfterFunc(parent, func() { _ = c.conn.CloseNow() })
+		defer stop()
+	}
 	writePart := func(fn func(context.Context) error) error {
 		ctx, cancel := context.WithTimeout(c.ctx, transferIdleTimeout)
 		defer cancel()
@@ -273,10 +285,14 @@ func (c *Channel) write(f frame) (err error) {
 		if err != nil {
 			log.Printf("network preview write failed request=%d bytes=%d canceled=%t cause=%T",
 				f.ID, f.Bytes, c.ctx.Err() != nil, err)
-			err = errors.New("设备连接已中断，请在重新连接后重试。")
+			if parent.Err() != nil && c.ctx.Err() == nil {
+				err = parent.Err()
+			} else {
+				err = errors.New("设备连接已中断，请在重新连接后重试。")
+			}
 		}
 	}()
-	if err := writePart(func(ctx context.Context) error { return wsjson.Write(ctx, c.conn, f) }); err != nil {
+	if err := writePart(func(ctx context.Context) error { return c.conn.Write(ctx, websocket.MessageText, envelope) }); err != nil {
 		return err
 	}
 	chunkBytes := 0
@@ -287,6 +303,14 @@ func (c *Channel) write(f frame) (err error) {
 		}
 		chunkBytes += size
 		chunks = chunks[size:]
+		// Wait for a stream acknowledgement before queuing another large chunk.
+		// Otherwise megabytes may accumulate ahead of a heartbeat on a slow link.
+		if len(chunks) > 0 {
+			if err := writePart(c.conn.Ping); err != nil {
+				c.conn.CloseNow()
+				return err
+			}
+		}
 	}
 	written := uint64(len(envelope) + chunkBytes)
 	c.sentBytes.Add(written)
@@ -296,12 +320,23 @@ func (c *Channel) write(f frame) (err error) {
 
 func (c *Channel) read() (frame, error) {
 	var f frame
-	if err := wsjson.Read(c.ctx, c.conn, &f); err != nil {
-		return f, err
-	}
-	envelope, err := json.Marshal(f)
+	kind, envelope, err := c.conn.Read(c.ctx)
 	if err != nil {
 		return f, err
+	}
+	if kind != websocket.MessageText {
+		return f, errors.New("无效的同步消息类型")
+	}
+	if err = json.Unmarshal(envelope, &f); err != nil {
+		return f, err
+	}
+	if f.Kind == "response" && f.Round == "" && c.previewVersion == 1 {
+		// Older peers do not echo the round ID. Only one call can be pending.
+		c.mu.Lock()
+		if c.wait != nil && c.next == f.ID {
+			f.Round = c.currentRound()
+		}
+		c.mu.Unlock()
 	}
 	if f.Bytes == 0 {
 		read := uint64(len(envelope))
@@ -354,7 +389,7 @@ func (c *Channel) Call(ctx context.Context, method string, input, output any) er
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); c.wait = nil; c.mu.Unlock() }()
 	round := c.currentRound()
-	if err = c.write(frame{ID: id, Kind: "request", Method: method, Round: round, Body: body}); err != nil {
+	if err = c.writeContext(ctx, frame{ID: id, Kind: "request", Method: method, Round: round, Body: body}); err != nil {
 		return err
 	}
 	select {
@@ -452,7 +487,7 @@ func (c *Channel) serve(handler Handler) error {
 				}
 				close(finished)
 				if ctx.Err() == nil {
-					if err := c.write(reply); err != nil {
+					if err := c.writeContext(ctx, reply); err != nil && ctx.Err() == nil {
 						_ = c.write(frame{ID: f.ID, Kind: "response", Round: f.Round, Error: err.Error()})
 					}
 				}

@@ -4,27 +4,35 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptrace"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
 )
 
 func (m *Manager) Connect(host string, port int) error {
-	a, err := address(host, port)
-	if err != nil {
-		return err
-	}
-	m.Lock()
-	id := m.owner(a, "")
-	m.Unlock()
-	return m.dial(a, id, true)
+	return m.connectUser(host, port, false)
 }
 
 func (m *Manager) ConnectManual(host string, port int) error {
+	return m.connectUser(host, port, true)
+}
+
+func retryableDial(err error) bool {
+	var n net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) ||
+		(errors.As(err, &n) && n.Timeout())
+}
+
+func (m *Manager) connectUser(host string, port int, savePublic bool) error {
 	a, err := address(host, port)
 	if err != nil {
 		return err
@@ -34,12 +42,18 @@ func (m *Manager) ConnectManual(host string, port int) error {
 	m.Unlock()
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
-		last = m.dialModeTimeout(a, id, true, true, 10*time.Second)
-		if last == nil || errors.Is(last, mismatch) {
+		last = m.dialModeTimeout(a, id, true, savePublic, 10*time.Second)
+		if last == nil || errors.Is(last, mismatch) || m.ctx.Err() != nil {
 			return last
 		}
+		if !retryableDial(last) {
+			break
+		}
 	}
-	return last
+	if errors.Is(last, context.DeadlineExceeded) {
+		return errors.New("连接或握手超时，请检查对方是否在线后重试")
+	}
+	return fmt.Errorf("连接或握手失败，请重试（%w）", last)
 }
 
 func (m *Manager) dial(a, id string, pair bool) error {

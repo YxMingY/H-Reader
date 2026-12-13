@@ -129,3 +129,38 @@ func TestCaptureTwoDatabases(t *testing.T) {
 		t.Fatal("preview changed the open database")
 	}
 }
+
+func TestSummaryVersionAndMetricsFollowSnapshot(t *testing.T) {
+	if err := database.Open(t.TempDir(), true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	s := New()
+	ctx := t.Context()
+	key := []byte("qa connection")
+	summaryForPeer := func() snapshotSummary {
+		v, err := s.Handle(ctx, key, "summary", json.RawMessage("true"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(snapshotSummary)
+	}
+	cold := summaryForPeer()
+	g, version, m, err := s.snapshot(ctx, key)
+	if err != nil || cold.Metrics.Snapshots != 1 || version != cold.Version || m.Snapshots != 0 || m.CacheHits != 1 || summaryID(cold.Summary) != summaryID(g.summary()) {
+		t.Fatalf("cold or reversed snapshot mismatch: %v, %+v", err, m)
+	}
+	if err := database.SaveProgress(strings.Repeat("a", 40), "/test.pdf", 2); err != nil {
+		t.Fatal(err)
+	}
+	changed := summaryForPeer()
+	if changed.Version == version || changed.Metrics.Snapshots != 1 || summaryID(changed.Summary) == summaryID(cold.Summary) {
+		t.Fatal("version must describe the snapshot before the edit")
+	}
+	if again := summaryForPeer(); again.Metrics.Snapshots != 0 || again.Metrics.CacheHits != 1 {
+		t.Fatal("unchanged summary rebuilt")
+	}
+	if _, _, m, err := s.snapshot(ctx, []byte("another connection")); err != nil || m.Snapshots != 1 {
+		t.Fatal("snapshot reused across connections")
+	}
+}
