@@ -204,3 +204,47 @@ func TestSyncSelectionGapAndThreeDeviceReplay(t *testing.T) {
 		t.Fatal(before, after, err)
 	}
 }
+
+func TestSelectSyncChangesPreservesPendingConfiguration(t *testing.T) {
+	store := openTest(t, t.TempDir(), true)
+	if err := TrackSettings("api", map[string]any{"key:qa": "synthetic-key"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	before, err := CurrentVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSelection(t, store, before, before.Sequence, nil)
+	if _, err = store.db.Exec(`INSERT INTO sync_cursors VALUES('local-cert','peer-cert','acknowledged',?,0,'',
+		'[{"From":1,"Through":1,"Reason":"configuration"}]')`, before.Device); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(v Version) SyncSelection {
+		t.Helper()
+		p, err := SelectSyncChanges(ctx, "local-cert", "peer-cert", FullSyncScope, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	empty := plan(before)
+	if empty.Pending != 1 || len(empty.Changes) != 0 {
+		t.Fatal("quiet round did not retain the outstanding setting", empty)
+	}
+	if err = ChangeRecord(Notes, strings.Repeat("d", 40), "after-pending", func([]byte) (any, error) {
+		return map[string]string{"text": "ordinary operation after a configuration gap"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	later, err := CurrentVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := plan(later)
+	if delta.Pending != 1 || len(delta.Changes) != 2 ||
+		delta.Changes[0].Entity != "books" || delta.Changes[1].Entity != "notes" ||
+		!reflect.DeepEqual(delta.Baseline, empty.Baseline) {
+		t.Fatal("unresolved configuration swallowed subsequent operations or moved the cursor", delta)
+	}
+}

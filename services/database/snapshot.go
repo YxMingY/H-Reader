@@ -49,12 +49,18 @@ func CurrentVersion(ctx context.Context) (Version, error) {
 		return Version{}, err
 	}
 	defer conn.Close()
+	version, _, _, err := readProfileVersion(ctx, s, conn)
+	return version, err
+}
+
+func readProfileVersion(ctx context.Context, s *Store, conn querier) (Version, map[string][]byte, []byte, error) {
 	var version Version
 	var secret []byte
 	if err := conn.QueryRowContext(ctx, `SELECT devices.id,(SELECT coalesce(max(seq),0) FROM change_log),epoch,config_secret
 		FROM devices CROSS JOIN sync_profile WHERE local=1 AND sync_profile.id=1`).Scan(&version.Device, &version.Sequence, &version.Epoch, &secret); err != nil {
-		return Version{}, err
+		return Version{}, nil, nil, err
 	}
+	files := map[string][]byte{}
 	hash := hmac.New(sha256.New, secret)
 	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), name))
@@ -63,13 +69,14 @@ func CurrentVersion(ctx context.Context) (Version, error) {
 			continue
 		}
 		if err != nil {
-			return Version{}, err
+			return Version{}, nil, nil, err
 		}
+		files[name] = data
 		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
 		_, _ = hash.Write(data)
 	}
 	version.Config = hex.EncodeToString(hash.Sum(nil))
-	return version, nil
+	return version, files, secret, nil
 }
 
 // SnapshotTo populates an empty file. nil hashes means the entire profile.

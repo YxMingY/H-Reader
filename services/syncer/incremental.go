@@ -40,6 +40,8 @@ type incrementalPlan struct {
 	local, remote database.Version
 	groups        []string
 	pending       int64
+	common        string
+	full          bool
 }
 
 func cursorProof(cursors map[string]database.SyncCursor) string {
@@ -95,7 +97,14 @@ func selectIncremental(ctx context.Context, local, peer string, version database
 	case errors.Is(err, database.ErrSyncBaselineUnavailable):
 		return incrementalReply{Fallback: noSyncBaseline}, nil
 	case errors.Is(err, database.ErrSyncOriginGap), errors.Is(err, database.ErrSyncPlanLarge):
-		return incrementalReply{Fallback: err.Error()}, nil
+		base, baseErr := database.ReadSyncBaseline(ctx, local, peer, database.FullSyncScope, version)
+		if baseErr != nil {
+			if errors.Is(baseErr, database.ErrSyncBaselineUnavailable) {
+				return incrementalReply{Fallback: noSyncBaseline}, nil
+			}
+			return incrementalReply{}, baseErr
+		}
+		return incrementalReply{Offer: offer(version, base), Fallback: err.Error()}, nil
 	case errors.Is(err, database.ErrPreviewStale):
 		return incrementalReply{Stale: true}, nil
 	case err != nil:
@@ -103,7 +112,7 @@ func selectIncremental(ctx context.Context, local, peer string, version database
 	}
 	names, known := planGroups(selected.Changes, version.Config != selected.Baseline.LocalConfig)
 	if !known {
-		return incrementalReply{Fallback: unmappedChange}, nil
+		return incrementalReply{Offer: offer(version, selected.Baseline), Fallback: unmappedChange, Pending: selected.Pending}, nil
 	}
 	return incrementalReply{
 		Offer: offer(version, selected.Baseline), Groups: names, Pending: selected.Pending,
@@ -121,7 +130,7 @@ func (s *Service) serveIncremental(ctx context.Context, raw json.RawMessage) (in
 		return incrementalReply{}, err
 	}
 	reply, err := selectIncremental(ctx, pair.Local, pair.Peer, version)
-	if err != nil || reply.Stale || reply.Fallback != "" {
+	if err != nil || reply.Stale || reply.Offer.Common == "" {
 		return reply, err
 	}
 	if !offersMatch(request, reply.Offer) {
@@ -137,7 +146,7 @@ func (s *Service) incremental(ctx context.Context, ch *network.Channel) (*increm
 	}
 	local, peer := ch.PeerIdentities()
 	a, err := selectIncremental(ctx, local, peer, version)
-	if err != nil || a.Fallback != "" {
+	if err != nil || a.Offer.Common == "" && a.Fallback != "" {
 		return nil, a.Fallback, err
 	}
 	if a.Stale {
@@ -150,7 +159,7 @@ func (s *Service) incremental(ctx context.Context, ch *network.Channel) (*increm
 	if b.Stale {
 		return nil, "", errPagedStale
 	}
-	if b.Fallback != "" {
+	if b.Offer.Common == "" && b.Fallback != "" {
 		return nil, b.Fallback, nil
 	}
 	if !offersMatch(a.Offer, b.Offer) || !validGroups(b.Groups) || b.Pending < 0 {
@@ -160,10 +169,14 @@ func (s *Service) incremental(ctx context.Context, ch *network.Channel) (*increm
 	for _, name := range slices.Concat(a.Groups, b.Groups) {
 		names[name] = true
 	}
+	fallback := a.Fallback
+	if fallback == "" {
+		fallback = b.Fallback
+	}
 	return &incrementalPlan{
-		local: version, remote: b.Offer.Version,
+		local: version, remote: b.Offer.Version, common: a.Offer.Common, full: fallback != "",
 		groups: slices.Sorted(maps.Keys(names)), pending: a.Pending + b.Pending,
-	}, "", nil
+	}, fallback, nil
 }
 
 func validGroups(names []string) bool {
@@ -195,8 +208,9 @@ func filterGroups(g groups, names []string) groups {
 }
 
 type scopedSummaryRequest struct {
-	Version string
-	Groups  []string
+	Version, Common string
+	Groups          []string
+	Full            bool
 }
 
 func (s *Service) serveScopedSummary(ctx context.Context, secret []byte, raw json.RawMessage) (snapshotSummary, error) {
@@ -212,5 +226,18 @@ func (s *Service) serveScopedSummary(ctx context.Context, secret []byte, raw jso
 	if err != nil {
 		return snapshotSummary{}, err
 	}
-	return snapshotSummary{filterGroups(g, request.Groups).summary(), request.Version, metrics}, nil
+	if !request.Full {
+		g = filterGroups(g, request.Groups)
+	}
+	var matched map[string]bool
+	if g["settings"] != nil {
+		matched, err = configurationMatch(ctx, network.PeerFromContext(ctx), request.Common, request.Version)
+		if errors.Is(err, database.ErrPreviewStale) || errors.Is(err, database.ErrSyncBaselineUnavailable) {
+			return snapshotSummary{}, nil
+		}
+		if err != nil {
+			return snapshotSummary{}, err
+		}
+	}
+	return snapshotSummary{Summary: g.summary(), Version: request.Version, Metrics: metrics, Configuration: matched}, nil
 }

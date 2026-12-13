@@ -17,7 +17,7 @@ const (
 	manifestPageBytes   = 48 << 10
 	bodyPageBytes       = 96 << 10
 	maxRecordBytes      = 64 << 20
-	maxRoundBodyBytes   = 128 << 20
+	maxRoundBodyBytes   = 64 << 20
 	maxRoundRecords     = 250_000
 )
 

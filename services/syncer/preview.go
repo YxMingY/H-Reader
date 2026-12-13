@@ -64,9 +64,10 @@ type transfer struct {
 }
 
 type snapshotSummary struct {
-	Summary summary
-	Version string
-	Metrics SnapshotMetrics
+	Summary       summary
+	Version       string
+	Metrics       SnapshotMetrics
+	Configuration map[string]bool `json:",omitempty"`
 }
 
 func (m *SnapshotMetrics) add(other SnapshotMetrics) {
@@ -122,6 +123,10 @@ func combine(local groups, expected summary, received groups) (groups, error) {
 }
 
 func compare(local, remote groups) (Direction, error) {
+	return compareWith(local, remote, exchange.Options{})
+}
+
+func compareWith(local, remote groups, options exchange.Options) (Direction, error) {
 	a, have, err := local.unpack()
 	if err != nil {
 		return Direction{}, err
@@ -130,7 +135,7 @@ func compare(local, remote groups) (Direction, error) {
 	if err != nil {
 		return Direction{}, err
 	}
-	p, err := exchange.Merge(a, b, exchange.Options{})
+	p, err := exchange.Merge(a, b, options)
 	if err != nil {
 		return Direction{}, err
 	}
@@ -233,7 +238,7 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 		}
 		// V1 sends null and expects the bare summary. V2 requests metadata.
 		if string(data) == "true" {
-			return snapshotSummary{g.summary(), v, metrics}, nil
+			return snapshotSummary{Summary: g.summary(), Version: v, Metrics: metrics}, nil
 		}
 		return g.summary(), nil
 	case "compare":
@@ -354,7 +359,10 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			}
 			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
 			if incremental != nil {
-				diagnostics.Mode, diagnostics.Pending = "增量核对", incremental.pending
+				diagnostics.Pending = incremental.pending
+			}
+			if incremental != nil && !incremental.full {
+				diagnostics.Mode = "增量核对"
 				if len(incremental.groups) == 0 {
 					fresh, currentErr := s.current(ctx, ch, "", "", incremental.local.String(), incremental.remote.String())
 					if currentErr != nil {
@@ -386,7 +394,9 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		var peer snapshotSummary
 		var err error
 		if incremental != nil {
-			err = ch.Call(ctx, "preview.scopeSummary", scopedSummaryRequest{incremental.remote.String(), incremental.groups}, &peer)
+			err = ch.Call(ctx, "preview.scopeSummary", scopedSummaryRequest{
+				Version: incremental.remote.String(), Common: incremental.common, Groups: incremental.groups, Full: incremental.full,
+			}, &peer)
 		} else if ch.PreviewVersion() >= 2 {
 			err = ch.Call(ctx, "summary", true, &peer)
 		} else {
@@ -408,11 +418,25 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			return Preview{}, localResult.err
 		}
 		local := localResult.groups
+		var options exchange.Options
 		if incremental != nil {
 			if localResult.version != incremental.local.String() || peer.Version != incremental.remote.String() {
 				continue
 			}
-			local = filterGroups(local, incremental.groups)
+			if !incremental.full {
+				local = filterGroups(local, incremental.groups)
+			}
+			if local["settings"] != nil {
+				self, other := ch.PeerIdentities()
+				options.LocalSettings, err = configurationMatch(ctx, network.AuthenticatedPair{Local: self, Peer: other}, incremental.common, localResult.version)
+				if errors.Is(err, database.ErrPreviewStale) || errors.Is(err, database.ErrSyncBaselineUnavailable) {
+					continue
+				}
+				if err != nil {
+					return Preview{}, err
+				}
+				options.OtherSettings = peer.Configuration
+			}
 		}
 		a := local.summary()
 		compareStart := time.Now()
@@ -431,7 +455,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			if err != nil {
 				return Preview{}, err
 			}
-			other, err = compare(remote, local)
+			other, err = compareWith(remote, local, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings})
 		} else {
 			var res comparison
 			if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
@@ -447,7 +471,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		if err != nil {
 			return Preview{}, err
 		}
-		d, err := compare(local, remote)
+		d, err := compareWith(local, remote, options)
 		if err != nil {
 			return Preview{}, err
 		}

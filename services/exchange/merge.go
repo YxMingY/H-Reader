@@ -17,9 +17,11 @@ const (
 )
 
 type Options struct {
-	Baseline *State
-	Choices  map[string]Choice
-	OnlyNew  bool
+	Baseline      *State
+	LocalSettings map[string]bool
+	OtherSettings map[string]bool
+	Choices       map[string]Choice
+	OnlyNew       bool
 }
 type Conflict struct{ ProfileID, LocalHint, OtherHint string }
 type Plan struct {
