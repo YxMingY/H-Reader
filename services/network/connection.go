@@ -32,7 +32,14 @@ func (m *Manager) ConnectManual(host string, port int) error {
 	m.Lock()
 	id := m.owner(a, "")
 	m.Unlock()
-	return m.dialMode(a, id, true, true)
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		last = m.dialModeTimeout(a, id, true, true, 10*time.Second)
+		if last == nil || errors.Is(last, mismatch) {
+			return last
+		}
+	}
+	return last
 }
 
 func (m *Manager) dial(a, id string, pair bool) error {
@@ -40,7 +47,11 @@ func (m *Manager) dial(a, id string, pair bool) error {
 }
 
 func (m *Manager) dialMode(a, id string, pair, manual bool) error {
-	ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
+	return m.dialModeTimeout(a, id, pair, manual, 3*time.Second)
+}
+
+func (m *Manager) dialModeTimeout(a, id string, pair, manual bool, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(m.ctx, timeout)
 	defer cancel()
 	// Self-signed identities are pinned by SPKI. Unknown keys require manual SAS confirmation.
 	cfg := &tls.Config{Certificates: []tls.Certificate{m.cert}, MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: func(s tls.ConnectionState) error {

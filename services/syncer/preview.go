@@ -161,6 +161,7 @@ type Service struct {
 	load   func(context.Context, []byte) (groups, error)
 	mu     sync.Mutex
 	caches map[string]cachedSnapshot
+	builds map[string]*snapshotBuild
 }
 
 type cachedSnapshot struct {
@@ -170,12 +171,21 @@ type cachedSnapshot struct {
 	created time.Time
 }
 
+type snapshotBuild struct {
+	done    chan struct{}
+	groups  groups
+	metrics SnapshotMetrics
+	err     error
+}
+
 const (
 	maxCachedSnapshots = 4
 	snapshotCacheTTL   = 2 * time.Minute
 )
 
-func New() *Service { return &Service{load: capture, caches: map[string]cachedSnapshot{}} }
+func New() *Service {
+	return &Service{load: capture, caches: map[string]cachedSnapshot{}, builds: map[string]*snapshotBuild{}}
+}
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
@@ -381,54 +391,49 @@ func (s *Service) snapshot(ctx context.Context, ch *network.Channel, secret []by
 		s.mu.Unlock()
 		return cached.groups, SnapshotMetrics{CacheHits: 1}, nil
 	}
+	if build := s.builds[key]; build != nil {
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, SnapshotMetrics{}, ctx.Err()
+		case <-build.done:
+			return build.groups, build.metrics, build.err
+		}
+	}
+	build := &snapshotBuild{done: make(chan struct{})}
+	s.builds[key] = build
 	s.mu.Unlock()
-	type buildResult struct {
-		groups  groups
-		metrics SnapshotMetrics
-		err     error
-	}
-	result := make(chan buildResult, 1)
-	go func() {
-		groups, metrics, err := captureMeasured(ctx, secret)
-		result <- buildResult{groups, metrics, err}
-	}()
-	var groups groups
-	var metrics SnapshotMetrics
-	select {
-	case <-ctx.Done():
-		return nil, metrics, ctx.Err()
-	case built := <-result:
-		groups, metrics, err = built.groups, built.metrics, built.err
-	}
-	if err != nil {
-		return nil, metrics, err
-	}
-	after, err := database.CurrentVersion(ctx)
-	if err != nil {
-		return nil, metrics, err
-	}
-	if after != version {
-		return nil, metrics, errors.New("本机数据已变化，请重新预览")
+	build.groups, build.metrics, build.err = captureMeasured(ctx, secret)
+	if build.err == nil {
+		after, versionErr := database.CurrentVersion(ctx)
+		if versionErr != nil {
+			build.err = versionErr
+		} else if after != version {
+			build.err = errors.New("本机数据已变化，请重新预览")
+		}
 	}
 	s.mu.Lock()
-	s.caches[key] = cachedSnapshot{groups: groups, version: version.String(), metrics: metrics, created: time.Now()}
-	for cacheKey := range s.caches {
-		if cacheKey != key && strings.HasPrefix(cacheKey, fmt.Sprintf("%p:", ch)) {
-			delete(s.caches, cacheKey)
-		}
+	delete(s.builds, key)
+	if build.err == nil {
+		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now()}
+		pruneCaches(s.caches, maxCachedSnapshots)
 	}
-	for len(s.caches) > maxCachedSnapshots {
+	close(build.done)
+	s.mu.Unlock()
+	return build.groups, build.metrics, build.err
+}
+
+func pruneCaches(caches map[string]cachedSnapshot, capacity int) {
+	for len(caches) > capacity {
 		oldestKey := ""
 		var oldest time.Time
-		for cacheKey, cached := range s.caches {
+		for key, cached := range caches {
 			if oldestKey == "" || cached.created.Before(oldest) {
-				oldestKey, oldest = cacheKey, cached.created
+				oldestKey, oldest = key, cached.created
 			}
 		}
-		delete(s.caches, oldestKey)
+		delete(caches, oldestKey)
 	}
-	s.mu.Unlock()
-	return groups, metrics, nil
 }
 
 func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
@@ -487,4 +492,31 @@ func (s *Service) Invalidate(ch *network.Channel) {
 			delete(s.caches, key)
 		}
 	}
+}
+
+func (s *Service) InvalidateAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.caches = map[string]cachedSnapshot{}
+}
+
+func (s *Service) syntheticSnapshot(state exchange.State) (groups, SnapshotMetrics, error) {
+	version := digest([]byte(fmt.Sprintf("synthetic:%d", len(state.Records))))
+	key := "synthetic:" + version
+	s.mu.Lock()
+	if cached, ok := s.caches[key]; ok && time.Since(cached.created) <= snapshotCacheTTL {
+		s.mu.Unlock()
+		return cached.groups, SnapshotMetrics{CacheHits: 1}, nil
+	}
+	s.mu.Unlock()
+	started := time.Now()
+	packed, err := pack(state, nil, []byte("synthetic benchmark secret"))
+	metrics := SnapshotMetrics{Snapshots: 1, SerializeMS: time.Since(started).Milliseconds()}
+	if err != nil {
+		return nil, metrics, err
+	}
+	s.mu.Lock()
+	s.caches[key] = cachedSnapshot{groups: packed, version: version, metrics: metrics, created: time.Now()}
+	s.mu.Unlock()
+	return packed, metrics, nil
 }
