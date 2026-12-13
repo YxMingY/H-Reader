@@ -102,8 +102,8 @@ function previewError(error) {
     }
   }
   if (/context deadline exceeded|timeout/i.test(message)) return '比较超时，请稍后重试。'
-  if (/已取消或超时/.test(message)) return '预览已取消或超时，可以重新尝试。'
-  if (/context canceled|failed to (read|write)|closed network/i.test(message)) {
+  if (/已取消或超时|context canceled/i.test(message)) return '预览已取消或超时，可以重新尝试。'
+  if (/failed to (read|write)|closed network/i.test(message)) {
     return '设备连接已中断，请在重新连接后重试。'
   }
   return message || '同步预览失败，请重试。'

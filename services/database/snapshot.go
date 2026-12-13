@@ -34,7 +34,9 @@ type Version struct {
 }
 
 func (v Version) String() string {
-	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config + ":" + v.Epoch
+	// Keep the V2 peer's version-token encoding. The configuration HMAC
+	// changes when a restore rotates the profile epoch and secret.
+	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config
 }
 
 func CurrentVersion(ctx context.Context) (Version, error) {

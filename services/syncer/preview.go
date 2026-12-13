@@ -417,13 +417,13 @@ func pruneCaches(caches map[string]cachedSnapshot, capacity int) {
 }
 
 func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
-	finish, err := ch.BeginPreview()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	finish, err := ch.BeginPreviewContext(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer finish()
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
 	return s.current(ctx, ch, local, remote, localVersion, remoteVersion)
 }
 

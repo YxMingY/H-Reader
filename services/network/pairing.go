@@ -68,7 +68,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	saved, known := m.cfg.Peers[id]
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
-		me.Preview, me.PreviewMax = 1, previewProtocolMax
+		me.Preview, me.PreviewMax = 1, m.previewMax
 		if existing := m.online[id]; existing != nil {
 			me.Existing = existing.token
 		}

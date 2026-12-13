@@ -68,6 +68,7 @@ type Manager struct {
 	pairTimeout     time.Duration
 	handler         Handler
 	revoke          func(local, peer string) error
+	previewMax      int
 	paired          *pairPrompt
 }
 
@@ -98,6 +99,7 @@ func startWithRevocation(path string, discover bool, timeout time.Duration, hand
 	}
 	m.handler = handler
 	m.revoke = revoke
+	m.previewMax = previewProtocolMax
 	m.public.Store(s.Public)
 	m.Lock()
 	if err = m.listen(s.Port); err != nil {
