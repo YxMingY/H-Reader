@@ -22,6 +22,7 @@ type hello struct {
 	Trusted    bool
 	PublicDial bool
 	Existing   string `json:",omitempty"`
+	PreviewMax int    `json:",omitempty"`
 	Preview    int    `json:",omitempty"`
 }
 
@@ -67,7 +68,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	saved, known := m.cfg.Peers[id]
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
-		me.Preview = 1
+		me.Preview, me.PreviewMax = 1, 2
 		if existing := m.online[id]; existing != nil {
 			me.Existing = existing.token
 		}
@@ -165,7 +166,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	l := &link{rank: rank, cancel: cancel, info: connectionInfo{
 		Address: endpoint, Local: local(net.ParseIP(host)), Incoming: !out,
 	}}
-	if me.Preview == 1 && other.Preview == 1 {
+	if me.Preview > 0 && other.Preview > 0 {
 		secret, err := state.ExportKeyingMaterial("hreader preview v1", nil, 32)
 		if err != nil {
 			m.Unlock()
@@ -177,7 +178,8 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			return
 		}
 		l.token = fmt.Sprintf("%x", token)
-		l.rpc = newChannel(ctx, c, secret, m.id < id)
+		version := negotiatedPreview(me, other)
+		l.rpc = newChannel(ctx, c, secret, m.id < id, version)
 	}
 	if old := m.online[id]; old != nil {
 		if old.rank >= l.rank {
@@ -322,3 +324,11 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 }
 
 var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")
+
+// Older peers only enable RPC for Preview == 1. Advertise extensions separately.
+func negotiatedPreview(a, b hello) int {
+	if a.Preview == 0 || b.Preview == 0 {
+		return 0
+	}
+	return max(1, min(a.PreviewMax, b.PreviewMax))
+}

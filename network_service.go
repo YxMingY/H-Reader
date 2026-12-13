@@ -87,7 +87,7 @@ func (s *NetworkService) PreviewSync(ctx context.Context, id string) (string, er
 	return string(data), err
 }
 
-func (s *NetworkService) SyncPreviewCurrent(ctx context.Context, id, local, remote string) (bool, error) {
+func (s *NetworkService) SyncPreviewCurrent(ctx context.Context, id, local, remote, localVersion, remoteVersion string) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
@@ -95,5 +95,5 @@ func (s *NetworkService) SyncPreviewCurrent(ctx context.Context, id, local, remo
 	if err != nil {
 		return false, err
 	}
-	return s.sync.Current(ctx, ch, local, remote)
+	return s.sync.Current(ctx, ch, local, remote, localVersion, remoteVersion)
 }
