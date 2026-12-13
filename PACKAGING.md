@@ -15,6 +15,8 @@
 
 在本项目中，「发布」默认生成 Apple 芯片版（macOS arm64）DMG 和 Windows x64 安装程序（Setup.exe）。将这两份安装包都上传到 GitHub 和 Gitee 上同一版本标签的 Release，并在两个发行页确认附件可下载。
 
+应用内更新从 README 所列 GitHub 和 Gitee 仓库读取 Release。请保留打包脚本生成的附件名。GitHub 可使用 Release 接口返回的 SHA-256 摘要，Gitee 需在同一 Release 上传列有准确附件名的 `SHA256SUMS.txt` 或 `SHA256SUMS-<平台>.txt`。发布 Windows 便携版或 Linux 版本时，上传对应的 EXE、AppImage 或 DEB，供同类安装更新。打包脚本将标签写入二进制，应用用该版本号比较后续 Release。
+
 上传或更新 GitHub、Gitee 的 Release 附件时，统一使用 Codex 的侧栏浏览器，在发行页完成操作并核对附件。
 
 ### 发布说明标准

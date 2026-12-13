@@ -4,6 +4,7 @@ import (
 	"embed"
 
 	"log"
+	"os"
 	"time"
 
 	"hreader/services/book"
@@ -11,18 +12,47 @@ import (
 	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/dictionary"
+	"hreader/services/update"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed build/config.yml
+var buildConfig []byte
+
+var releaseVersion string
+
+func appVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
+	var config struct {
+		Info struct {
+			Version string `yaml:"version"`
+		} `yaml:"info"`
+	}
+	if err := yaml.Unmarshal(buildConfig, &config); err != nil {
+		log.Printf("读取程序版本失败：%v", err)
+	}
+	return config.Info.Version
+}
 
 func init() {
 	application.RegisterEvent[string]("time")
 }
 
 func main() {
+	if installing, err := update.RunInstaller(os.Args[1:]); installing {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	chats := &chat.ChatService{}
 	migration := newMigrationService(chats)
 	defer database.Close()
@@ -45,6 +75,7 @@ func main() {
 			application.NewService(&ExportService{}),
 			application.NewService(imports),
 			application.NewService(&dictionary.DictionaryService{}),
+			application.NewService(update.New(appVersion(), update.PreviousInstallError())),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

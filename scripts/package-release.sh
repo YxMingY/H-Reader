@@ -116,10 +116,11 @@ cd "$work/src"
 printf 'Building %s (%s) for %s/%s\n' "$tag" "${commit:0:12}" "$platform" "$arch"
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
+release_ldflags="-w -s -X main.releaseVersion=$tag"
 
 build_macos_binary() {
   CGO_ENABLED=1 GOOS=darwin GOARCH="$1" MACOSX_DEPLOYMENT_TARGET=12.0 \
-    go build -tags production -trimpath -buildvcs=false -ldflags='-w -s' -o "$2" .
+    go build -tags production -trimpath -buildvcs=false -ldflags="$release_ldflags" -o "$2" .
 }
 
 package_macos() {
@@ -159,7 +160,7 @@ package_windows() {
   wails3 generate syso -arch amd64 -icon build/windows/icon.ico \
     -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out wails_windows_amd64.syso
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -trimpath \
-    -buildvcs=false -ldflags='-w -s -H windowsgui' -o bin/hreader.exe .
+    -buildvcs=false -ldflags="$release_ldflags -H windowsgui" -o bin/hreader.exe .
   file bin/hreader.exe | grep -q 'PE32+.*x86-64' || fail 'Unexpected Windows binary architecture'
   if wants exe; then cp bin/hreader.exe "$prefix.exe"; fi
   if wants setup.exe; then
@@ -238,7 +239,7 @@ SH
 package_linux() {
   GOOS=linux GOARCH=amd64 CGO_ENABLED=1 CC="${HREADER_LINUX_CC:-cc}" \
     PKG_CONFIG="${HREADER_LINUX_PKG_CONFIG:-pkg-config}" go build -tags production \
-    -trimpath -buildvcs=false -ldflags='-w -s' -o bin/hreader .
+    -trimpath -buildvcs=false -ldflags="$release_ldflags" -o bin/hreader .
   file bin/hreader | grep -q 'ELF 64-bit.*x86-64' || fail 'Unexpected Linux binary architecture'
   wails3 generate .desktop -name H-Reader -exec hreader -icon hreader \
     -categories 'Office;Viewer;' -outputfile build/linux/hreader.desktop
