@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"hreader/services/database"
 	"hreader/services/exchange"
@@ -17,10 +18,12 @@ import (
 const (
 	noSyncBaseline     = "没有有效的双方确认基线"
 	mismatchedBaseline = "双方确认基线不一致"
+	noAssetLookup      = "对方版本不支持跨书附件核对"
 	unmappedChange     = "存在无法定位依赖范围的变更"
 )
 
 type baselineOffer struct {
+	AssetLookup            bool `json:",omitempty"`
 	Common                 string
 	Version                database.Version
 	PeerEpoch              string
@@ -54,7 +57,7 @@ func cursorProof(cursors map[string]database.SyncCursor) string {
 
 func offer(version database.Version, b database.SyncBaseline) baselineOffer {
 	return baselineOffer{
-		Common: b.Common, Version: version, PeerEpoch: b.PeerEpoch, PeerSequence: b.PeerSeq,
+		AssetLookup: true, Common: b.Common, Version: version, PeerEpoch: b.PeerEpoch, PeerSequence: b.PeerSeq,
 		Received: cursorProof(b.Received), Acknowledged: cursorProof(b.Acknowledged),
 	}
 }
@@ -136,6 +139,10 @@ func (s *Service) serveIncremental(ctx context.Context, raw json.RawMessage) (in
 	if !offersMatch(request, reply.Offer) {
 		return incrementalReply{Fallback: mismatchedBaseline}, nil
 	}
+	// Older V3 initiators cannot check the complete receiving index.
+	if !request.AssetLookup && reply.Fallback == "" {
+		reply.Fallback = noAssetLookup
+	}
 	return reply, nil
 }
 
@@ -172,6 +179,10 @@ func (s *Service) incremental(ctx context.Context, ch *network.Channel) (*increm
 	fallback := a.Fallback
 	if fallback == "" {
 		fallback = b.Fallback
+	}
+	// Earlier V3 builds only know the assets in changed groups.
+	if fallback == "" && len(names) > 0 && !b.Offer.AssetLookup {
+		fallback = noAssetLookup
 	}
 	return &incrementalPlan{
 		local: version, remote: b.Offer.Version, common: a.Offer.Common, full: fallback != "",
@@ -240,4 +251,67 @@ func (s *Service) serveScopedSummary(ctx context.Context, secret []byte, raw jso
 		}
 	}
 	return snapshotSummary{Summary: g.summary(), Version: request.Version, Metrics: metrics, Configuration: matched}, nil
+}
+
+// Asset queries are bound to the same TLS connection and immutable snapshot
+// as the manifests. Never consult a newer live index or send the entire set.
+type assetQuery struct {
+	Version string
+	Hashes  []string
+}
+
+type assetReply struct {
+	Present []bool
+	Stale   bool
+}
+
+func (s *Service) assetPresence(secret []byte, q assetQuery) (assetReply, error) {
+	if q.Version == "" || len(q.Hashes) == 0 || len(q.Hashes) > manifestPageRecords {
+		return assetReply{}, errors.New("无效的附件核对范围")
+	}
+	key := digest(secret) + ":" + q.Version
+	s.mu.Lock()
+	snapshot, ok := s.caches[key]
+	s.mu.Unlock()
+	if !ok || time.Since(snapshot.created) > snapshotCacheTTL {
+		return assetReply{Stale: true}, nil
+	}
+	reply := assetReply{Present: make([]bool, len(q.Hashes))}
+	for i, hash := range q.Hashes {
+		if len(hash) != 64 {
+			return assetReply{}, errors.New("无效的附件哈希")
+		}
+		if _, err := hex.DecodeString(hash); err != nil {
+			return assetReply{}, errors.New("无效的附件哈希")
+		}
+		_, reply.Present[i] = snapshot.assets[hash]
+	}
+	return reply, nil
+}
+
+func countSnapshotAssets(ctx context.Context, version string, lookup func(assetQuery) (assetReply, error)) assetCounter {
+	return func(candidates map[string]int64) (int64, error) {
+		var total int64
+		for hashes := range slices.Chunk(slices.Sorted(maps.Keys(candidates)), manifestPageRecords) {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			reply, err := lookup(assetQuery{Version: version, Hashes: hashes})
+			if err != nil {
+				return 0, err
+			}
+			if reply.Stale {
+				return 0, errPagedStale
+			}
+			if len(reply.Present) != len(hashes) {
+				return 0, errors.New("附件核对结果数量不符")
+			}
+			for i, present := range reply.Present {
+				if !present {
+					total += candidates[hashes[i]]
+				}
+			}
+		}
+		return total, nil
+	}
 }

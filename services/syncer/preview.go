@@ -123,10 +123,12 @@ func combine(local groups, expected summary, received groups) (groups, error) {
 }
 
 func compare(local, remote groups) (Direction, error) {
-	return compareWith(local, remote, exchange.Options{})
+	return compareWith(local, remote, exchange.Options{}, nil)
 }
 
-func compareWith(local, remote groups, options exchange.Options) (Direction, error) {
+type assetCounter func(map[string]int64) (int64, error)
+
+func compareWith(local, remote groups, options exchange.Options, countMissing assetCounter) (Direction, error) {
 	a, have, err := local.unpack()
 	if err != nil {
 		return Direction{}, err
@@ -149,18 +151,28 @@ func compareWith(local, remote groups, options exchange.Options) (Direction, err
 			c.OtherHint = "••••"
 		}
 	}
-	seen := map[string]bool{}
+	candidates := make(map[string]int64)
 	for _, keys := range [][]exchange.Key{p.Added, p.Updated} {
 		for _, key := range keys {
 			if key.Entity != "chat_sessions" {
 				continue
 			}
 			for _, hash := range p.Result.Chats[key.ID].Assets {
-				if _, exists := have[hash]; !exists && !seen[hash] {
-					result.AttachmentBytes += incoming[hash]
-					seen[hash] = true
+				if _, exists := have[hash]; !exists {
+					candidates[hash] = incoming[hash]
 				}
 			}
+		}
+	}
+	if countMissing != nil && len(candidates) > 0 {
+		// A different book outside the incremental scope may already own a candidate.
+		result.AttachmentBytes, err = countMissing(candidates)
+		if err != nil {
+			return Direction{}, err
+		}
+	} else {
+		for _, size := range candidates {
+			result.AttachmentBytes += size
 		}
 	}
 	for i, keys := range [][]exchange.Key{p.Added, p.Updated, p.Deleted} {
@@ -189,6 +201,7 @@ type Service struct {
 }
 
 type cachedSnapshot struct {
+	assets  map[string]int64
 	groups  groups
 	version string
 	metrics SnapshotMetrics
@@ -197,6 +210,7 @@ type cachedSnapshot struct {
 }
 
 type snapshotBuild struct {
+	assets  map[string]int64
 	done    chan struct{}
 	groups  groups
 	metrics SnapshotMetrics
@@ -218,6 +232,12 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "preview.assetPresence":
+		var req assetQuery
+		if err := json.Unmarshal(data, &req); err != nil {
+			return nil, err
+		}
+		return s.assetPresence(secret, req)
 	case "preview.incremental":
 		return s.serveIncremental(ctx, data)
 	case "preview.scopeSummary":
@@ -304,7 +324,7 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 	build := &snapshotBuild{done: make(chan struct{})}
 	s.builds[key] = build
 	s.mu.Unlock()
-	build.groups, build.metrics, build.err = captureMeasured(ctx, secret)
+	build.groups, build.assets, build.metrics, build.err = captureMeasured(ctx, secret)
 	if build.err == nil {
 		after, versionErr := database.CurrentVersion(ctx)
 		if versionErr != nil {
@@ -319,7 +339,7 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 		build.err = ctx.Err()
 	}
 	if build.err == nil {
-		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now(), indexes: map[string]*recordIndex{}}
+		s.caches[key] = cachedSnapshot{groups: build.groups, assets: build.assets, version: version.String(), metrics: build.metrics, created: time.Now(), indexes: map[string]*recordIndex{}}
 		pruneCaches(s.caches, maxCachedSnapshots)
 	}
 	close(build.done)
@@ -442,6 +462,17 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		compareStart := time.Now()
 		var remote groups
 		var other Direction
+		var localAssets, remoteAssets assetCounter
+		if incremental != nil && !incremental.full {
+			localAssets = countSnapshotAssets(ctx, localResult.version, func(q assetQuery) (assetReply, error) {
+				return s.assetPresence(secret, q)
+			})
+			remoteAssets = countSnapshotAssets(ctx, peer.Version, func(q assetQuery) (assetReply, error) {
+				var reply assetReply
+				err := ch.Call(ctx, "preview.assetPresence", q, &reply)
+				return reply, err
+			})
+		}
 		if ch.PreviewVersion() >= 3 {
 			var stats pageStats
 			remote, stats, err = pagedGroups(ctx, ch.Call, local, a, peer)
@@ -455,7 +486,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			if err != nil {
 				return Preview{}, err
 			}
-			other, err = compareWith(remote, local, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings})
+			other, err = compareWith(remote, local, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}, remoteAssets)
 		} else {
 			var res comparison
 			if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
@@ -468,10 +499,13 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			remote, err = combine(local, b, res.Groups)
 			other = res.Changes
 		}
-		if err != nil {
-			return Preview{}, err
+		var d Direction
+		if err == nil {
+			d, err = compareWith(local, remote, options, localAssets)
 		}
-		d, err := compareWith(local, remote, options)
+		if errors.Is(err, errPagedStale) {
+			continue
+		}
 		if err != nil {
 			return Preview{}, err
 		}

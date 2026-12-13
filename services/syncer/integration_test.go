@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -158,6 +159,13 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "uncache":
 		svc.InvalidateAll()
 		return nil
+	case "reuse":
+		for _, id := range []string{"reuse-one", "reuse-two"} {
+			if err := saveFixtureImage(peerTestBook, id); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "edit":
 		return database.ChangeRecord(database.Notes, peerTestBook, "test-updated-note", func([]byte) (any, error) {
 			return map[string]string{"text": "a second synthetic note"}, nil
@@ -233,7 +241,13 @@ func (d fixtureDevice) ask(t *testing.T, action fixtureRequest) fixtureResponse 
 	return res
 }
 
-func makePreviewFixtureProfiles(t *testing.T) (string, string) {
+func saveFixtureImage(book, id string) error {
+	return (database.Session{Book: book, ID: id}).Save(map[string]any{
+		"session_id": id, "messages": []any{map[string]any{"role": "user", "content": "QA", "attachments": []string{"data:image/jpeg;base64,/9j/2Q=="}}},
+	})
+}
+
+func makePreviewFixtureProfiles(t *testing.T, sharedImage bool) (string, string) {
 	t.Helper()
 	a, b := t.TempDir(), t.TempDir()
 	if err := database.Open(a, true); err != nil {
@@ -259,6 +273,11 @@ func makePreviewFixtureProfiles(t *testing.T) (string, string) {
 	if err := (database.Session{Book: peerTestBook, ID: "shared-session"}).Save(map[string]any{"session_id": "shared-session", "messages": messages}); err != nil {
 		t.Fatal(err)
 	}
+	if sharedImage {
+		if err := saveFixtureImage(fmt.Sprintf("%040x", 1), "source"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	archive := filepath.Join(t.TempDir(), "comparison-fixture.hreader")
 	if err := backup.Export(t.Context(), archive, backup.Options{Full: true}, nil); err != nil {
 		t.Fatal(err)
@@ -283,11 +302,12 @@ func makePreviewFixtureProfiles(t *testing.T) (string, string) {
 	return a, b
 }
 
-func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
-	aRoot, bRoot := makePreviewFixtureProfiles(t)
+func pairedPreviewFixtures(t *testing.T, sharedImage bool) (a, b fixtureDevice, peerA, peerB string, seed func()) {
+	t.Helper()
+	aRoot, bRoot := makePreviewFixtureProfiles(t, sharedImage)
 	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 	t.Cleanup(stop)
-	a, b := startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot)
+	a, b = startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot)
 	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
 	a.ask(t, fixtureRequest{Action: "connect", Port: port})
 	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
@@ -317,19 +337,24 @@ func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
 	if len(ac.Sources) == 0 || !reflect.DeepEqual(ac.Sources, bc.Sources) {
 		t.Fatal("backup did not preserve the same source checkpoints")
 	}
-	seed := func() {
+	seed = func() {
 		a.ask(t, fixtureRequest{Action: "seed", Token: onB.ID, ID: onA.ID, Local: ac, Peer: bc})
 		b.ask(t, fixtureRequest{Action: "seed", Token: onA.ID, ID: onB.ID, Local: bc, Peer: ac})
 	}
+	return a, b, onA.ID, onB.ID, seed
+}
+
+func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
+	a, b, peer, _, seed := pairedPreviewFixtures(t, false)
 	seed()
-	empty := a.ask(t, fixtureRequest{Action: "preview", ID: onA.ID}).Preview.Diagnostics
+	empty := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview.Diagnostics
 	if empty.Mode != "增量核对" || empty.BodyRecords != 0 || empty.ManifestPages != 0 || empty.LocalMetrics.Snapshots != 0 || empty.RemoteMetrics.Snapshots != 0 {
 		t.Fatalf("invalid empty incremental round: %+v", empty)
 	}
 	a.ask(t, fixtureRequest{Action: "clear"})
 	b.ask(t, fixtureRequest{Action: "clear"})
 	b.ask(t, fixtureRequest{Action: "edit"})
-	full := a.ask(t, fixtureRequest{Action: "preview", ID: onA.ID}).Preview
+	full := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
 	if full.Diagnostics.Mode != "分页核对" || full.Diagnostics.BodyRecords != 1 || full.Local.ByType["notes"].Added != 1 {
 		t.Fatalf("unexpected full comparison: %+v", full)
 	}
@@ -338,7 +363,7 @@ func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
 	b.ask(t, fixtureRequest{Action: "uncache"})
 	aBefore := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
 	bBefore := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
-	delta := a.ask(t, fixtureRequest{Action: "preview", ID: onA.ID}).Preview
+	delta := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
 	if delta.Diagnostics.Mode != "增量核对" || delta.Diagnostics.BodyRecords != 1 ||
 		delta.Local.ByType["notes"] != full.Local.ByType["notes"] || len(delta.Local.KeyConflicts) != len(full.Local.KeyConflicts) {
 		t.Fatalf("unexpected delta: %+v", delta)
@@ -350,5 +375,87 @@ func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
 	for _, d := range []Diagnostics{empty, full.Diagnostics, delta.Diagnostics} {
 		t.Logf("%s sent=%d received=%d peerSent=%d peerReceived=%d manifest=%d bodies=%d/%d snapshots=%d/%d elapsed=%dms reason=%q",
 			d.Mode, d.SentBytes, d.ReceivedBytes, d.PeerSentBytes, d.PeerReceivedBytes, d.ManifestPages, d.BodyPages, d.BodyRecords, d.LocalMetrics.Snapshots, d.RemoteMetrics.Snapshots, d.ElapsedMS, d.Fallback)
+	}
+}
+
+func TestPreviewAttachmentDedupAcrossBooks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		shared bool
+		want   int64
+	}{
+		{"already-in-another-book", true, 0}, {"missing-twice", false, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b, fromA, fromB, seed := pairedPreviewFixtures(t, tc.shared)
+			seed()
+			b.ask(t, fixtureRequest{Action: "reuse"})
+			check := func(mode string) {
+				for i, side := range []struct {
+					device fixtureDevice
+					peer   string
+				}{{a, fromA}, {b, fromB}} {
+					p := side.device.ask(t, fixtureRequest{Action: "preview", ID: side.peer}).Preview
+					receive, send := p.Local, p.Remote
+					if i == 1 {
+						receive, send = send, receive
+					}
+					t.Logf("initiator=%d mode=%s bytes=%d/%d reason=%s", i, p.Diagnostics.Mode, receive.AttachmentBytes, send.AttachmentBytes, p.Diagnostics.Fallback)
+					if p.Diagnostics.Mode != mode || receive.ByType["chat_sessions"].Added != 2 || receive.AttachmentBytes != tc.want || send.AttachmentBytes != 0 {
+						t.Errorf("expected %s with two sessions and %d missing bytes, got %+v", mode, tc.want, receive)
+					}
+				}
+			}
+			// A brand-new asset has no book route in the log, so the planner
+			// conservatively falls back to full paging for that case.
+			if tc.shared {
+				check("增量核对")
+			} else {
+				check("分页核对")
+			}
+			a.ask(t, fixtureRequest{Action: "clear"})
+			b.ask(t, fixtureRequest{Action: "clear"})
+			check("分页核对")
+		})
+	}
+}
+
+func TestAssetPresencePagesAndExpiry(t *testing.T) {
+	svc := New()
+	secret := []byte("fixture connection")
+	const version = "fixture-version"
+	have, candidates := map[string]int64{}, map[string]int64{}
+	for i := 0; i < manifestPageRecords+1; i++ {
+		hash := fmt.Sprintf("%064x", i)
+		candidates[hash] = 4
+		if i%2 == 0 {
+			have[hash] = 4
+		}
+	}
+	svc.caches[digest(secret)+":"+version] = cachedSnapshot{created: time.Now(), assets: have}
+	pages := 0
+	count := countSnapshotAssets(t.Context(), version, func(q assetQuery) (assetReply, error) {
+		pages++
+		return svc.assetPresence(secret, q)
+	})
+	if n, err := count(nil); err != nil || n != 0 || pages != 0 {
+		t.Fatal(n, err, pages)
+	}
+	if n, err := count(candidates); err != nil || n != 4*(manifestPageRecords/2) || pages != 2 {
+		t.Fatal(n, err, pages)
+	}
+	if _, err := svc.assetPresence(secret, assetQuery{version, []string{"invalid"}}); err == nil {
+		t.Fatal("invalid hash accepted")
+	}
+	if _, err := svc.assetPresence(secret, assetQuery{version, make([]string, manifestPageRecords+1)}); err == nil {
+		t.Fatal("oversize query accepted")
+	}
+	other, err := svc.assetPresence([]byte("different connection"), assetQuery{version, []string{strings.Repeat("0", 64)}})
+	if err != nil || !other.Stale {
+		t.Fatal("asset index crossed connections")
+	}
+	svc.InvalidateAll()
+	if _, err := count(candidates); !errors.Is(err, errPagedStale) {
+		t.Fatal("evicted snapshot treated as empty", err)
 	}
 }
