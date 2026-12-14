@@ -19,6 +19,7 @@ import (
 
 	"hreader/services/backup"
 	"hreader/services/database"
+	"hreader/services/exchange"
 	"hreader/services/network"
 )
 
@@ -44,13 +45,15 @@ type fixtureRequest struct {
 	Action, ID, Token string
 	Port              int
 	Local, Peer       fixtureClocks
+	Choices           map[string]exchange.Choice
 }
 
 type fixtureResponse struct {
-	Error   string
-	Status  fixtureStatus
-	Clocks  fixtureClocks
-	Preview Preview
+	Error         string
+	Status        fixtureStatus
+	Clocks        fixtureClocks
+	Preview       Preview
+	LocalPlanSize int
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -75,7 +78,26 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	if err := os.WriteFile(identityPath, identity, 0600); err != nil {
 		t.Fatal(err)
 	}
-	manager, err := network.Start(identityPath, svc.Handle, database.RevokeSyncPeer)
+	handler := svc.Handle
+	if signal := os.Getenv("HREADER_SYNC_QA_VERSION_PAUSE"); signal != "" {
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			if method == "version" {
+				f, openErr := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+				if openErr == nil {
+					if err := f.Close(); err != nil {
+						return nil, err
+					}
+					if err := waitFixtureFile(ctx, signal+".written"); err != nil {
+						return nil, err
+					}
+				} else if !os.IsExist(openErr) {
+					return nil, openErr
+				}
+			}
+			return svc.Handle(ctx, secret, method, raw)
+		}
+	}
+	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +143,32 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		}
 		res.Preview, err = svc.Preview(ctx, ch)
 		return err
+	case "prepare", "stale-before-commit":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		release, err := ch.BeginComparison(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		p, err := svc.prepareWrite(ctx, ch, req.Token, req.Choices)
+		if err != nil {
+			return err
+		}
+		res.LocalPlanSize = len(p.plan.Added) + len(p.plan.Updated) + len(p.plan.Deleted)
+		if req.Action == "stale-before-commit" {
+			if err := database.ChangeRecord(database.Notes, peerTestBook, "committed-after-prepare", func([]byte) (any, error) {
+				return map[string]string{"text": "write between prepare and commit"}, nil
+			}); err != nil {
+				return err
+			}
+			return database.CommitSyncPlan(ctx, p.offer.SourceVersion, func(*sql.Tx) error {
+				return errors.New("stale batch reached the writer")
+			})
+		}
+		return nil
 	case "clock":
 		version, err := database.CurrentVersion(ctx)
 		if err != nil {
@@ -166,6 +214,19 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}
 		return nil
+	case "arm-version-write":
+		go func() {
+			if err := waitFixtureFile(ctx, req.Token); err != nil {
+				return
+			}
+			err := database.ChangeRecord(database.Notes, peerTestBook, "late-note", func([]byte) (any, error) {
+				return map[string]string{"text": "note committed while the peer checks its version"}, nil
+			})
+			if err == nil {
+				_ = os.WriteFile(req.Token+".written", nil, 0600)
+			}
+		}()
+		return nil
 	case "edit":
 		return database.ChangeRecord(database.Notes, peerTestBook, "test-updated-note", func([]byte) (any, error) {
 			return map[string]string{"text": "a second synthetic note"}, nil
@@ -195,15 +256,32 @@ func seedPreviewFixture(db *sql.DB, req fixtureRequest) error {
 	return tx.Commit()
 }
 
+func waitFixtureFile(ctx context.Context, path string) error {
+	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	tick := time.NewTicker(4 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
 type fixtureDevice struct {
 	stdin io.WriteCloser
 	out   *bufio.Reader
 }
 
-func startPreviewFixture(t *testing.T, ctx context.Context, root string) fixtureDevice {
+func startPreviewFixture(t *testing.T, ctx context.Context, root string, env ...string) fixtureDevice {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSyncPreviewFixtureDevice$")
-	cmd.Env = append(os.Environ(), "HREADER_SYNC_FIXTURE_ROOT="+root)
+	cmd.Env = append(append(os.Environ(), "HREADER_SYNC_FIXTURE_ROOT="+root), env...)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -227,6 +305,15 @@ func startPreviewFixture(t *testing.T, ctx context.Context, root string) fixture
 
 func (d fixtureDevice) ask(t *testing.T, action fixtureRequest) fixtureResponse {
 	t.Helper()
+	result := d.try(t, action)
+	if result.Error != "" {
+		t.Fatalf("fixture %s: %s", action.Action, result.Error)
+	}
+	return result
+}
+
+func (d fixtureDevice) try(t *testing.T, action fixtureRequest) fixtureResponse {
+	t.Helper()
 	if err := json.NewEncoder(d.stdin).Encode(action); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +322,7 @@ func (d fixtureDevice) ask(t *testing.T, action fixtureRequest) fixtureResponse 
 		t.Fatal(err)
 	}
 	var res fixtureResponse
-	if err = json.Unmarshal(line, &res); err != nil || res.Error != "" {
+	if err = json.Unmarshal(line, &res); err != nil {
 		t.Fatalf("fixture %s: %s (decode: %v)", action.Action, res.Error, err)
 	}
 	return res
@@ -302,12 +389,12 @@ func makePreviewFixtureProfiles(t *testing.T, sharedImage bool) (string, string)
 	return a, b
 }
 
-func pairedPreviewFixtures(t *testing.T, sharedImage bool) (a, b fixtureDevice, peerA, peerB string, seed func()) {
+func pairedPreviewFixtures(t *testing.T, sharedImage bool, peerEnv ...string) (a, b fixtureDevice, peerA, peerB string, seed func()) {
 	t.Helper()
 	aRoot, bRoot := makePreviewFixtureProfiles(t, sharedImage)
 	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 	t.Cleanup(stop)
-	a, b = startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot)
+	a, b = startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot, peerEnv...)
 	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
 	a.ask(t, fixtureRequest{Action: "connect", Port: port})
 	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
@@ -457,5 +544,67 @@ func TestAssetPresencePagesAndExpiry(t *testing.T) {
 	svc.InvalidateAll()
 	if _, err := count(candidates); !errors.Is(err, errPagedStale) {
 		t.Fatal("evicted snapshot treated as empty", err)
+	}
+}
+
+func TestPreviewRetriesIfLocalWriteLandsDuringFinalRemoteCheck(t *testing.T) {
+	for _, mode := range []string{"first", "incremental", "empty incremental"} {
+		t.Run(mode, func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "checking")
+			a, b, peer, _, seed := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_VERSION_PAUSE="+signal)
+			if mode != "first" {
+				seed()
+			}
+			if mode != "empty incremental" {
+				b.ask(t, fixtureRequest{Action: "edit"})
+			}
+			a.ask(t, fixtureRequest{Action: "arm-version-write", Token: signal})
+			preview := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
+			if preview.Diagnostics.Attempts != 2 || preview.Remote.ByType["notes"].Added != 1 {
+				t.Fatalf("preview returned the pre-check version: %+v", preview)
+			}
+		})
+	}
+}
+
+func TestWritePlanTwoAuthenticatedProcesses(t *testing.T) {
+	a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if preview.Confirmation == "" || preview.Remote.ByType["notes"].Added != 1 || preview.Local.ByType["notes"].Added != 0 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	aBefore := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	bBefore := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	for _, check := range []struct {
+		dev     fixtureDevice
+		request fixtureRequest
+	}{
+		{b, fixtureRequest{Action: "prepare", ID: peerB, Token: preview.Confirmation}},
+		{a, fixtureRequest{Action: "prepare", ID: peerA, Token: preview.Confirmation, Choices: map[string]exchange.Choice{"forged": exchange.Local}}},
+	} {
+		if got := check.dev.try(t, check.request).Error; got != errInvalidConfirmation.Error() {
+			t.Fatalf("invalid confirmation returned %q", got)
+		}
+	}
+	plan := a.ask(t, fixtureRequest{Action: "prepare", ID: peerA, Token: preview.Confirmation})
+	if plan.LocalPlanSize != 0 {
+		t.Fatalf("unexpected local result: %+v", plan)
+	}
+	if got := a.ask(t, fixtureRequest{Action: "clock"}).Clocks; !reflect.DeepEqual(got, aBefore) {
+		t.Fatal("prepare mutated the initiator")
+	}
+	if got := b.ask(t, fixtureRequest{Action: "clock"}).Clocks; !reflect.DeepEqual(got, bBefore) {
+		t.Fatal("prepare mutated the responder")
+	}
+	if got := a.try(t, fixtureRequest{Action: "stale-before-commit", ID: peerA, Token: preview.Confirmation}).Error; got != database.ErrPreviewStale.Error() {
+		t.Fatalf("stale write returned %q", got)
+	}
+	if got := a.try(t, fixtureRequest{Action: "prepare", ID: peerA, Token: preview.Confirmation}).Error; got != database.ErrPreviewStale.Error() {
+		t.Fatalf("old preview was reused: %q", got)
+	}
+	current := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if current.Remote.ByType["notes"].Added != 2 {
+		t.Fatalf("next preview omitted post-prepare write: %+v", current)
 	}
 }

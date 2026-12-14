@@ -24,6 +24,7 @@ type hello struct {
 	Existing   string `json:",omitempty"`
 	PreviewMax int    `json:",omitempty"`
 	Preview    int    `json:",omitempty"`
+	WriteMax   int    `json:",omitempty"`
 }
 
 func (m *Manager) reject() {
@@ -69,6 +70,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
 		me.Preview, me.PreviewMax = 1, m.previewMax
+		if m.previewMax >= 3 {
+			me.WriteMax = syncWriteProtocolMax
+		}
 		if existing := m.online[id]; existing != nil {
 			me.Existing = existing.token
 		}
@@ -101,7 +105,15 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		if !out && other.PublicDial {
 			pairAddress = ""
 		}
-		if !m.confirm(ctx, c, state, id, other.Name, pairAddress) {
+		var generation string
+		if negotiatedWrite(me, other) > 0 {
+			tag, err := state.ExportKeyingMaterial("hreader pairing generation v1", nil, 32)
+			if err != nil {
+				return
+			}
+			generation = fmt.Sprintf("%x", tag)
+		}
+		if !m.confirm(ctx, c, state, id, other.Name, pairAddress, generation) {
 			return
 		}
 	}
@@ -181,6 +193,17 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		version := negotiatedPreview(me, other)
 		l.rpc = newChannel(ctx, c, secret, m.id < id, version)
 		l.rpc.localID, l.rpc.peerID = m.id, id
+		l.rpc.writeVersion = negotiatedWrite(me, other)
+		l.rpc.generation = p.Generation
+		l.rpc.writeAuthorized = func(apply func() error) error {
+			m.Lock()
+			defer m.Unlock()
+			peer, paired := m.cfg.Peers[id]
+			if !paired || peer.Generation != p.Generation || m.online[id] != l || ctx.Err() != nil {
+				return ErrSyncWriteUnavailable
+			}
+			return apply()
+		}
 	}
 	if old := m.online[id]; old != nil {
 		if old.rank >= l.rank {
@@ -241,7 +264,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	}
 }
 
-func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.ConnectionState, id, name, a string) bool {
+func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.ConnectionState, id, name, a, generation string) bool {
 	// TLS 1.3 exporter binds the code to the handshake and both authenticated keys.
 	ids := []string{m.id, id}
 	slices.Sort(ids)
@@ -320,6 +343,7 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 	peer := m.cfg.Peers[id]
 	peer.Name = name
 	peer.Address = a
+	peer.Generation = generation
 	if err = m.savePeer(id, peer); err != nil {
 		m.pending = nil
 		m.notify(err.Error())
@@ -332,6 +356,14 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")
 
 const previewProtocolMax = 3
+const syncWriteProtocolMax = 1
+
+func negotiatedWrite(a, b hello) int {
+	if negotiatedPreview(a, b) < 3 {
+		return 0
+	}
+	return max(0, min(a.WriteMax, b.WriteMax, syncWriteProtocolMax))
+}
 
 // Older peers only enable RPC for Preview == 1. Advertise extensions separately.
 func negotiatedPreview(a, b hello) int {

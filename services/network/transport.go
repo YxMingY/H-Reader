@@ -63,6 +63,9 @@ type Channel struct {
 	claiming        bool
 	reservedUntil   time.Time
 	previewVersion  int
+	writeVersion    int
+	generation      string
+	writeAuthorized func(func() error) error
 	localID, peerID string
 	remoteReserved  bool
 	sentBytes       atomic.Uint64
@@ -211,6 +214,27 @@ func (c *Channel) KeyDigestSecret() []byte {
 }
 
 func (c *Channel) PreviewVersion() int { return c.previewVersion }
+
+var ErrSyncWriteUnavailable = errors.New("当前设备连接不支持同步写入")
+
+func (c *Channel) WriteVersion() int { return c.writeVersion }
+
+func (c *Channel) PairingGeneration() string { return c.generation }
+
+func (c *Channel) RemoteComparisonReserved() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.remoteReserved && time.Now().Before(c.reservedUntil)
+}
+
+// WithWriteAuthorization orders a local write against link replacement and
+// pairing revocation. The callback must perform only a short local operation.
+func (c *Channel) WithWriteAuthorization(apply func() error) error {
+	if c.writeVersion == 0 || c.writeAuthorized == nil {
+		return ErrSyncWriteUnavailable
+	}
+	return c.writeAuthorized(apply)
+}
 
 // PeerIdentities returns the TLS identity fingerprints of the authenticated pair.
 func (c *Channel) PeerIdentities() (local, peer string) { return c.localID, c.peerID }

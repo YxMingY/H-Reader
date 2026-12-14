@@ -200,6 +200,7 @@ type modernTask struct {
 }
 
 type peerContextKey struct{}
+type channelContextKey struct{}
 
 type AuthenticatedPair struct {
 	Local, Peer string
@@ -210,6 +211,11 @@ func PeerFromContext(ctx context.Context) AuthenticatedPair {
 	return pair
 }
 
+func ChannelFromContext(ctx context.Context) *Channel {
+	channel, _ := ctx.Value(channelContextKey{}).(*Channel)
+	return channel
+}
+
 func (c *Channel) serveModern(handler Handler) error {
 	type control struct {
 		f     frame
@@ -217,7 +223,7 @@ func (c *Channel) serveModern(handler Handler) error {
 	}
 	controls := make(chan control, 16)
 	linkCtx := context.WithValue(c.ctx, peerContextKey{}, AuthenticatedPair{c.localID, c.peerID})
-	ctx, stop := context.WithCancel(linkCtx)
+	ctx, stop := context.WithCancel(context.WithValue(linkCtx, channelContextKey{}, c))
 	defer stop()
 	go func() {
 		for {

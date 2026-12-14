@@ -32,6 +32,7 @@ type Preview struct {
 	LocalSummary, RemoteSummary string
 	LocalVersion, RemoteVersion string
 	Diagnostics                 Diagnostics
+	Confirmation                string `json:",omitempty"`
 }
 
 type Diagnostics struct {
@@ -194,10 +195,12 @@ func compareWith(local, remote groups, options exchange.Options, countMissing as
 
 // Service handles the same read-only operations on either side of the link.
 type Service struct {
-	load   func(context.Context, []byte) (groups, error)
-	mu     sync.Mutex
-	caches map[string]cachedSnapshot
-	builds map[string]*snapshotBuild
+	load           func(context.Context, []byte) (groups, error)
+	mu             sync.Mutex
+	caches         map[string]cachedSnapshot
+	builds         map[string]*snapshotBuild
+	writePreviews  map[string]writePreview
+	preparedWrites map[string]preparedWrite
 }
 
 type cachedSnapshot struct {
@@ -232,6 +235,16 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "write.plan":
+		ch := network.ChannelFromContext(ctx)
+		if ch == nil || ch.WriteVersion() == 0 {
+			return nil, network.ErrSyncWriteUnavailable
+		}
+		var req writeRequest
+		if json.Unmarshal(data, &req) != nil {
+			return nil, errInvalidConfirmation
+		}
+		return s.serveWritePlan(ctx, ch, req)
 	case "preview.assetPresence":
 		var req assetQuery
 		if err := json.Unmarshal(data, &req); err != nil {
@@ -393,6 +406,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 					}
 					empty := Direction{ByType: map[string]Counts{}}
 					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
+					s.rememberWritePreview(ch, &result, nil, nil, incremental, exchange.Options{})
 					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 				}
 			}
@@ -518,6 +532,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		}
 		if fresh {
 			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
+			s.rememberWritePreview(ch, &result, local, remote, incremental, options)
 			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}
@@ -575,7 +590,12 @@ func (s *Service) current(ctx context.Context, ch *network.Channel, local, remot
 		if err := ch.Call(ctx, "version", nil, &other); err != nil {
 			return false, err
 		}
-		return remoteVersion != "" && other.String() == remoteVersion, nil
+		if remoteVersion == "" || other.String() != remoteVersion {
+			return false, nil
+		}
+		// The local profile may have changed while the peer was checking.
+		after, err := database.CurrentVersion(ctx)
+		return err == nil && after == now, err
 	}
 	if s.cachedSummary(ch, now) != local {
 		return false, nil
@@ -584,7 +604,11 @@ func (s *Service) current(ctx context.Context, ch *network.Channel, local, remot
 	if err := ch.Call(ctx, "summary", nil, &other); err != nil {
 		return false, err
 	}
-	return summaryID(other) == remote, nil
+	if summaryID(other) != remote {
+		return false, nil
+	}
+	after, err := database.CurrentVersion(ctx)
+	return err == nil && after == now, err
 }
 
 func (s *Service) cachedSummary(ch *network.Channel, version database.Version) string {

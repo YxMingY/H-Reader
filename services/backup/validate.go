@@ -330,7 +330,7 @@ func validateState(s exchange.State, m Manifest) error {
 		}
 	}
 	for _, h := range s.Chats {
-		if err := validateImages(h); err != nil {
+		if err := exchange.ValidateImages(h); err != nil {
 			return err
 		}
 	}

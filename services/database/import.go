@@ -152,19 +152,13 @@ func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) er
 		}
 		j.Previous[name] = old
 	}
-	if _, err = tx.Exec("INSERT INTO applying_remote VALUES(1)"); err != nil {
-		return err
-	}
-	if err = apply(tx); err != nil {
+	if err = applyPlan(tx, apply); err != nil {
 		return err
 	}
 	if restore {
 		if err = resetSync(tx); err != nil {
 			return err
 		}
-	}
-	if _, err = tx.Exec("DELETE FROM applying_remote"); err != nil {
-		return err
 	}
 	if len(files) == 0 {
 		return tx.Commit()
@@ -191,4 +185,30 @@ func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) er
 		tx.Rollback()
 	}
 	return errors.Join(err, recoverImport(conn, s.dir))
+}
+
+// CommitSyncPlan verifies the exact business and configuration version in the
+// same local writer transaction as the plan. Batch receipts belong in apply.
+func CommitSyncPlan(ctx context.Context, expected string, apply func(*sql.Tx) error) error {
+	return run(func(store *Store, tx *sql.Tx) error {
+		version, _, _, err := readProfileVersion(ctx, store, tx)
+		if err != nil {
+			return err
+		}
+		if expected != version.String() {
+			return ErrPreviewStale
+		}
+		return applyPlan(tx, apply)
+	})
+}
+
+func applyPlan(tx *sql.Tx, apply func(*sql.Tx) error) error {
+	if _, err := tx.Exec("INSERT INTO applying_remote VALUES(1)"); err != nil {
+		return err
+	}
+	if err := apply(tx); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM applying_remote")
+	return err
 }

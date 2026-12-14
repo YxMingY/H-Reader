@@ -3,13 +3,11 @@ package backup
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -126,7 +124,7 @@ func (i *Import) Commit(ctx context.Context, choices map[string]string, prefs bo
 	if len(p.Conflicts) > 0 {
 		return "", errors.New("请为每个 API Key 选择来源")
 	}
-	files, err := settingsFiles(p, i.snap.Files, i.files, prefs && i.manifest.Preferences && i.mode != "new")
+	files, err := exchange.SettingsFiles(p, i.snap.Files, i.files, prefs && i.manifest.Preferences && i.mode != "new")
 	if err != nil {
 		return "", err
 	}
@@ -163,56 +161,11 @@ func (i *Import) Commit(ctx context.Context, choices map[string]string, prefs bo
 	if i.mode == "restore" {
 		commit = database.CommitRestore
 	}
-	err = commit(i.snap, files, func(tx *sql.Tx) error { return writePlan(tx, i.snap.Device, p, assets) })
+	err = commit(i.snap, files, func(tx *sql.Tx) error { return exchange.WritePlan(tx, i.snap.Device, p, assets) })
 	if err == nil {
 		i.Close()
 	} else if errors.Is(err, database.ErrPreviewStale) {
 		i.mode = ""
 	}
 	return saved, err
-}
-
-// Verify typed asset references against their own session, not just the ZIP.
-func validateImages(h exchange.History) error {
-	allowed := map[string]bool{}
-	for _, id := range h.Assets {
-		allowed[id] = true
-	}
-	var visit func(any) error
-	visit = func(v any) error {
-		switch x := v.(type) {
-		case map[string]any:
-			if id, ok := x["hreader_asset"].(string); ok && !allowed[id] {
-				return errors.New("会话引用了未包含的附件")
-			}
-			for _, child := range x {
-				if err := visit(child); err != nil {
-					return err
-				}
-			}
-		case []any:
-			for _, child := range x {
-				if err := visit(child); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	verify := func(data string) error {
-		if !strings.Contains(data, "hreader_asset") {
-			return nil
-		}
-		var v any
-		if err := json.Unmarshal([]byte(data), &v); err != nil {
-			return err
-		}
-		return visit(v)
-	}
-	for _, msg := range h.Messages {
-		if err := verify(msg.Data); err != nil {
-			return err
-		}
-	}
-	return verify(h.State)
 }

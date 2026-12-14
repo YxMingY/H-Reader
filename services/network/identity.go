@@ -18,6 +18,7 @@ import (
 
 type Peer struct {
 	Name, Address, Public string
+	Generation            string `json:",omitempty"`
 }
 
 type settings struct {
