@@ -143,10 +143,19 @@ func TestInlineStreamSendsAndPersistsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	const image = "data:image/jpeg;base64,/9j/2Q=="
+	var changes []database.CommittedChanges
+	unsubscribe := database.OnCommittedChanges(func(change database.CommittedChanges) { changes = append(changes, change) })
+	defer unsubscribe()
 	var chunks []string
 	_, err = service.sendInlineQuestionWithPDF(context.Background(), bookPath, thread.ID, "", []string{image}, func(chunk streamChunk) {
 		chunks = append(chunks, chunk.Text)
+		if len(changes) != 0 {
+			t.Error("an incomplete streamed answer triggered synchronization")
+		}
 	}, nil)
+	if len(changes) != 1 || !changes[0].Content {
+		t.Fatalf("expect one portable change after the complete answer: %+v", changes)
+	}
 	if err != nil || len(chunks) != 2 || chunks[0] != "Formula $x" || chunks[1] != "^2$." {
 		t.Fatalf("unexpected streamed chunks %q, %v", chunks, err)
 	}

@@ -1,0 +1,473 @@
+package syncer
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"hreader/services/database"
+	"hreader/services/exchange"
+)
+
+const testAutomationEnv = "HREADER_SYNC_QA_SCHEDULER=0s"
+
+func openScheduledPair(t *testing.T, env ...string) (fixtureDevice, fixtureDevice, string, string) {
+	t.Helper()
+	ra, rb := makePreviewFixtureProfiles(t, false)
+	ctx, stop := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(stop)
+	a := startPreviewFixture(t, ctx, ra, testAutomationEnv)
+	b := startPreviewFixture(t, ctx, rb, append([]string{testAutomationEnv}, env...)...)
+	pa, pb := connectWriteFixtures(t, ctx, a, b)
+	return a, b, pa, pb
+}
+
+func scheduledPreview(t *testing.T, d fixtureDevice, id string) Preview {
+	t.Helper()
+	var view fixtureResponse
+	eventuallyFixture(t, "manual preview without a competing reservation", func() bool {
+		view = d.try(t, fixtureRequest{Action: "preview", ID: id})
+		return view.Error == ""
+	})
+	return view.Preview
+}
+
+func enableScheduledPair(t *testing.T, a fixtureDevice, id string) Preview {
+	t.Helper()
+	p := a.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+	if !p.DefaultSyncAvailable {
+		t.Fatal("fresh device pair cannot opt in")
+	}
+	res := a.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation, EnableDefault: true})
+	if res.Write.Local != database.RoundConfirmed || res.Write.Peer != database.RoundConfirmed {
+		t.Fatal("opt-in batch was not confirmed")
+	}
+	return p
+}
+
+func eventuallyFixture(t *testing.T, what string, check func() bool) {
+	t.Helper()
+	wait := time.NewTimer(12 * time.Second)
+	defer wait.Stop()
+	tick := time.NewTicker(35 * time.Millisecond)
+	defer tick.Stop()
+	for !check() {
+		select {
+		case <-wait.C:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-tick.C:
+		}
+	}
+}
+
+func waitScheduledNotes(t *testing.T, d fixtureDevice, n int) {
+	t.Helper()
+	eventuallyFixture(t, "automatic note count", func() bool { return d.ask(t, fixtureRequest{Action: "notes"}).Notes == n })
+}
+
+func pullAutomatic(d fixtureDevice, t *testing.T) fixtureResponse {
+	t.Helper()
+	return d.ask(t, fixtureRequest{Action: "scheduler-evidence"})
+}
+
+func TestScheduledSyncFromCommitsAndPeriodicCursorCheck(t *testing.T) {
+	a, b, pa, pb := openScheduledPair(t)
+	first := enableScheduledPair(t, a, pa)
+	t.Logf("first preview mode=%s bodies=%d bytes=%d/%d", first.Diagnostics.Mode, first.Diagnostics.BodyRecords, first.Diagnostics.SentBytes, first.Diagnostics.ReceivedBytes)
+	var empty fixtureAutoTrace
+	eventuallyFixture(t, "first incremental check", func() bool {
+		for _, trace := range pullAutomatic(a, t).AutoTraces {
+			if !trace.Failed && trace.Diagnostics.Mode == "增量核对" && trace.Result.ID == "" {
+				empty = trace
+				return true
+			}
+		}
+		return false
+	})
+	if d := empty.Diagnostics; d.BodyRecords != 0 || d.LocalMetrics.Snapshots != 0 || d.RemoteMetrics.Snapshots != 0 {
+		t.Fatalf("empty check accessed business snapshots: %+v", d)
+	}
+	eventuallyFixture(t, "peer first incremental check", func() bool {
+		return slices.ContainsFunc(pullAutomatic(b, t).AutoTraces, func(trace fixtureAutoTrace) bool {
+			return !trace.Failed && trace.Diagnostics.Mode == "增量核对" && trace.Result.ID == ""
+		})
+	})
+	if len(pullAutomatic(a, t).AutoNotices) > 0 || len(pullAutomatic(b, t).AutoNotices) > 0 {
+		t.Fatal("empty first check was noisy")
+	}
+	a.ask(t, fixtureRequest{Action: "edit"})
+	waitScheduledNotes(t, b, 2)
+	var found fixtureAutoTrace
+	var notices []AutomaticNotice
+	var sentBodies int
+	eventuallyFixture(t, "one-note trace", func() bool {
+		got := pullAutomatic(a, t)
+		notices = append(notices, got.AutoNotices...)
+		sentBodies += got.SentBodies
+		for _, trace := range got.AutoTraces {
+			if !trace.Failed && trace.Result.ID != "" {
+				found = trace
+				return true
+			}
+		}
+		return false
+	})
+	if sentBodies+found.Diagnostics.BodyRecords != 1 || found.Result.AttachmentBytes != 0 || found.Reasons&(1<<contentCommitted) == 0 {
+		t.Fatalf("wrong one-note transfer: %+v", found)
+	}
+	t.Logf("empty bodies=%d bytes=%d/%d, one note queue=%s bodies=%d bytes=%d/%d",
+		empty.Diagnostics.BodyRecords, empty.Traffic.SentBytes, empty.Traffic.ReceivedBytes, found.Wait, sentBodies+found.Diagnostics.BodyRecords, found.Traffic.SentBytes, found.Traffic.ReceivedBytes)
+	eventuallyFixture(t, "one automatic result notification", func() bool {
+		notices = append(notices, pullAutomatic(a, t).AutoNotices...)
+		return len(notices) == 1
+	})
+	a.ask(t, fixtureRequest{Action: "missed-note", Token: "missed-commit-notice"})
+	time.Sleep(700 * time.Millisecond)
+	if b.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 {
+		t.Fatal("silent fixture write unexpectedly sent an event")
+	}
+	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 200})
+	waitScheduledNotes(t, b, 3)
+	var poll fixtureAutoTrace
+	eventuallyFixture(t, "periodic cursor result", func() bool {
+		for _, trace := range pullAutomatic(b, t).AutoTraces {
+			if trace.Reasons == 1<<periodicCheck && !trace.Failed && trace.Diagnostics.BodyRecords == 1 {
+				poll = trace
+				return true
+			}
+		}
+		return false
+	})
+	t.Logf("missed-event check bodies=%d bytes=%d/%d", poll.Diagnostics.BodyRecords, poll.Traffic.SentBytes, poll.Traffic.ReceivedBytes)
+	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 0})
+	p := scheduledPreview(t, b, pb)
+	if p.Diagnostics.BodyRecords != 0 || p.Diagnostics.LocalMetrics.Snapshots != 0 {
+		t.Fatal("repeat comparison did not settle")
+	}
+}
+
+func TestScheduledSyncWaitsForManualPreviewAndReconcilesBothDirections(t *testing.T) {
+	a, b, pa, pb := openScheduledPair(t)
+	enableScheduledPair(t, a, pa)
+	p := scheduledPreview(t, a, pa)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	b.ask(t, fixtureRequest{Action: "late-note", Token: "scheduled-from-b"})
+	time.Sleep(900 * time.Millisecond)
+	if a.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 || b.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 {
+		t.Fatal("automatic write raced an open manual preview")
+	}
+	if result := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation}); result.Error == "" {
+		t.Fatal("stale manual preview succeeded")
+	}
+	a.ask(t, fixtureRequest{Action: "cancel-preview", ID: pa, Token: p.Confirmation})
+	waitScheduledNotes(t, a, 3)
+	waitScheduledNotes(t, b, 3)
+	origin := b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Device
+	seq := b.ask(t, fixtureRequest{Action: "pos", Token: peerTestBook + ":scheduled-from-b"}).Notes
+	if a.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: seq}).Notes != 1 {
+		t.Fatal("simultaneous triggers duplicated the source operation")
+	}
+	p = scheduledPreview(t, b, pb)
+	if p.Diagnostics.BodyRecords != 0 {
+		t.Fatal("bidirectional trigger did not converge")
+	}
+}
+
+func TestScheduledSyncForwardsOnceAcrossThreeRelationships(t *testing.T) {
+	a, b, pa, pb := openScheduledPair(t)
+	enableScheduledPair(t, a, pa)
+	root, _ := makePreviewFixtureProfiles(t, false)
+	ctx, stop := context.WithTimeout(t.Context(), 60*time.Second)
+	defer stop()
+	c := startPreviewFixture(t, ctx, root, testAutomationEnv)
+	pc, cb := connectWriteFixtures(t, ctx, b, c)
+	enableScheduledPair(t, b, pc)
+	// The newly created C profile may contribute versions while establishing
+	// B/C. Drain those independent changes before measuring A's new origin.
+	time.Sleep(750 * time.Millisecond)
+	pullAutomatic(b, t)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	waitScheduledNotes(t, c, 2)
+	origin := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Device
+	seq := a.ask(t, fixtureRequest{Action: "pos", Token: peerTestBook + ":test-updated-note"}).Notes
+	if b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: seq}).Notes != 1 || c.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: seq}).Notes != 1 {
+		t.Fatal("forwarding changed or duplicated the source operation")
+	}
+	eventuallyFixture(t, "B forwards A's source to C", func() bool {
+		traces := pullAutomatic(b, t).AutoTraces
+		for _, trace := range traces {
+			if trace.Peer == pb && trace.Reasons&(1<<contentCommitted) != 0 &&
+				!trace.Failed && trace.Diagnostics.BodyRecords != 0 {
+				t.Fatal("B requested record bodies after receiving A's change")
+			}
+		}
+		return slices.ContainsFunc(traces, func(trace fixtureAutoTrace) bool {
+			return trace.Peer == pc && trace.Reasons&(1<<contentCommitted) != 0 && trace.Result.Local == database.RoundConfirmed
+		})
+	})
+	ac, ca := connectWriteFixtures(t, ctx, a, c)
+	p := scheduledPreview(t, a, ac)
+	if p.Local.ByType["notes"].Added+p.Remote.ByType["notes"].Added != 0 {
+		t.Fatal("A/C direct path tried to replay forwarded source")
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: ac, Token: p.Confirmation})
+	testDefaultStatus(t, a, ac, "off", "off")
+	testDefaultStatus(t, c, ca, "off", "off")
+	b.ask(t, fixtureRequest{Action: "default-close", ID: pb})
+	b.ask(t, fixtureRequest{Action: "late-note", Token: "retained-bc"})
+	waitScheduledNotes(t, c, 3)
+	if a.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 {
+		t.Fatal("closing A/B leaked a later note")
+	}
+	testDefaultStatus(t, c, cb, "on", "on")
+}
+
+func TestScheduledSyncRecoversAfterLimitedConnectionLosesCommit(t *testing.T) {
+	ra, rb := makePreviewFixtureProfiles(t, false)
+	ctx, stop := context.WithTimeout(t.Context(), 80*time.Second)
+	defer stop()
+	signal := filepath.Join(t.TempDir(), "after-automatic-commit")
+	a := startPreviewFixture(t, ctx, ra, testAutomationEnv)
+	b := startPreviewFixture(t, ctx, rb, testAutomationEnv, "HREADER_SYNC_QA_LOST_COMMIT="+signal, "HREADER_SYNC_QA_COMMIT_ARMED=1", "HREADER_SYNC_QA_CUT_COMMIT=1")
+	bPort := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
+	proxy := limitedScheduledProxy(t, bPort, 64<<10)
+	pa, pb := connectWriteFixturesAt(t, ctx, a, b, proxy)
+	enableScheduledPair(t, a, pa)
+	if err := os.WriteFile(signal+".armed", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.ask(t, fixtureRequest{Action: "edit"})
+	eventuallyFixture(t, "lost automatic commit", func() bool { _, err := os.Stat(signal); return err == nil })
+	b.stop()
+	eventuallyFixture(t, "A observes disconnect", func() bool { return !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] })
+	var interrupted fixtureAutoTrace
+	for _, trace := range pullAutomatic(a, t).AutoTraces {
+		if trace.Result.ID != "" && trace.Failed {
+			interrupted = trace
+		}
+	}
+	if interrupted.Result.ID == "" {
+		t.Fatal("fault did not leave an auto recovery receipt")
+	}
+	if len(pullAutomatic(a, t).AutoNotices) > 0 {
+		t.Fatal("disconnect announced completion")
+	}
+	b = startPreviewFixture(t, ctx, rb, testAutomationEnv)
+	waitScheduledNotes(t, b, 2)
+	var recovered fixtureAutoTrace
+	eventuallyFixture(t, "same batch recovered automatically", func() bool {
+		for _, d := range []fixtureDevice{a, b} {
+			for _, trace := range pullAutomatic(d, t).AutoTraces {
+				if !trace.Failed && trace.Result.ID == interrupted.Result.ID && trace.Result.Local == database.RoundConfirmed {
+					recovered = trace
+					return true
+				}
+			}
+		}
+		return false
+	})
+	a.ask(t, fixtureRequest{Action: "late-note", Token: "after-automatic-recovery"})
+	waitScheduledNotes(t, b, 3)
+	p := scheduledPreview(t, a, pa)
+	if p.Diagnostics.BodyRecords != 0 || p.Diagnostics.LocalMetrics.Snapshots != 0 {
+		t.Fatal("recovery did not reestablish a quiet increment")
+	}
+	a.ask(t, fixtureRequest{Action: "cancel-preview", ID: pa, Token: p.Confirmation})
+	origin := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Device
+	seq := a.ask(t, fixtureRequest{Action: "pos", Token: peerTestBook + ":test-updated-note"}).Notes
+	if b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: seq}).Notes != 1 {
+		t.Fatal("recovery replayed the first write")
+	}
+	t.Logf("64 KiB/s interrupted bytes=%d/%d, same-receipt recovery bytes=%d/%d", interrupted.Traffic.SentBytes, interrupted.Traffic.ReceivedBytes, recovered.Traffic.SentBytes, recovered.Traffic.ReceivedBytes)
+	testDefaultStatus(t, b, pb, "on", "on")
+}
+
+func limitedScheduledProxy(t *testing.T, port, bytesPerSecond int) int {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	target := fmt.Sprintf("127.0.0.1:%d", port)
+	go func() {
+		for {
+			peer, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer peer.Close()
+				upstream, err := net.DialTimeout("tcp4", target, time.Second)
+				if err != nil {
+					return
+				}
+				defer upstream.Close()
+				copySlow := func(dst, src net.Conn) {
+					buf := make([]byte, 4096)
+					for {
+						n, err := src.Read(buf)
+						if n > 0 {
+							time.Sleep(time.Second * time.Duration(n) / time.Duration(bytesPerSecond))
+							if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
+								break
+							}
+						}
+						if err != nil {
+							break
+						}
+					}
+					_ = dst.Close()
+				}
+				go copySlow(upstream, peer)
+				copySlow(peer, upstream)
+			}()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestScheduledSyncKeepsTheNextChangeOutsideTheInFlightBound(t *testing.T) {
+	signal := filepath.Join(t.TempDir(), "confirm")
+	a, b, pa, pb := openScheduledPair(t, "HREADER_SYNC_PAUSE_REPLY="+signal, "HREADER_SYNC_PAUSE_METHOD=write.confirm")
+	enableScheduledPair(t, a, pa)
+	if err := os.WriteFile(signal+".arm", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.ask(t, fixtureRequest{Action: "edit"})
+	eventuallyFixture(t, "first commit waiting for its final receipt", func() bool { _, err := os.Stat(signal + ".waiting"); return err == nil })
+	a.ask(t, fixtureRequest{Action: "late-note", Token: "next-automatic-bound"})
+	if n := b.ask(t, fixtureRequest{Action: "notes"}).Notes; n != 2 {
+		t.Fatalf("new edit crossed the upper bound: %d", n)
+	}
+	if err := os.WriteFile(signal+".done", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitScheduledNotes(t, b, 3)
+	batches := map[string]bool{}
+	eventuallyFixture(t, "two fixed-bound batches", func() bool {
+		for _, d := range []fixtureDevice{a, b} {
+			for _, trace := range pullAutomatic(d, t).AutoTraces {
+				if !trace.Failed && trace.Result.ID != "" && trace.Result.Local == database.RoundConfirmed {
+					batches[trace.Result.ID] = true
+				}
+			}
+		}
+		return len(batches) >= 2
+	})
+	scheduledPreview(t, b, pb)
+}
+
+func TestScheduledConflictMatchesManualAndFileChoice(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "profile-api", ID: "qa", Token: "qa-shared-initial"})
+	enableScheduledPair(t, a, pa)
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-local"})
+	b.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-remote"})
+	a.ask(t, fixtureRequest{Action: "edit"})
+	b.ask(t, fixtureRequest{Action: "late-note", Token: "file-choice-b-note"})
+	a.ask(t, fixtureRequest{Action: "fork-pin", Token: "qa-pin-a"})
+	b.ask(t, fixtureRequest{Action: "fork-pin", Token: "qa-pin-b"})
+	a.ask(t, fixtureRequest{Action: "inline-sample"})
+	b.ask(t, fixtureRequest{Action: "reuse"})
+	archives := t.TempDir()
+	arA, arB := filepath.Join(archives, "a.hreader"), filepath.Join(archives, "b.hreader")
+	a.ask(t, fixtureRequest{Action: "export-conflict", Token: arA})
+	b.ask(t, fixtureRequest{Action: "export-conflict", Token: arB})
+	root, _ := makePreviewFixtureProfiles(t, false)
+	ctx, stop := context.WithTimeout(t.Context(), 60*time.Second)
+	defer stop()
+	file := startPreviewFixture(t, ctx, root)
+	file.ask(t, fixtureRequest{Action: "import-conflict", Token: arA, Signal: "restore"})
+	if preview := file.try(t, fixtureRequest{Action: "import-conflict", Token: arB, Signal: "merge"}); preview.Error == "" || preview.PendingRefs != 1 {
+		t.Fatal("file import did not require one Key choice")
+	}
+	choice := map[string]exchange.Choice{"qa": exchange.Other}
+	file.ask(t, fixtureRequest{Action: "import-conflict", Token: arB, Signal: "merge", Choices: choice})
+	a.stop()
+	b.stop()
+	a = startPreviewFixture(t, ctx, a.root, testAutomationEnv)
+	b = startPreviewFixture(t, ctx, b.root, testAutomationEnv)
+	waitScheduledNotes(t, a, 3)
+	waitScheduledNotes(t, b, 3)
+	var notices []AutomaticNotice
+	eventuallyFixture(t, "partial automatic notification", func() bool {
+		notices = append(notices, pullAutomatic(a, t).AutoNotices...)
+		return len(notices) > 0
+	})
+	if len(notices) != 1 || notices[0].Pending != 1 || notices[0].PendingUnknown {
+		t.Fatalf("wrong partial notification: %+v", notices)
+	}
+	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 150})
+	time.Sleep(850 * time.Millisecond)
+	if got := pullAutomatic(b, t); len(got.AutoNotices) > 1 {
+		t.Fatal("unresolved conflict repeatedly notified")
+	}
+	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 0})
+	p := scheduledPreview(t, a, pa)
+	if !slices.Equal(p.ChoiceProfiles, []string{"qa"}) {
+		t.Fatal("manual preview omitted the same conflict")
+	}
+	if res := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation}); res.Error == "" {
+		t.Fatal("manual sync accepted the unresolved conflict")
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, Choices: choice})
+	want := fixtureBusiness{Sessions: 5, Pins: 2, BranchPins: 1, Inline: 1, Assets: 1}
+	for _, device := range []fixtureDevice{a, b, file} {
+		if got := device.ask(t, fixtureRequest{Action: "business"}).Business; got != want {
+			t.Fatalf("file or network branch, pin, inline, or attachment result: %+v", got)
+		}
+		if device.ask(t, fixtureRequest{Action: "notes"}).Notes != 3 ||
+			!device.ask(t, fixtureRequest{Action: "api-value", ID: "qa", Signal: "model1", Token: "qa-d2-secret-remote"}).CredentialMatches {
+			t.Fatal("file and network results diverged for the same selected sample")
+		}
+	}
+	testDefaultStatus(t, b, pb, "on", "on")
+}
+
+func TestScheduledReadingExitCommitsLatestFinalPage(t *testing.T) {
+	a, b, pa, pb := openScheduledPair(t)
+	enableScheduledPair(t, a, pa)
+	ta := a.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+	tb := b.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+	a.ask(t, fixtureRequest{Action: "progress-review", Port: 5})
+	b.ask(t, fixtureRequest{Action: "progress-review", Port: 20})
+	time.Sleep(850 * time.Millisecond)
+	if a.ask(t, fixtureRequest{Action: "read-review"}).Notes != 5 || b.ask(t, fixtureRequest{Action: "read-review"}).Notes != 20 {
+		t.Fatal("automatic sync changed the active readers' separate pages")
+	}
+	a.ask(t, fixtureRequest{Action: "end-read", Token: ta, Port: 5})
+	time.Sleep(10 * time.Millisecond)
+	b.ask(t, fixtureRequest{Action: "end-read", Token: tb, Port: 20})
+	eventuallyFixture(t, "final reading progress", func() bool {
+		return a.ask(t, fixtureRequest{Action: "read-review"}).Notes == 20 &&
+			b.ask(t, fixtureRequest{Action: "read-review"}).Notes == 20
+	})
+	var triggered bool
+	for _, d := range []fixtureDevice{a, b} {
+		for _, trace := range pullAutomatic(d, t).AutoTraces {
+			if trace.Reasons&(1<<readingClosed) != 0 {
+				triggered = true
+			}
+		}
+	}
+	if !triggered {
+		eventuallyFixture(t, "reading-close trigger", func() bool {
+			for _, d := range []fixtureDevice{a, b} {
+				for _, trace := range pullAutomatic(d, t).AutoTraces {
+					if trace.Reasons&(1<<readingClosed) != 0 {
+						return true
+					}
+				}
+			}
+			return false
+		})
+	}
+	p := scheduledPreview(t, b, pb)
+	b.ask(t, fixtureRequest{Action: "cancel-preview", ID: pb, Token: p.Confirmation})
+}

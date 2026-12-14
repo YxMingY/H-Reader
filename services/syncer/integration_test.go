@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +71,31 @@ type fixtureResponse struct {
 	DefaultSync       DefaultSyncStatus
 	Cursor            database.SyncCursor
 	PendingRefs       int
+	AutoTraces        []fixtureAutoTrace
+	AutoNotices       []AutomaticNotice
+	SentBodies        int
+	Business          fixtureBusiness
+}
+
+type fixtureBusiness struct {
+	Sessions, Pins, BranchPins, Inline, Assets int
+}
+
+type fixtureAutoTrace struct {
+	Peer        string
+	Reasons     uint16
+	Wait        time.Duration
+	Result      WriteResult
+	Diagnostics Diagnostics
+	Traffic     network.TransferStats
+	Failed      bool
+}
+
+type fixtureAutomatic struct {
+	mu         sync.Mutex
+	traces     []fixtureAutoTrace
+	notices    []AutomaticNotice
+	sentBodies int
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -156,6 +182,11 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 			}
 			value, err := next(ctx, secret, method, raw)
 			if err == nil && method == "write.commit" {
+				if os.Getenv("HREADER_SYNC_QA_COMMIT_ARMED") == "1" {
+					if _, armErr := os.Stat(signal + ".armed"); armErr != nil {
+						return value, nil
+					}
+				}
 				f, openErr := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 				if openErr == nil {
 					_ = f.Close()
@@ -274,7 +305,44 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 			return v, err
 		}
 	}
-	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer, svc.CoordinateConnection)
+	var auto fixtureAutomatic
+	connected := svc.CoordinateConnection
+	if v := os.Getenv("HREADER_SYNC_QA_SCHEDULER"); v != "" {
+		interval, err := time.ParseDuration(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheduler := svc.StartAutomaticSync(interval, func(notice AutomaticNotice) {
+			auto.mu.Lock()
+			defer auto.mu.Unlock()
+			auto.notices = append(auto.notices, notice)
+		})
+		defer scheduler.Close()
+		scheduler.observe = func(trace automaticTrace) {
+			auto.mu.Lock()
+			defer auto.mu.Unlock()
+			auto.traces = append(auto.traces, fixtureAutoTrace{trace.peer, trace.reasons, trace.wait, trace.result, trace.preview, trace.transfer, trace.err != nil})
+		}
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			v, err := next(ctx, secret, method, raw)
+			if page, ok := v.(bodyPage); err == nil && ok && !page.Stale {
+				var req bodyRequest
+				if json.Unmarshal(raw, &req) == nil {
+					auto.mu.Lock()
+					for _, region := range req.Regions {
+						if region.Offset == 0 {
+							auto.sentBodies++
+						}
+					}
+					auto.mu.Unlock()
+				}
+			}
+			return v, err
+		}
+		connected = scheduler.Connected
+	}
+	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer, connected)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +359,16 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 		var res fixtureResponse
 		err = json.Unmarshal(scanner.Bytes(), &req)
 		if err == nil {
-			err = handlePreviewFixture(t.Context(), manager, svc, chats, db, req, &res)
+			if req.Action == "scheduler-evidence" {
+				auto.mu.Lock()
+				res.AutoTraces = slices.Clone(auto.traces)
+				res.AutoNotices = slices.Clone(auto.notices)
+				res.SentBodies, auto.sentBodies = auto.sentBodies, 0
+				auto.traces, auto.notices = nil, nil
+				auto.mu.Unlock()
+			} else {
+				err = handlePreviewFixture(t.Context(), manager, svc, chats, db, req, &res)
+			}
 		}
 		if err != nil {
 			res.Error = err.Error()
@@ -391,6 +468,9 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		})
 		if err == nil {
 			if ch, err := manager.PreviewChannel(req.ID); err == nil {
+				if svc.automatic != nil {
+					svc.automatic.SettingClosed(ch)
+				}
 				svc.NotifyDefaultSyncClosed(ch)
 			}
 		}
@@ -596,6 +676,34 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		status, err := callWriteRound(ctx, ch, "write.commit", roundCommand{Ref: ref, Receipt: round.Receipt})
 		res.Write = WriteResult{ID: status.Ref.ID, Peer: status.State}
 		return err
+	case "export-conflict":
+		return backup.Export(ctx, req.Token, backup.Options{Full: true, Providers: true}, nil)
+	case "import-conflict":
+		archive, err := backup.Prepare(ctx, req.Token)
+		if err != nil {
+			return err
+		}
+		defer archive.Close()
+		preview, err := archive.Preview(ctx, req.Signal)
+		if err != nil {
+			return err
+		}
+		res.PendingRefs = len(preview.Conflicts)
+		choices := map[string]string{}
+		for id, choice := range req.Choices {
+			choices[id] = string(choice)
+		}
+		_, err = archive.Commit(ctx, choices, false)
+		return err
+	case "missed-note":
+		_, err := db.Exec(`INSERT INTO notes(book_hash,id,payload) VALUES(?,?,'{"text":"synthetic missed event"}')`, peerTestBook, req.Token)
+		return err
+	case "scheduler-probe":
+		if svc.automatic == nil {
+			return errors.New("scheduler is absent")
+		}
+		svc.automatic.SetCheckInterval(time.Duration(req.Port) * time.Millisecond)
+		return nil
 	case "notes":
 		return db.QueryRow("SELECT count(*) FROM notes WHERE book_hash=?", peerTestBook).Scan(&res.Notes)
 	case "fill-to":
@@ -784,14 +892,39 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}()
 		return nil
-	case "fork":
+	case "fork", "fork-pin":
 		s := database.Session{Book: peerTestBook, ID: "shared-session"}
 		var obj map[string]any
 		if err := s.Load(&obj); err != nil {
 			return err
 		}
 		obj["messages"] = append(obj["messages"].([]any), map[string]any{"role": "user", "content": req.Token})
+		if req.Action == "fork-pin" {
+			return s.SaveWithPins(obj, nil, []map[string]any{{"id": req.Token, "sessionId": "shared-session", "messageIndex": 5, "pageNum": 1}})
+		}
 		return s.Save(obj)
+	case "inline-sample":
+		return (database.Session{Book: peerTestBook, Inline: true, ID: "inline-sample"}).Save(map[string]any{
+			"id": "inline-sample", "anchor": map[string]any{"pageNum": 1, "x": 0.25, "y": 0.5, "quote": "synthetic excerpt"},
+			"messages": []map[string]string{{"role": "user", "content": "synthetic question"}, {"role": "assistant", "content": "synthetic reply"}},
+		})
+	case "business":
+		if err := db.QueryRow(`SELECT
+			(SELECT count(*) FROM chat_sessions),
+			(SELECT count(*) FROM annotations),
+			(SELECT count(*) FROM annotations WHERE json_extract(payload,'$.sessionId')<>'shared-session'),
+			(SELECT count(*) FROM inline_anchors),
+			(SELECT count(*) FROM assets)`).Scan(&res.Business.Sessions, &res.Business.Pins, &res.Business.BranchPins, &res.Business.Inline, &res.Business.Assets); err != nil {
+			return err
+		}
+		if res.Business.Assets > 0 {
+			hash := fmt.Sprintf("%x", sha256.Sum256([]byte{0xff, 0xd8, 0xff, 0xd9}))
+			data, err := os.ReadFile(assetPath(filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data"), hash))
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
+				return errors.New("fixture image failed on-disk verification")
+			}
+		}
+		return nil
 	case "details":
 		return db.QueryRow("SELECT count(*) FROM chat_sessions").Scan(&res.Notes)
 	case "pos":
@@ -1411,6 +1544,11 @@ func TestWriteCredentialChoicesAndCommonVersionBothDirections(t *testing.T) {
 func connectWriteFixtures(t *testing.T, ctx context.Context, a, b fixtureDevice) (string, string) {
 	t.Helper()
 	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
+	return connectWriteFixturesAt(t, ctx, a, b, port)
+}
+
+func connectWriteFixturesAt(t *testing.T, ctx context.Context, a, b fixtureDevice, port int) (string, string) {
+	t.Helper()
 	a.ask(t, fixtureRequest{Action: "connect", Port: port})
 	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
 		t.Helper()
