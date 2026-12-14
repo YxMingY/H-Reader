@@ -61,6 +61,7 @@ type fixtureResponse struct {
 	AttachmentBytes   int64
 	CredentialMatches bool
 	Write             WriteResult
+	WriteTraffic      network.TransferStats
 	Notes             int
 }
 
@@ -205,6 +206,11 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		if err != nil {
 			return err
 		}
+		before := ch.TransferStats()
+		defer func() {
+			after := ch.TransferStats()
+			res.WriteTraffic = network.TransferStats{SentBytes: after.SentBytes - before.SentBytes, ReceivedBytes: after.ReceivedBytes - before.ReceivedBytes}
+		}()
 		if req.Action == "confirm-cancel" {
 			pauseContext, stop := context.WithCancel(ctx)
 			defer stop()
@@ -856,16 +862,22 @@ func TestWriteEstablishesRealBaseline(t *testing.T) {
 			if d := quiet.Diagnostics; d.Mode != "增量核对" || d.BodyRecords != 0 || d.LocalMetrics.Snapshots != 0 || d.RemoteMetrics.Snapshots != 0 {
 				t.Fatalf("real confirmed baseline did not produce an empty increment: %+v", d)
 			}
-			t.Logf("first round took %s; preview sent=%d received=%d bodies=%d; empty sent=%d received=%d",
+			t.Logf("first confirm plus empty preview took %s; preview sent=%d received=%d bodies=%d; confirm sent=%d received=%d; empty sent=%d received=%d snapshots=%d/%d",
 				time.Since(start), preview.Diagnostics.SentBytes, preview.Diagnostics.ReceivedBytes, preview.Diagnostics.BodyRecords,
-				quiet.Diagnostics.SentBytes, quiet.Diagnostics.ReceivedBytes)
+				first.WriteTraffic.SentBytes, first.WriteTraffic.ReceivedBytes, quiet.Diagnostics.SentBytes, quiet.Diagnostics.ReceivedBytes,
+				quiet.Diagnostics.LocalMetrics.Snapshots, quiet.Diagnostics.RemoteMetrics.Snapshots)
 			if !firstDiffers {
 				a.ask(t, fixtureRequest{Action: "edit"})
+				singleStarted := time.Now()
 				one := b.ask(t, fixtureRequest{Action: "preview", ID: peerB}).Preview
 				if one.Diagnostics.Mode != "增量核对" || one.Diagnostics.BodyRecords != 1 || one.Local.ByType["notes"].Added != 1 {
 					t.Fatalf("single changed note was not the only body: %+v", one)
 				}
-				b.ask(t, fixtureRequest{Action: "confirm", ID: peerB, Token: one.Confirmation})
+				written := b.ask(t, fixtureRequest{Action: "confirm", ID: peerB, Token: one.Confirmation})
+				t.Logf("single note took %s; preview sent=%d received=%d bodies=%d snapshots=%d/%d; confirm sent=%d received=%d attachment=%d/%d",
+					time.Since(singleStarted), one.Diagnostics.SentBytes, one.Diagnostics.ReceivedBytes, one.Diagnostics.BodyRecords,
+					one.Diagnostics.LocalMetrics.Snapshots, one.Diagnostics.RemoteMetrics.Snapshots,
+					written.WriteTraffic.SentBytes, written.WriteTraffic.ReceivedBytes, written.Write.AttachmentBytes, written.Write.PeerAttachmentBytes)
 			}
 			for _, d := range []fixtureDevice{a, b} {
 				if got := d.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
@@ -1165,9 +1177,12 @@ func TestWriteResumesAfterResponderDiesDuringCommit(t *testing.T) {
 	if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
 		t.Fatalf("killed process did not persist the committed note: %d", got)
 	}
-	resume := a.ask(t, fixtureRequest{Action: "resume", ID: peerA}).Write
+	recovered := a.ask(t, fixtureRequest{Action: "resume", ID: peerA})
+	resume := recovered.Write
 	if resume.ID != first.Write.ID || resume.Local != database.RoundConfirmed || resume.Peer != database.RoundConfirmed {
 		t.Fatalf("did not recover the authorized round after process death: %+v", resume)
 	}
-	t.Logf("compare, disconnect, reconnect and finish in %s", time.Since(start))
+	t.Logf("compare, disconnect, reconnect and finish in %s; interrupted confirm sent=%d received=%d; recovery sent=%d received=%d",
+		time.Since(start), first.WriteTraffic.SentBytes, first.WriteTraffic.ReceivedBytes,
+		recovered.WriteTraffic.SentBytes, recovered.WriteTraffic.ReceivedBytes)
 }
