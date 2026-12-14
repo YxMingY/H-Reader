@@ -6,6 +6,23 @@
 // @ts-ignore: Unused imports
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as syncer$0 from "./services/syncer/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+/**
+ * @param {string} id
+ * @param {string} confirmation
+ * @returns {$CancellablePromise<void>}
+ */
+export function CancelSyncPreview(id, confirmation) {
+    return $Call.ByID(590381922, id, confirmation);
+}
+
 /**
  * @param {string} name
  * @param {number} port
@@ -14,6 +31,18 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
  */
 export function Configure(name, port, $public) {
     return $Call.ByID(2541647817, name, port, $public);
+}
+
+/**
+ * @param {string} id
+ * @param {string} confirmation
+ * @param {{ [_ in string]?: string }} selections
+ * @returns {$CancellablePromise<$models.SyncWriteResponse>}
+ */
+export function ConfirmSync(id, confirmation, selections) {
+    return $Call.ByID(870036206, id, confirmation, selections).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -45,6 +74,16 @@ export function Decide(token, yes) {
 
 /**
  * @param {string} id
+ * @returns {$CancellablePromise<syncer$0.WriteResult>}
+ */
+export function PendingSync(id) {
+    return $Call.ByID(707746997, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
+ * @param {string} id
  * @returns {$CancellablePromise<string>}
  */
 export function PreviewSync(id) {
@@ -56,6 +95,16 @@ export function PreviewSync(id) {
  */
 export function Refresh() {
     return $Call.ByID(4212469754);
+}
+
+/**
+ * @param {string} id
+ * @returns {$CancellablePromise<$models.SyncWriteResponse>}
+ */
+export function ResumeSync(id) {
+    return $Call.ByID(3549605167, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -87,3 +136,7 @@ export function SyncPreviewCurrent(id, local, remote, localVersion, remoteVersio
 export function Update(id, host, port, remove) {
     return $Call.ByID(2124325094, id, host, port, remove);
 }
+
+// Private type creation functions
+const $$createType0 = $models.SyncWriteResponse.createFrom;
+const $$createType1 = syncer$0.WriteResult.createFrom;

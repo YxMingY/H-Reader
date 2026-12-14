@@ -1,11 +1,19 @@
 <script setup>
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, state, syncDevice } from './devices'
 
 const result = ref(null)
 const failure = ref('')
 const busy = ref(false)
 const updating = ref(false)
+const committing = ref(false)
+const receipt = ref(null)
+const selections = ref({})
+const unresolved = computed(() => (result.value?.ChoiceProfiles || []).some(id => !selections.value[id]))
+const complete = computed(() => receipt.value?.Local === 'confirmed' && receipt.value?.Peer === 'confirmed')
+const sideName = computed(() => state.value.peers?.[syncDevice.value]?.Name || '另一台设备')
+const states = { prepared: '已准备', committed: '已写入', confirmed: '已确认', abandoned: '待重新比较' }
+const statusLabel = state => states[state] || '待核实'
 const prompt = ref(null)
 const dialog = ref(null)
 let previousFocus
@@ -42,7 +50,7 @@ watch(dialog, (current, previous) => {
 }, { flush: 'post' })
 
 function trapFocus(event) {
-  const buttons = dialog.value?.querySelectorAll('button:not(:disabled)')
+  const buttons = dialog.value?.querySelectorAll('button:not(:disabled), input:not(:disabled)')
   if (!buttons?.length) return
   const first = buttons[0]
   const last = buttons[buttons.length - 1]
@@ -61,12 +69,16 @@ watch(() => state.value.paired, pair => {
   seenPair = pair.Token
   if (!syncDevice.value) prompt.value = pair
 })
-watch(syncDevice, id => {
+watch(syncDevice, (id, prior) => {
+  const confirmation = result.value?.Confirmation
+  if (prior && confirmation && !committing.value) void api.CancelSyncPreview(prior, confirmation)
   generation++
   pending?.cancel?.()
   pending = null
   clearTimeout(timer)
   result.value = null
+  receipt.value = null
+  selections.value = {}
   failure.value = ''
   busy.value = false
   updating.value = false
@@ -76,7 +88,8 @@ watch(syncDevice, id => {
   }
 })
 watch(() => state.value.online?.[syncDevice.value], online => {
-  if (syncDevice.value && !online) {
+  if (!syncDevice.value || committing.value) return
+  if (!online) {
     generation++
     pending?.cancel?.()
     clearTimeout(timer)
@@ -112,7 +125,16 @@ function previewError(error) {
 async function load(id, request) {
   busy.value = true
   failure.value = ''
+  receipt.value = null
+  selections.value = {}
   try {
+    pending = api.PendingSync(id)
+    const prior = await pending
+    if (request !== generation) return
+    if (prior?.ID) {
+      receipt.value = prior
+      return
+    }
     pending = api.PreviewSync(id)
     const data = JSON.parse(await pending)
     if (request !== generation) return
@@ -153,7 +175,37 @@ async function check(id, request) {
   }
 }
 
+async function write(resume = false) {
+  if (committing.value || busy.value || updating.value || !resume && (!result.value?.Confirmation || unresolved.value)) return
+  clearTimeout(timer)
+  committing.value = true
+  failure.value = ''
+  try {
+    const id = syncDevice.value
+    const response = resume
+      ? await api.ResumeSync(id)
+      : await api.ConfirmSync(id, result.value.Confirmation, selections.value)
+    result.value = null
+    receipt.value = response.Result?.ID ? response.Result : null
+    failure.value = response.Error || ''
+    if (failure.value && state.value.online?.[id]) {
+      const prior = await api.PendingSync(id)
+      if (!prior?.ID && receipt.value && !complete.value) {
+        receipt.value = { ...receipt.value, Local: 'abandoned' }
+      } else if (prior?.ID && !receipt.value?.ID) {
+        receipt.value = prior
+      }
+    }
+  } catch (error) {
+    result.value = null
+    failure.value = previewError(error)
+  } finally {
+    committing.value = false
+  }
+}
+
 function close() {
+  if (committing.value) return
   syncDevice.value = ''
   prompt.value = null
 }
@@ -164,10 +216,21 @@ function close() {
     <div v-if="(syncDevice || prompt) && !state.pending" class="preview-backdrop" @keydown.esc.stop="close" @keydown.tab="trapFocus">
       <section v-if="syncDevice" ref="dialog" class="preview-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-label="双向同步预览">
         <h3>与 {{ state.peers?.[syncDevice]?.Name || '设备' }} 同步预览</h3>
-        <p v-if="busy" role="status">正在比较两台设备…</p>
+        <p v-if="committing" role="status">正在准备并核对两台设备的写入结果…</p>
+        <p v-else-if="busy" role="status">正在比较两台设备…</p>
         <p v-else-if="updating" role="status">正在检查预览是否有更新…</p>
         <p v-if="failure" role="alert">{{ failure }}</p>
-         <template v-if="result">
+        <p v-if="complete" role="status">两台设备已完成同步。</p>
+        <template v-if="receipt">
+          <dl class="receipt">
+            <dt>{{ state.name || '本机' }}</dt><dd>{{ statusLabel(receipt.Local) }}</dd>
+            <dt>{{ sideName }}</dt><dd>{{ statusLabel(receipt.Peer) }}</dd>
+            <template v-if="receipt.AttachmentBytes != null">
+              <dt>本机接收的附件</dt><dd>{{ bytes(receipt.AttachmentBytes) }}</dd>
+            </template>
+          </dl>
+        </template>
+         <template v-if="result && !committing">
            <p v-if="result.Diagnostics?.Pending" role="status">仍有 {{ result.Diagnostics.Pending }} 项配置待处理。</p>
            <details class="diagnostics">
              <summary>诊断信息</summary>
@@ -205,6 +268,12 @@ function close() {
               <tr><th scope="row">API Key 冲突</th><td>{{ result.Local.KeyConflicts?.length || 0 }}</td><td>{{ result.Remote.KeyConflicts?.length || 0 }}</td></tr>
             </tbody>
           </table>
+          <fieldset v-for="profile in result.ChoiceProfiles || []" :key="profile">
+            <legend>为配置 {{ profile }} 选择接口与 Key</legend>
+            <label><input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="local"> {{ state.name || '本机' }}（本机）</label>
+            <label><input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="other"> {{ sideName }}（另一台设备）</label>
+          </fieldset>
+          <p v-if="!result.Confirmation">此连接支持只读预览。</p>
           <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">
             <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} API Key 冲突`">
               <li v-for="conflict in direction.KeyConflicts" :key="conflict.ProfileID">
@@ -214,8 +283,10 @@ function close() {
           </template>
         </template>
         <footer>
-          <button v-if="failure && state.online?.[syncDevice]" :disabled="busy" @click="load(syncDevice, generation)">重试</button>
-          <button @click="close">{{ busy ? '取消' : '关闭' }}</button>
+          <button v-if="failure && state.online?.[syncDevice]" :disabled="busy || committing" @click="load(syncDevice, generation)">重新检查</button>
+          <button v-if="receipt && !complete && receipt.Local !== 'abandoned'" :disabled="committing || !state.online?.[syncDevice]" @click="write(true)">继续未完成的同步</button>
+          <button v-if="result?.Confirmation" :disabled="busy || updating || committing || unresolved" @click="write()">确认并同步</button>
+          <button :disabled="committing" @click="close">{{ busy || result ? '取消' : '关闭' }}</button>
         </footer>
       </section>
       <section v-else ref="dialog" class="preview-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-label="尝试同步">
@@ -247,4 +318,9 @@ tbody th { font-weight: 400; }
 footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 button { padding: 7px 12px; border: 1px solid #d5dfea; border-radius: 8px; background: #edf4ff; color: #225bbf; font: inherit; cursor: pointer; }
 [role="alert"] { color: #b43838; }
+fieldset { margin: 12px 0 0; border: 1px solid #d5dfea; border-radius: 8px; }
+fieldset label { display: block; padding: 4px 0; }
+.receipt { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; }
+.receipt dd { margin: 0; }
+button:disabled { cursor: default; opacity: .6; }
 </style>

@@ -52,6 +52,12 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
+	release, err := scope.session(sessionID).BeginActivity()
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	stored, err := c.loadStoredSession(scope, sessionID)
 	if err != nil {
 		return "", err
@@ -134,6 +140,13 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			emit("chat_stream_error", err.Error())
 			return
 		}
+
+		release, err := scope.session(sessionID).BeginActivity()
+		if err != nil {
+			emit("chat_stream_error", err.Error())
+			return
+		}
+		defer release()
 
 		stored, err := c.loadStoredSession(scope, sessionID)
 		if err != nil {

@@ -325,6 +325,7 @@ func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID str
 //   - 每个会话都有独立的 conversation 对象，互不影响
 //   - 使用与全局会话相同的上下文预算。
 func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.TracedConversation, error) {
+	c.refreshSyncedRoutesLocked()
 	if c.sidebar.client == nil {
 		return nil, fmt.Errorf("请先在设置中为右侧栏对话选择供应商和模型")
 	}

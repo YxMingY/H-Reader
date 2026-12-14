@@ -24,6 +24,11 @@ type Note struct {
 	UpdatedAt            int64             `json:"updatedAt"`
 }
 
+type VersionedNote struct {
+	Note
+	Revision string `json:"revision"`
+}
+
 type NoteService struct{}
 
 func (s *NoteService) GetNotes(bookPath string) ([]Note, error) {
@@ -34,16 +39,45 @@ func (s *NoteService) GetNotes(bookPath string) ([]Note, error) {
 	return database.Records[Note](database.Notes, hash)
 }
 
+func (s *NoteService) GetNotesAtRevisions(bookPath string) ([]VersionedNote, error) {
+	hash, err := CalculateFileHash(bookPath)
+	if err != nil {
+		return nil, err
+	}
+	records, err := database.RecordsAtRevisions(database.Notes, hash)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VersionedNote, 0, len(records))
+	for _, r := range records {
+		note := VersionedNote{Revision: r.Revision}
+		if err := json.Unmarshal(r.Content, &note.Note); err != nil {
+			return nil, err
+		}
+		out = append(out, note)
+	}
+	return out, nil
+}
+
 func (s *NoteService) SaveNote(bookPath string, note Note) (Note, error) {
+	out, err := s.saveNote(bookPath, note, nil)
+	return out.Note, err
+}
+
+func (s *NoteService) SaveNoteAtRevision(bookPath string, note Note, revision string) (VersionedNote, error) {
+	return s.saveNote(bookPath, note, &revision)
+}
+
+func (s *NoteService) saveNote(bookPath string, note Note, revision *string) (VersionedNote, error) {
 	if strings.TrimSpace(note.ID) == "" || note.PageNum < 1 ||
 		!validNoteCoordinate(note.X) || !validNoteCoordinate(note.Y) {
-		return Note{}, errors.New("笔记位置或标识无效")
+		return VersionedNote{}, errors.New("笔记位置或标识无效")
 	}
 	hash, err := CalculateFileHash(bookPath)
 	if err != nil {
-		return Note{}, err
+		return VersionedNote{}, err
 	}
-	err = database.ChangeRecord(database.Notes, hash, note.ID, func(raw []byte) (any, error) {
+	change := func(raw []byte) (any, error) {
 		note.UpdatedAt = time.Now().UnixMilli()
 		if raw != nil {
 			var existing Note
@@ -60,8 +94,15 @@ func (s *NoteService) SaveNote(bookPath string, note Note) (Note, error) {
 			note.CreatedAt = note.UpdatedAt
 		}
 		return note, nil
-	})
-	return note, err
+	}
+	out := VersionedNote{}
+	if revision == nil {
+		err = database.ChangeRecord(database.Notes, hash, note.ID, change)
+	} else {
+		out.Revision, err = database.ChangeRecordAtRevision(database.Notes, hash, note.ID, *revision, change)
+	}
+	out.Note = note
+	return out, err
 }
 
 func validNoteCoordinate(value float64) bool {

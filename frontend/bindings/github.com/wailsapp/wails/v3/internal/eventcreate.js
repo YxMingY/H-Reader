@@ -6,9 +6,17 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as syncer$0 from "../../../../../hreader/services/syncer/models.js";
+
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
+        "sync:committed": $$createType0,
     }));
 }
+
+// Private type creation functions
+const $$createType0 = syncer$0.WriteNotice.createFrom;
 
 configure();

@@ -49,6 +49,10 @@
     </div>
 
     <!-- 会话列表视图：当没有活跃会话时显示 -->
+    <div v-if="preservedSyncDraft" class="sync-draft" role="status">
+      <span>原会话已被另一台设备删除，草稿已保留。</span>
+      <button type="button" :disabled="sending" @click="recoverSyncDraft">恢复到新会话</button>
+    </div>
     <SessionList
       v-if="!activeSessionId"
       :sessions="sessions"
@@ -570,8 +574,54 @@ const addScreenshotToDraft = async (dataUrl, onSaved, screenshotRegion) => {
   });
 };
 
+const preservedSyncDraft = ref(null);
+let delayedSyncRefresh = null;
+
+async function refreshSynchronizedChats(ids) {
+  if (sending.value) {
+    delayedSyncRefresh = [...new Set([...(delayedSyncRefresh || []), ...ids])];
+    return;
+  }
+  const session = activeSessionId.value;
+  const scope = scopeKey.value;
+  const savedDraft = { scope, text: draft.value, attachments: [...attachments.value], anchors: [...pdfDraftAnchors.value] };
+  await refreshSessions();
+  if (scope !== scopeKey.value || !session || !ids.includes(session)) return;
+  if (activeSessionId.value === session) {
+    await loadSessionKeepingScroll(session);
+  } else if (!activeSessionId.value && (savedDraft.text.trim() || savedDraft.attachments.length || savedDraft.anchors.length)) {
+    preservedSyncDraft.value = savedDraft;
+  }
+}
+
+async function recoverSyncDraft() {
+  const saved = preservedSyncDraft.value;
+  if (!saved || saved.scope !== scopeKey.value) return;
+  const created = await createSession();
+  if (!created || saved.scope !== scopeKey.value) return;
+  await loadSessionKeepingScroll(created.session_id);
+  if (scopeKey.value !== saved.scope || activeSessionId.value !== created.session_id) return;
+  draft.value = saved.text;
+  attachments.value = saved.attachments;
+  pdfDraftAnchors.value = saved.anchors;
+  preservedSyncDraft.value = null;
+}
+
+watch(sending, active => {
+  if (active || !delayedSyncRefresh) return;
+  const ids = delayedSyncRefresh;
+  delayedSyncRefresh = null;
+  void refreshSynchronizedChats(ids);
+});
+
+watch(scopeKey, () => {
+  delayedSyncRefresh = null;
+  if (preservedSyncDraft.value?.scope !== scopeKey.value) preservedSyncDraft.value = null;
+});
+
 defineExpose({
   canLeaveSession,
+  refreshSynchronizedChats,
   async refreshImported() {
     await refreshSessions();
     if (activeSessionId.value) await loadSessionKeepingScroll(activeSessionId.value);
@@ -595,6 +645,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.sync-draft { padding: 8px 12px; display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .pdf-chat-options {
   display: flex;
   flex-wrap: wrap;

@@ -107,3 +107,45 @@ export class MigrationProgress {
         return new MigrationProgress(/** @type {Partial<MigrationProgress>} */($$parsedSource));
     }
 }
+
+export class ReadingState {
+    /**
+     * Creates a new ReadingState instance.
+     * @param {Partial<ReadingState>} [$$source = {}] - The source object to create the ReadingState.
+     */
+    constructor($$source = {}) {
+        if (!("BookHash" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["BookHash"] = "";
+        }
+        if (!("Page" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Page"] = 0;
+        }
+        if (!("Revision" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Revision"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ReadingState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ReadingState}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ReadingState(/** @type {Partial<ReadingState>} */($$parsedSource));
+    }
+}

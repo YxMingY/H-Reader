@@ -133,7 +133,10 @@ const { captureCurrentPage, startAreaSelection } = useScreenshot(currentPage, pa
  */
 const bookPathRef = ref(props.bookPath || '');
 const importRevision = ref(0);
-const { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, detachInlineNoteLinks } = useNotes(bookPathRef, importRevision);
+const noteSyncRevision = ref(0);
+const highlightSyncRevision = ref(0);
+const synchronizedPage = ref(0);
+const { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks } = useNotes(bookPathRef, computed(() => importRevision.value + noteSyncRevision.value));
 const noteMenu = ref(null);
 const deletingInlineIds = new Set();
 const {
@@ -150,6 +153,7 @@ const {
   send: sendInlineQuestion,
   stop: stopInlineQuestion,
   load: loadInlineConversation,
+  refreshSynchronized: refreshSynchronizedInline,
   remove: removeInlineConversation,
 } = useInlineAsk(bookPathRef, () => pdfEvidence, importRevision);
 
@@ -366,7 +370,7 @@ watch([selectedText, showFormulaPopup, selectedIsFormulaNumber], async ([text, o
 });
 
 const { highlightsByPage, highlightLoadError, addHighlight, removeHighlight } =
-  useHighlights(bookPathRef, readerContainer, importRevision);
+  useHighlights(bookPathRef, readerContainer, computed(() => importRevision.value + highlightSyncRevision.value));
 
 const selectionActions = computed(() => {
   const text = selectedText.value;
@@ -500,7 +504,8 @@ const {
   restoreProgress,
   markPdfLoaded,
   setupAutoSave,
-  preserveImportedProgress,
+  readingBookHash,
+  refreshSynchronizedProgress,
 } = useReadingProgress(bookPathRef, currentPage, { value: null });
 
 /**
@@ -746,9 +751,29 @@ defineExpose({
     if (!await flushNote()) throw new Error('笔记尚未保存，请先保存笔记。');
   },
   async refreshImported() {
-    preserveImportedProgress();
+    await refreshSynchronizedProgress();
     importRevision.value++;
     await loadAnnotations();
+  },
+  readingBookHash,
+  synchronizedPage,
+  goToSynchronizedPage() {
+    if (synchronizedPage.value) GoToPage(synchronizedPage.value);
+    synchronizedPage.value = 0;
+  },
+  async refreshSynchronized(records) {
+    const hash = readingBookHash();
+    if (!hash) return;
+    if (records.some(k => k.Entity === 'reading_progress' && k.ID === hash)) {
+      const page = await refreshSynchronizedProgress();
+      if (page && page !== currentPage.value) synchronizedPage.value = page;
+    }
+    const bookRecords = records.filter(k => k.ID.startsWith(hash + ':'));
+    if (bookRecords.some(k => k.Entity === 'notes')) noteSyncRevision.value++;
+    if (bookRecords.some(k => k.Entity === 'highlights')) highlightSyncRevision.value++;
+    if (bookRecords.some(k => k.Entity === 'annotations')) await loadAnnotations();
+    const inlinePrefix = 'inline:' + hash + ':';
+    await refreshSynchronizedInline(records.filter(k => k.Entity === 'chat_sessions' && k.ID.startsWith(inlinePrefix)).map(k => k.ID.slice(inlinePrefix.length)));
   },
   getPdfDocumentId: pdfEvidence.documentId,
   executePdfTool: pdfEvidence.executeTool,
@@ -824,6 +849,7 @@ defineExpose({
         @pin-contextmenu="handlePinContextMenu"
         @note-edit="editNote"
         @note-save="flushNote"
+        @note-save-copy="saveNoteCopy"
         @note-draft="updateNoteDraft"
         @note-contextmenu="handleNoteContextMenu"
         @open-inline-ask="toggleInlineAsk"

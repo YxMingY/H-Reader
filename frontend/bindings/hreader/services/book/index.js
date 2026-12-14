@@ -21,6 +21,7 @@ export {
     LibraryList,
     Note,
     SelectionRegion,
+    VersionedNote,
     ZoteroCollection,
     ZoteroLibrary,
     ZoteroPDF

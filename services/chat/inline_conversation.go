@@ -231,12 +231,18 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		return InlineConversation{}, errors.New("这条对话正在处理，请稍后再试")
 	}
 	defer c.inlineRequests.Delete(session)
+	release, err := session.BeginActivity()
+	if err != nil {
+		return InlineConversation{}, err
+	}
+	defer release()
 
 	stored, err := loadInlineConversation(session)
 	if err != nil {
 		return InlineConversation{}, err
 	}
 	c.mu.Lock()
+	c.refreshSyncedRoutesLocked()
 	client := c.inline.client
 	c.mu.Unlock()
 	if client == nil {

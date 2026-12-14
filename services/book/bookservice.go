@@ -94,6 +94,22 @@ func (a *BookService) SaveReadingProgress(bookPath string, page int) error {
 	return database.SaveProgress(bookHash, bookPath, page)
 }
 
+func (a *BookService) ReadingState(bookPath string) (database.ReadingState, error) {
+	hash, err := CalculateFileHash(bookPath)
+	if err != nil {
+		return database.ReadingState{}, err
+	}
+	return database.ReadingStateFor(hash)
+}
+
+func (a *BookService) SaveReadingState(bookPath string, page int, revision string) (database.ReadingState, error) {
+	hash, err := CalculateFileHash(bookPath)
+	if err != nil {
+		return database.ReadingState{}, err
+	}
+	return database.SaveProgressAtRevision(hash, bookPath, page, revision)
+}
+
 // GetReadingProgress: 获取阅读进度（对外 API）
 //
 // 工作流程：

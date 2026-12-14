@@ -14,6 +14,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as config$0 from "../config/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as database$0 from "../database/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -123,6 +126,16 @@ export function ReadZoteroLibrary(dir) {
 }
 
 /**
+ * @param {string} bookPath
+ * @returns {$CancellablePromise<database$0.ReadingState>}
+ */
+export function ReadingState(bookPath) {
+    return $Call.ByID(3901574508, bookPath).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
  * @param {string} id
  * @returns {$CancellablePromise<void>}
  */
@@ -170,13 +183,25 @@ export function SaveReadingProgress(bookPath, page) {
 }
 
 /**
+ * @param {string} bookPath
+ * @param {number} page
+ * @param {string} revision
+ * @returns {$CancellablePromise<database$0.ReadingState>}
+ */
+export function SaveReadingState(bookPath, page, revision) {
+    return $Call.ByID(3278898577, bookPath, page, revision).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
  * ScanBooks: 扫描文件夹
  * @param {string} dirPath
  * @returns {$CancellablePromise<$models.BookInfo[]>}
  */
 export function ScanBooks(dirPath) {
     return $Call.ByID(1419679738, dirPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -184,5 +209,6 @@ export function ScanBooks(dirPath) {
 const $$createType0 = config$0.LibraryEntry.createFrom;
 const $$createType1 = $models.LibraryList.createFrom;
 const $$createType2 = $models.ZoteroLibrary.createFrom;
-const $$createType3 = $models.BookInfo.createFrom;
-const $$createType4 = $Create.Array($$createType3);
+const $$createType3 = database$0.ReadingState.createFrom;
+const $$createType4 = $models.BookInfo.createFrom;
+const $$createType5 = $Create.Array($$createType4);

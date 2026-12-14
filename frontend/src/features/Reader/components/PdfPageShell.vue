@@ -45,7 +45,7 @@ const props = defineProps({
 });
 
 // 定义组件事件
-const emit = defineEmits(['pdf-link-focus', 'pdf-link-blur', 'pdf-link-activate', 'pin-click', 'pin-dblclick', 'pin-contextmenu', 'note-edit', 'note-save', 'note-draft', 'note-contextmenu', 'open-inline-ask', 'inline-ask-contextmenu', 'open-note-conversation']);
+const emit = defineEmits(['pdf-link-focus', 'pdf-link-blur', 'pdf-link-activate', 'pin-click', 'pin-dblclick', 'pin-contextmenu', 'note-edit', 'note-save', 'note-save-copy', 'note-draft', 'note-contextmenu', 'open-inline-ask', 'inline-ask-contextmenu', 'open-note-conversation']);
 
 // DOM 元素引用
 const container = ref(null); // 页面容器元素
@@ -175,6 +175,8 @@ const handlePinDoubleClick = (annotation) => {
       :draft="editingNote?.text"
       :saving="savingNote"
       :error="noteSaveError"
+      :can-save-copy="editingNote?.note.id === note.id && !!editingNote?.conflicted"
+      @save-copy="emit('note-save-copy')"
       @edit="emit('note-edit', $event)"
       @save="emit('note-save')"
       @update:draft="emit('note-draft', $event)"

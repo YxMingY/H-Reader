@@ -20,6 +20,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   let bookVersion = 0;
   let nextViewKey = 0;
   const requests = new Map();
+  const delayedRefresh = new Set();
 
   function cancelPendingRequests() {
     for (const { view } of requests.values()) void stop(view);
@@ -34,6 +35,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     markers.value = [];
     sessions.clear();
     deletedIds.clear();
+    delayedRefresh.clear();
     loadError.value = '';
     if (!path) return;
     try {
@@ -46,6 +48,48 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       if (version === bookVersion) loadError.value = `读取原地问标记失败：${error?.message || error}`;
     }
   }, { immediate: true });
+
+  async function refreshSynchronized(ids) {
+    const path = bookPath.value;
+    const version = bookVersion;
+    if (!path || !ids.length) return;
+    try {
+      const stored = await ChatService.ListInlineConversations(path);
+      if (bookVersion !== version) return;
+      for (const id of ids) {
+        const marker = stored.find(item => item.id === id);
+        const view = sessions.get(id);
+        if (view?.sending) {
+          delayedRefresh.add(id);
+          continue;
+        }
+        markers.value = markers.value.filter(item => item.id !== id);
+        if (marker) {
+          deletedIds.delete(id);
+          markers.value.push(marker);
+          if (view) {
+            view.loaded = false;
+            await load(view);
+          }
+          continue;
+        }
+        deletedIds.add(id);
+        sessions.delete(id);
+        if (active.value === view && view) {
+          if (view.question.trim() || view.attachments.length) {
+            view.id = '';
+            view.messages = [];
+            view.loaded = true;
+            view.error = '原对话已被另一台设备删除，可以将草稿作为新对话发送。';
+          } else {
+            active.value = null;
+          }
+        }
+      }
+    } catch (error) {
+      if (bookVersion === version) loadError.value = `读取原地问标记失败：${error?.message || error}`;
+    }
+  }
 
   const markersByPage = computed(() => {
     const groups = new Map();
@@ -129,6 +173,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     view.pending = null;
     view.stopping = false;
     view.sending = false;
+    if (delayedRefresh.delete(view.id)) void refreshSynchronized([view.id]);
   }
 
   async function start(attempt, attachments, question, readingMode) {
@@ -262,5 +307,5 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return requests.size > 0 || unsaved(active.value) || [...sessions.values()].some(unsaved);
   }
 
-  return { hasPendingInlineWork, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove };
+  return { hasPendingInlineWork, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized };
 }

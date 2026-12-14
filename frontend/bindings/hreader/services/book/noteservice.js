@@ -22,6 +22,16 @@ export function GetNotes(bookPath) {
 
 /**
  * @param {string} bookPath
+ * @returns {$CancellablePromise<$models.VersionedNote[]>}
+ */
+export function GetNotesAtRevisions(bookPath) {
+    return $Call.ByID(2132971034, bookPath).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
+ * @param {string} bookPath
  * @param {string} id
  * @returns {$CancellablePromise<void>}
  */
@@ -40,6 +50,20 @@ export function SaveNote(bookPath, note) {
     }));
 }
 
+/**
+ * @param {string} bookPath
+ * @param {$models.Note} note
+ * @param {string} revision
+ * @returns {$CancellablePromise<$models.VersionedNote>}
+ */
+export function SaveNoteAtRevision(bookPath, note, revision) {
+    return $Call.ByID(2564287505, bookPath, note, revision).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
 // Private type creation functions
 const $$createType0 = $models.Note.createFrom;
 const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $models.VersionedNote.createFrom;
+const $$createType3 = $Create.Array($$createType2);

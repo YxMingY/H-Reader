@@ -139,7 +139,7 @@ func readDiskWrite(r database.SyncRound) (diskWrite, error) {
 	return d, nil
 }
 
-func commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound) (database.SyncRound, error) {
+func (s *Service) commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, reserved bool) (database.SyncRound, error) {
 	if r.State == database.RoundCommitted || r.State == database.RoundConfirmed {
 		return r, nil
 	}
@@ -158,6 +158,13 @@ func commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound)
 			}
 		}
 	}
+	if !reserved {
+		release, err := database.ReserveSyncSessions(d.changedSessions())
+		if err != nil {
+			return r, err
+		}
+		defer release()
+	}
 	plan := d.plan()
 	err = ch.WithWriteAuthorization(func() error {
 		var err error
@@ -169,7 +176,42 @@ func commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound)
 		})
 		return err
 	})
+	if err == nil && s.onWrite != nil {
+		keys := slices.Concat(d.Added, d.Updated, d.Deleted)
+		if len(keys) > 0 {
+			s.onWrite(WriteNotice{ID: r.Key.ID, Records: keys})
+		}
+	}
 	return r, err
+}
+
+type WriteNotice struct {
+	ID      string
+	Records []exchange.Key
+}
+
+// OnWrite registers the desktop notification before starting the manager.
+func (s *Service) OnWrite(fn func(WriteNotice)) { s.onWrite = fn }
+
+func (d diskWrite) changedSessions() []string {
+	var sessions []string
+	for _, k := range slices.Concat(d.Added, d.Updated, d.Deleted) {
+		if k.Entity == "chat_sessions" {
+			sessions = append(sessions, k.ID)
+		}
+	}
+	return sessions
+}
+
+func (s *Service) PendingWrite(ctx context.Context, ch *network.Channel) (WriteResult, error) {
+	if ch.WriteVersion() == 0 {
+		return WriteResult{}, nil
+	}
+	r, err := database.LookupSyncRound(ctx, roundKey(ch, writeRef{}))
+	if errors.Is(err, database.ErrSyncRoundAbsent) {
+		return WriteResult{}, nil
+	}
+	return WriteResult{ID: r.Key.ID, Local: r.State}, safeWriteError(err)
 }
 
 func rememberPeerReady(ctx context.Context, ch *network.Channel, local database.SyncRound, peer database.SyncRoundReceipt) error {
@@ -276,7 +318,7 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 		}
 	case "write.commit":
 		if err = rememberPeerReady(ctx, ch, r, req.Receipt); err == nil {
-			r, err = commitLocal(ctx, ch, r)
+			r, err = s.commitLocal(ctx, ch, r, false)
 		}
 	case "write.confirm":
 		err = confirmLocal(ctx, ch, r, req.Receipt)
@@ -334,7 +376,7 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 		return WriteResult{ID: p.offer.ID, Local: local.State}, err
 	}
 	s.CancelWritePreview(ch, confirmation)
-	result, err = finishWriteRound(ctx, ch, local, peer)
+	result, err = s.finishWriteRound(ctx, ch, local, peer)
 	if err == nil || errors.Is(err, database.ErrPreviewStale) {
 		s.forgetPrepared(request.Ref)
 	}
@@ -369,14 +411,14 @@ func (s *Service) ResumeWrite(ctx context.Context, ch *network.Channel) (result 
 		}
 		return WriteResult{ID: local.Key.ID, Local: local.State}, err
 	}
-	result, err = finishWriteRound(ctx, ch, local, peer)
+	result, err = s.finishWriteRound(ctx, ch, local, peer)
 	if err == nil || errors.Is(err, database.ErrPreviewStale) {
 		s.forgetPrepared(readableRound(local).Ref)
 	}
 	return result, err
 }
 
-func finishWriteRound(ctx context.Context, ch *network.Channel, local database.SyncRound, peer roundStatus) (WriteResult, error) {
+func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, local database.SyncRound, peer roundStatus) (WriteResult, error) {
 	result := WriteResult{ID: local.Key.ID, Local: local.State, Peer: peer.State}
 	if peer.Initiator != local.Initiator {
 		return result, database.ErrSyncRoundConflict
@@ -396,6 +438,11 @@ func finishWriteRound(ctx context.Context, ch *network.Channel, local database.S
 		if err != nil {
 			return result, err
 		}
+		release, err := database.ReserveSyncSessions(d.changedSessions())
+		if err != nil {
+			return result, err
+		}
+		defer release()
 		result.AttachmentBytes = d.AttachmentBytes
 		if err := requireWriteVersion(ctx, local.Expected); err != nil {
 			if errors.Is(err, database.ErrPreviewStale) {
@@ -420,7 +467,7 @@ func finishWriteRound(ctx context.Context, ch *network.Channel, local database.S
 		peer, result.Peer = next, next.State
 	}
 	if local.State == database.RoundPrepared {
-		next, err := commitLocal(ctx, ch, local)
+		next, err := s.commitLocal(ctx, ch, local, true)
 		if err != nil {
 			if errors.Is(err, database.ErrPreviewStale) {
 				err = needsFreshPreview(ctx, ch, local, peer.Ref)
@@ -451,7 +498,7 @@ func safeWriteError(err error) error {
 	for _, allowed := range []error{
 		context.Canceled, context.DeadlineExceeded, database.ErrPreviewStale, database.ErrSyncRoundAbsent,
 		database.ErrSyncRoundConflict, database.ErrSyncRoundBusy, network.ErrSyncWriteUnavailable,
-		errInvalidConfirmation, errInvalidWriteRecords, errWriteCredential, errWriteAsset,
+		errInvalidConfirmation, errInvalidWriteRecords, errWriteCredential, errWriteAsset, database.ErrSyncSessionActive,
 	} {
 		if errors.Is(err, allowed) || err.Error() == allowed.Error() {
 			return allowed

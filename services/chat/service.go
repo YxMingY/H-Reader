@@ -2,17 +2,19 @@ package chat
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"hreader/llmkit"
 	"hreader/services/config"
 )
 
 type ChatService struct {
-	mu        sync.Mutex
-	config    *config.Config
-	newClient func(llmkit.Config) (*llmkit.Client, error)
-	sidebar   apiRoute
-	inline    apiRoute
+	mu             sync.Mutex
+	config         *config.Config
+	newClient      func(llmkit.Config) (*llmkit.Client, error)
+	sidebar        apiRoute
+	inline         apiRoute
+	syncedSettings atomic.Bool
 
 	streamRequests sync.Map
 	pdfCalls       sync.Map
@@ -48,4 +50,16 @@ func InitializeAfterStorage(service *ChatService) error {
 	service.newClient = llmkit.NewClient
 	service.applyAPISettingsLocked(cfg.ReadAPISettings())
 	return nil
+}
+
+// MarkSyncedAPISettings makes the next model request reload its route after a
+// synchronized provider change, without changing an in-progress request.
+func MarkSyncedAPISettings(service *ChatService) {
+	service.syncedSettings.Store(true)
+}
+
+func (c *ChatService) refreshSyncedRoutesLocked() {
+	if c.syncedSettings.Swap(false) && c.config != nil {
+		c.refreshAPISettingsLocked()
+	}
 }

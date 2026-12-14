@@ -76,6 +76,9 @@
               </svg>
             </button>
 
+            <button v-if="readerRef?.synchronizedPage" class="nav-btn" type="button"
+              @click="readerRef.goToSynchronizedPage()">跳转至同步的第 {{ readerRef.synchronizedPage }} 页</button>
+
             <div class="page-navigation">
               <button @click="goToPrevPage" title="上一页" class="nav-btn">←</button>
               <div class="page-display">
@@ -129,7 +132,8 @@
 
     <div class="workspace-shell" :style="workspaceStyle" :class="{ 'chat-open': chatOpen }">
       <main class="main-content content-pane">
-        <Bookshelf 
+        <Bookshelf
+          ref="bookshelfRef"
           v-show="view === 'library'" 
           :has-api-key="hasAnyApiKey"
           @select="openBook" 
@@ -201,6 +205,9 @@ import ImagePreview from './components/ImagePreview.vue';
 const isMac = isMacPlatform();
 const isMacFullscreen = ref(false);
 let stopWatchingFullscreen;
+let stopSyncChanges;
+let syncRefresh = Promise.resolve();
+const seenSyncBatches = new Set();
 
 // 导入 composables
 import {
@@ -248,6 +255,7 @@ const hasCustomChatWidth = ref(false);
 const currentPage = ref(1); // 在连续模式下，这个值主要用于显示“当前可视区域大致页码”，实际滚动由浏览器原生处理
 const totalPages = ref(0);
 
+const bookshelfRef = ref(null);
 const readerRef = ref(null);
 const chatPanelRef = ref(null);
 const pageInputRef = ref(null);
@@ -359,12 +367,42 @@ async function afterImport() {
   await Promise.all([loadApiSettings(), readerRef.value?.refreshImported(), chatPanelRef.value?.refreshImported()]);
 }
 
+
+async function refreshSynchronizedData(change) {
+  const records = change?.Records;
+  if (!change?.ID || !Array.isArray(records) || seenSyncBatches.has(change.ID)) return;
+  seenSyncBatches.add(change.ID);
+  if (seenSyncBatches.size > 128) seenSyncBatches.delete(seenSyncBatches.values().next().value);
+  const openReader = readerRef.value;
+  const scopeHash = view.value === 'reader' ? openReader?.readingBookHash() : '';
+  const chatPrefix = scopeHash || view.value === 'library' ? 'chat:' + scopeHash + ':' : '';
+  const chatKeys = chatPrefix ? records.filter(r => r.Entity === 'chat_sessions' && r.ID.startsWith(chatPrefix)).map(r => r.ID.slice(chatPrefix.length)) : [];
+  const work = [openReader?.refreshSynchronized(records)];
+  if (chatKeys.length) work.push(chatPanelRef.value?.refreshSynchronizedChats(chatKeys));
+  if (records.some(k => k.Entity === 'settings')) {
+    work.push((async () => {
+      await initializePreferences(preferenceService);
+      pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
+      await loadApiSettings();
+    })());
+  }
+  if (view.value === 'library' && records.some(k => k.Entity === 'books' || k.Entity === 'reading_progress')) {
+    work.push(bookshelfRef.value?.loadLibrary());
+  }
+  await Promise.all(work);
+}
+
 const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => profile.hasKey));
 
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
 const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.value : 'library'));
 
 onMounted(() => {
+  stopSyncChanges = Events.On('sync:committed', ({ data }) => {
+    syncRefresh = syncRefresh.then(() => refreshSynchronizedData(data)).catch(error => {
+      console.warn('读取同步结果失败', error);
+    });
+  });
   void loadApiSettings();
   if (toastRef.value) setToastInstance(toastRef.value);
   if (imagePreviewRef.value) setPreviewInstance(imagePreviewRef.value);
@@ -417,6 +455,7 @@ nextTick(() => {
 
 onBeforeUnmount(() => {
   stopWatchingFullscreen?.();
+  stopSyncChanges?.();
   window.removeEventListener('resize', syncChatWidth);
   document.removeEventListener('keydown', handleKeyDown);
   cleanupChatPanel();

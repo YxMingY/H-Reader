@@ -33,11 +33,23 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    */
   let saveProgressTimer = null;
   let imported = false;
+  let readingState = null;
   function preserveImportedProgress() {
     clearTimeout(saveProgressTimer);
     saveProgressTimer = null;
     imported = true;
   }
+  async function refreshSynchronizedProgress() {
+    const path = bookPath.value;
+    preserveImportedProgress();
+    const state = await BookService.ReadingState(path);
+    if (bookPath.value === path) {
+      readingState = state;
+      return state.Page;
+    }
+    return 0;
+  }
+  const readingBookHash = () => readingState?.BookHash || '';
 
   // ========================================
   // 核心方法
@@ -56,7 +68,12 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     }
 
     try {
-      const savedPage = await BookService.GetReadingProgress(bookPath.value);
+      const path = bookPath.value;
+      readingState = null;
+      const state = await BookService.ReadingState(path);
+      if (path !== bookPath.value) return 1;
+      readingState = state;
+      const savedPage = state.Page;
       console.log(`[阅读进度] 恢复: ${bookPath.value} - 第 ${savedPage} 页`);
       return savedPage;
     } catch (err) {
@@ -71,14 +88,21 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    * @param {number} page - 要保存的页码
    */
   const saveProgress = async (page) => {
-    if (!bookPath.value || page <= 1) {
+    if (!bookPath.value || !readingState || page < 1) {
       return;
     }
 
     try {
-      await BookService.SaveReadingProgress(bookPath.value, page);
+      const path = bookPath.value;
+      const previous = readingState;
+      const saved = await BookService.SaveReadingState(path, page, previous.Revision);
+      if (path === bookPath.value && readingState === previous) readingState = saved;
       console.log(`[阅读进度] 保存: ${bookPath.value} - 第 ${page} 页`);
     } catch (err) {
+      if (String(err?.message || err).includes('该记录已在另一处修改')) {
+        await refreshSynchronizedProgress().catch(() => {});
+        return;
+      }
       console.error('[阅读进度] 保存失败:', err);
     }
   };
@@ -153,7 +177,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
       (newPage) => {
         imported = false;
         // 只在 PDF 加载完成后才自动保存
-        if (isPdfLoaded.value && newPage > 1) {
+        if (isPdfLoaded.value && newPage > 0) {
           debouncedSaveProgress(newPage);
         }
       }
@@ -186,12 +210,8 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     }
     
     // 步骤 2: 立即保存当前页码
-    if (!imported && isPdfLoaded.value && currentPage.value > 1 && bookPath.value) {
-      console.log(`[阅读进度] 离开书籍，立即保存: ${bookPath.value} - 第 ${currentPage.value} 页`);
-      // 同步调用保存（不等待 Promise，让后端异步处理）
-      BookService.SaveReadingProgress(bookPath.value, currentPage.value).catch(err => {
-        console.error('[阅读进度] 离开时保存失败:', err);
-      });
+    if (!imported && isPdfLoaded.value && currentPage.value > 0 && bookPath.value) {
+      void saveProgress(currentPage.value);
     }
   });
 
@@ -202,6 +222,8 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   return {
     isPdfLoaded,
     preserveImportedProgress,
+    readingBookHash,
+    refreshSynchronizedProgress,
     restoreProgress,
     saveProgress,
     debouncedSaveProgress,

@@ -26,15 +26,60 @@ func progress(tx *sql.Tx, hash string, page int, updated string) error {
 
 func SaveProgress(hash, path string, page int) error {
 	return run(func(_ *Store, tx *sql.Tx) error {
-		b, err := json.Marshal(map[string]string{"book_hash": hash, "filename": filepath.Base(path)})
-		if err != nil {
-			return err
-		}
-		if err = metadata(tx, hash, b); err != nil {
-			return err
-		}
-		return progress(tx, hash, page, time.Now().UTC().Format(time.RFC3339Nano))
+		return saveProgress(tx, hash, path, page)
 	})
+}
+
+func saveProgress(tx *sql.Tx, hash, path string, page int) error {
+	b, err := json.Marshal(map[string]string{"book_hash": hash, "filename": filepath.Base(path)})
+	if err != nil {
+		return err
+	}
+	if err = metadata(tx, hash, b); err != nil {
+		return err
+	}
+	return progress(tx, hash, page, time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+type ReadingState struct {
+	BookHash string
+	Page     int
+	Revision string
+}
+
+const readingStateSQL = `SELECT coalesce((SELECT page FROM reading_progress WHERE book_hash=?),1),
+	coalesce((SELECT change_id FROM record_versions WHERE entity='reading_progress' AND record_id=?),'')`
+
+func ReadingStateFor(hash string) (ReadingState, error) {
+	s, err := Current()
+	if err != nil {
+		return ReadingState{}, err
+	}
+	out := ReadingState{BookHash: hash}
+	err = s.db.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision)
+	return out, err
+}
+
+var ErrRecordChanged = errors.New("该记录已在另一处修改，请重新读取后保存")
+
+func SaveProgressAtRevision(hash, path string, page int, revision string) (ReadingState, error) {
+	out := ReadingState{BookHash: hash}
+	err := run(func(_ *Store, tx *sql.Tx) error {
+		if err := tx.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision); err != nil {
+			return err
+		}
+		if out.Revision != revision {
+			return ErrRecordChanged
+		}
+		if page == out.Page {
+			return nil
+		}
+		if err := saveProgress(tx, hash, path, page); err != nil {
+			return err
+		}
+		return tx.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision)
+	})
+	return out, err
 }
 
 func Progress(hash string) (int, error) {
@@ -100,10 +145,28 @@ func putRecord(tx *sql.Tx, c Collection, hash, id string, b []byte, insertOnly b
 // ChangeRecord reads and writes a single record under one transaction.
 // Returning nil deletes the record. A missing record is passed as nil.
 func ChangeRecord(c Collection, hash, id string, change func([]byte) (any, error)) error {
+	_, err := changeRecord(c, hash, id, nil, change)
+	return err
+}
+
+func ChangeRecordAtRevision(c Collection, hash, id, expected string, change func([]byte) (any, error)) (string, error) {
+	return changeRecord(c, hash, id, &expected, change)
+}
+
+func changeRecord(c Collection, hash, id string, expected *string, change func([]byte) (any, error)) (string, error) {
 	if !c.valid() {
-		return errors.New("unknown reading collection")
+		return "", errors.New("unknown reading collection")
 	}
-	return run(func(_ *Store, tx *sql.Tx) error {
+	var revision string
+	err := run(func(_ *Store, tx *sql.Tx) error {
+		if expected != nil {
+			if err := tx.QueryRow(currentRecordRevision, c, hash+":"+id).Scan(&revision); err != nil {
+				return err
+			}
+			if revision != *expected {
+				return ErrRecordChanged
+			}
+		}
 		var old []byte
 		err := tx.QueryRow("SELECT payload FROM "+string(c)+" WHERE book_hash=? AND id=?", hash, id).Scan(&old)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -124,8 +187,12 @@ func ChangeRecord(c Collection, hash, id string, change func([]byte) (any, error
 		if err != nil {
 			return err
 		}
-		return putRecord(tx, c, hash, id, b, false)
+		if err := putRecord(tx, c, hash, id, b, false); err != nil || expected == nil {
+			return err
+		}
+		return tx.QueryRow(currentRecordRevision, c, hash+":"+id).Scan(&revision)
 	})
+	return revision, err
 }
 
 func applyPins(tx *sql.Tx, hash, session string, from *int, pins any) error {
@@ -155,4 +222,37 @@ func applyPins(tx *sql.Tx, hash, session string, from *int, pins any) error {
 		}
 	}
 	return nil
+}
+
+const currentRecordRevision = `SELECT coalesce((SELECT change_id FROM record_versions WHERE entity=? AND record_id=?),'')`
+
+type VersionedRecord struct {
+	Content  []byte
+	Revision string
+}
+
+func RecordsAtRevisions(c Collection, hash string) ([]VersionedRecord, error) {
+	if !c.valid() {
+		return nil, errors.New("unknown reading collection")
+	}
+	s, err := Current()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT payload,coalesce(v.change_id,'') FROM "+string(c)+` AS r
+		LEFT JOIN record_versions v ON v.entity=? AND v.record_id=r.book_hash||':'||r.id
+		WHERE r.book_hash=? ORDER BY r.rowid`, c, hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []VersionedRecord
+	for rows.Next() {
+		var r VersionedRecord
+		if err := rows.Scan(&r.Content, &r.Revision); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
 }

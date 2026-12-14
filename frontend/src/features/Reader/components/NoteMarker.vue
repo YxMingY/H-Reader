@@ -12,9 +12,10 @@ const props = defineProps({
   editing: Boolean,
   draft: { type: String, default: '' },
   saving: Boolean,
+  canSaveCopy: Boolean,
   error: { type: String, default: '' },
 });
-const emit = defineEmits(['edit', 'save', 'update:draft', 'contextmenu', 'open-conversation']);
+const emit = defineEmits(['edit', 'save', 'save-copy', 'update:draft', 'contextmenu', 'open-conversation']);
 
 const marker = ref(null);
 const popup = ref(null);
@@ -153,6 +154,7 @@ onBeforeUnmount(() => {
           @input="emit('update:draft', $event.target.value)"
         />
         <div v-if="error" class="note-error" role="alert">{{ error }}</div>
+        <button v-if="canSaveCopy && draft.trim()" type="button" class="note-action" :disabled="saving" @click="emit('save-copy')">另存为新笔记</button>
       </template>
       <div v-else class="note-content" v-html="renderedNote" @click="editFromContent"></div>
       <button

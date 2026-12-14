@@ -47,3 +47,38 @@ export class Conflict {
         return new Conflict(/** @type {Partial<Conflict>} */($$parsedSource));
     }
 }
+
+export class Key {
+    /**
+     * Creates a new Key instance.
+     * @param {Partial<Key>} [$$source = {}] - The source object to create the Key.
+     */
+    constructor($$source = {}) {
+        if (!("Entity" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Entity"] = "";
+        }
+        if (!("ID" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["ID"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Key instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Key}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Key(/** @type {Partial<Key>} */($$parsedSource));
+    }
+}

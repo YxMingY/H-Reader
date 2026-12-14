@@ -11,6 +11,7 @@ import (
 	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/dictionary"
+	"hreader/services/syncer"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -20,14 +21,15 @@ var assets embed.FS
 
 func init() {
 	application.RegisterEvent[string]("time")
+	application.RegisterEvent[syncer.WriteNotice]("sync:committed")
 }
 
 func main() {
-	devices := newNetworkService()
+	chats := &chat.ChatService{}
+	devices := newNetworkService(chats)
 	if devices.manager != nil {
 		defer devices.manager.Close()
 	}
-	chats := &chat.ChatService{}
 	migration := newMigrationService(chats)
 	defer database.Close()
 	notes := &book.NoteService{}

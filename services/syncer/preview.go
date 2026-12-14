@@ -32,7 +32,8 @@ type Preview struct {
 	LocalSummary, RemoteSummary string
 	LocalVersion, RemoteVersion string
 	Diagnostics                 Diagnostics
-	Confirmation                string `json:",omitempty"`
+	Confirmation                string   `json:",omitempty"`
+	ChoiceProfiles              []string `json:",omitempty"`
 }
 
 type Diagnostics struct {
@@ -201,6 +202,7 @@ type Service struct {
 	builds         map[string]*snapshotBuild
 	writePreviews  map[string]writePreview
 	preparedWrites map[string]preparedWrite
+	onWrite        func(WriteNotice)
 }
 
 type cachedSnapshot struct {

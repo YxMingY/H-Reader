@@ -116,6 +116,7 @@ func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, lo
 	}
 	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed}
 	preview.Confirmation = id
+	preview.ChoiceProfiles = slices.Sorted(maps.Keys(allowed))
 }
 
 func (s *Service) CancelWritePreview(ch *network.Channel, id string) {

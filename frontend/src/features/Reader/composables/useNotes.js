@@ -11,13 +11,19 @@ export function useNotes(bookPath, revision = ref(0)) {
   let loadPromise;
   let savePromise;
 
-  watch([bookPath, revision], ([path], _, onCleanup) => {
+  watch([bookPath, revision], ([path], previous, onCleanup) => {
     let stale = false;
     onCleanup(() => { stale = true; });
-    notes.value = [];
+    if (!path || path !== previous?.[0]) notes.value = [];
     loadError.value = '';
-    loadPromise = path ? NoteService.GetNotes(path).then(result => {
-      if (!stale) notes.value = result;
+    loadPromise = path ? NoteService.GetNotesAtRevisions(path).then(result => {
+      if (stale) return;
+      notes.value = result;
+      const current = editing.value;
+      if (current && !current.isNew && !result.some(note => note.id === current.note.id && note.revision === current.note.revision)) {
+        current.conflicted = true;
+        saveError.value = '这条笔记已被另一台设备修改或删除。可以另存当前草稿。';
+      }
     }).catch(error => {
       if (!stale) loadError.value = `读取笔记失败：${error?.message || error}`;
     }) : undefined;
@@ -25,7 +31,9 @@ export function useNotes(bookPath, revision = ref(0)) {
 
   const notesByPage = computed(() => {
     const groups = new Map();
-    const entries = editing.value?.isNew ? [...notes.value, editing.value.note] : notes.value;
+    const current = editing.value;
+    const entries = current && !notes.value.some(note => note.id === current.note.id)
+      ? [...notes.value, current.note] : notes.value;
     for (const note of entries) {
       if (!groups.has(note.pageNum)) groups.set(note.pageNum, []);
       groups.get(note.pageNum).push(note);
@@ -37,6 +45,7 @@ export function useNotes(bookPath, revision = ref(0)) {
     if (savePromise) return savePromise;
     const current = editing.value;
     if (!current) return Promise.resolve(true);
+    if (current.conflicted) return Promise.resolve(false);
 
     if ((current.isNew && !current.text.trim()) ||
         (!current.isNew && current.text === current.note.text)) {
@@ -49,7 +58,7 @@ export function useNotes(bookPath, revision = ref(0)) {
     savePromise = (async () => {
       await loadPromise;
       try {
-        const saved = await NoteService.SaveNote(current.path, { ...current.note, text: current.text });
+        const saved = await NoteService.SaveNoteAtRevision(current.path, { ...current.note, text: current.text }, current.note.revision || '');
         if (current.path === bookPath.value) {
           notes.value = [...notes.value.filter(note => note.id !== saved.id), saved];
           if (current.isNew) noticePdfMarkerShortcut();
@@ -57,7 +66,12 @@ export function useNotes(bookPath, revision = ref(0)) {
         if (editing.value === current) editing.value = null;
         return true;
       } catch (error) {
-        saveError.value = `保存笔记失败：${error?.message || error}`;
+        if (String(error?.message || error).includes('该记录已在另一处修改')) {
+          current.conflicted = true;
+          saveError.value = '这条笔记已被另一台设备修改或删除。可以另存当前草稿。';
+        } else {
+          saveError.value = `保存笔记失败：${error?.message || error}`;
+        }
         return false;
       }
     })().finally(() => {
@@ -76,8 +90,20 @@ export function useNotes(bookPath, revision = ref(0)) {
     return true;
   }
 
+  const newNoteID = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+
+  function saveNoteCopy() {
+    const current = editing.value;
+    if (!current?.conflicted || !current.text.trim()) return;
+    editing.value = {
+      path: current.path, isNew: true, text: current.text,
+      note: { ...current.note, id: newNoteID(), revision: '', inlineConversationId: '', createdAt: 0, updatedAt: 0 },
+    };
+    void flushNote();
+  }
+
   function addNote(anchor, quote = '', { text = '', inlineConversationId = '' } = {}) {
-    const id = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    const id = newNoteID();
     return editNote({ ...anchor, id, text, quote, inlineConversationId, createdAt: 0, updatedAt: 0 }, true);
   }
 
@@ -118,5 +144,5 @@ export function useNotes(bookPath, revision = ref(0)) {
   onMounted(() => document.addEventListener('pointerdown', saveOnOutsideClick, true));
   onBeforeUnmount(() => document.removeEventListener('pointerdown', saveOnOutsideClick, true));
 
-  return { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, detachInlineNoteLinks };
+  return { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks };
 }

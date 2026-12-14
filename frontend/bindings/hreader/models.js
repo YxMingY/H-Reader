@@ -9,6 +9,9 @@ import { Create as $Create } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as database$0 from "./services/database/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as syncer$0 from "./services/syncer/models.js";
 
 export class ExportProgress {
     /**
@@ -98,5 +101,45 @@ export class MigrationStatus {
     }
 }
 
+export class SyncWriteResponse {
+    /**
+     * Creates a new SyncWriteResponse instance.
+     * @param {Partial<SyncWriteResponse>} [$$source = {}] - The source object to create the SyncWriteResponse.
+     */
+    constructor($$source = {}) {
+        if (!("Result" in $$source)) {
+            /**
+             * @member
+             * @type {syncer$0.WriteResult}
+             */
+            this["Result"] = (new syncer$0.WriteResult());
+        }
+        if (!("Error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SyncWriteResponse instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SyncWriteResponse}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("Result" in $$parsedSource) {
+            $$parsedSource["Result"] = $$createField0_0($$parsedSource["Result"]);
+        }
+        return new SyncWriteResponse(/** @type {Partial<SyncWriteResponse>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = database$0.MigrationProgress.createFrom;
+const $$createType1 = syncer$0.WriteResult.createFrom;

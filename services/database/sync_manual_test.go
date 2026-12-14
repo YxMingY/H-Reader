@@ -136,3 +136,61 @@ func TestManualSyncRecoversConfigurationAndReceiptAtCrashPoints(t *testing.T) {
 		})
 	}
 }
+
+func TestReadingViewsCannotOverwriteNewerProgressOrResurrectDeletedDraftTargets(t *testing.T) {
+	openTest(t, t.TempDir(), true)
+	hash := strings.Repeat("a", 40)
+	if err := SaveProgress(hash, "QA.pdf", 4); err != nil {
+		t.Fatal(err)
+	}
+	old, err := ReadingStateFor(hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveProgress(hash, "QA.pdf", 2); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := SaveProgressAtRevision(hash, "QA.pdf", 4, old.Revision); !errors.Is(err, ErrRecordChanged) || state.Page != 2 {
+		t.Fatalf("old view changed the current progress: %+v, %v", state, err)
+	}
+
+	edit := func([]byte) (any, error) { return map[string]string{"text": "draft"}, nil }
+	revision, err := ChangeRecordAtRevision(Notes, hash, "qa-note", "", edit)
+	if err != nil || revision == "" {
+		t.Fatalf("note did not receive a revision: %q %v", revision, err)
+	}
+	if err := ChangeRecord(Notes, hash, "qa-note", func([]byte) (any, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChangeRecordAtRevision(Notes, hash, "qa-note", revision, edit); !errors.Is(err, ErrRecordChanged) {
+		t.Fatalf("stale note draft resurrected its deleted target: %v", err)
+	}
+	if _, err := ChangeRecordAtRevision(Notes, hash, "qa-copy", "", edit); err != nil {
+		t.Fatalf("draft could not be saved as a new note: %v", err)
+	}
+}
+
+func TestOnlyAffectedSessionsBlockManualSync(t *testing.T) {
+	active := Session{Book: strings.Repeat("a", 40), ID: "qa"}
+	done, err := active.BeginActivity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := ReserveSyncSessions([]string{"chat::unrelated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated()
+	if _, err := ReserveSyncSessions([]string{active.key()}); !errors.Is(err, ErrSyncSessionActive) {
+		t.Fatalf("active session was writable: %v", err)
+	}
+	done()
+	release, err := ReserveSyncSessions([]string{active.key()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := active.BeginActivity(); !errors.Is(err, ErrSyncSessionActive) {
+		t.Fatalf("a reply could start while its session was reserved for commit: %v", err)
+	}
+}

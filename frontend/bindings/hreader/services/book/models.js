@@ -453,6 +453,108 @@ export class SelectionRegion {
     }
 }
 
+export class VersionedNote {
+    /**
+     * Creates a new VersionedNote instance.
+     * @param {Partial<VersionedNote>} [$$source = {}] - The source object to create the VersionedNote.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {SelectionRegion[] | undefined}
+             */
+            this["selectionRegions"] = undefined;
+        }
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("pageNum" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pageNum"] = 0;
+        }
+        if (!("x" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["x"] = 0;
+        }
+        if (!("y" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["y"] = 0;
+        }
+        if (!("text" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["text"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["quote"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["inlineConversationId"] = undefined;
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+        if (!("updatedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["updatedAt"] = 0;
+        }
+        if (!("revision" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["revision"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new VersionedNote instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {VersionedNote}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("selectionRegions" in $$parsedSource) {
+            $$parsedSource["selectionRegions"] = $$createField0_0($$parsedSource["selectionRegions"]);
+        }
+        return new VersionedNote(/** @type {Partial<VersionedNote>} */($$parsedSource));
+    }
+}
+
 export class ZoteroCollection {
     /**
      * Creates a new ZoteroCollection instance.
