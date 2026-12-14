@@ -40,7 +40,7 @@
             class="chat-session-title"
           >
             <span class="session-name">{{ session.title }}</span>
-            <span v-if="session.branchNumber" class="branch-label">（分支{{ session.branchNumber > 1 ? " " + session.branchNumber : "" }}）</span>
+            <span v-if="session.branchNumber" class="branch-label">{{ branchSuffix(session.branchNumber) }}</span>
           </div>
           <input
             v-else
@@ -111,7 +111,7 @@
  */
 
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { useSessionTitleEditing } from '../composables/useSessionTitleEditing.js';
+import { branchSuffix, useSessionTitleEditing } from '../composables/useSessionTitleEditing.js';
 import { confirmDelete } from '../../../composables/useToast';
 
 // ========================================

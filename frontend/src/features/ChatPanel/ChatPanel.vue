@@ -17,8 +17,9 @@
             class="chat-session-heading-input" aria-label="会话名称"
             @blur="finishEditing(activeSessionId)" @keydown="handleTitleKey($event, activeSessionId)" />
           <button v-else type="button" class="chat-session-heading"
-            :title="`编辑会话名称：${activeTitle}`" @click="editHeadingTitle">
+            :title="`编辑会话名称：${activeTitle}${activeSuffix}`" @click="editHeadingTitle">
             <span>{{ activeTitle }}</span>
+            <span v-if="activeSuffix" class="branch-label">{{ activeSuffix }}</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m16 4 4 4M4 20l4-.8L20 7l-3-3L5 16z" />
@@ -154,7 +155,7 @@ import { usePdfSelections } from './composables/usePdfSelections.js';
 import PdfReadingMode from '../../components/PdfReadingMode.vue';
 import { pdfToolsEnabled, proactivePdfReading } from '../../composables/usePdfReadingMode.js';
 import { useContextPreview } from './composables/useContextPreview.js';
-import { useSessionTitleEditing } from './composables/useSessionTitleEditing.js';
+import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTitleEditing.js';
 
 // ========================================
 // Props 定义
@@ -341,8 +342,11 @@ const stopTitleUpdates = Events.On('chat_session_title_changed', ({ data }) => {
 });
 onBeforeUnmount(stopTitleUpdates);
 
-const sessionTitle = id => sessions.value.find(item => item.session_id === id)?.title || '新会话';
-const activeTitle = computed(() => sessionTitle(activeSessionId.value));
+const findSession = id => sessions.value.find(item => item.session_id === id);
+const sessionTitle = id => findSession(id)?.title || '新会话';
+const activeSession = computed(() => findSession(activeSessionId.value));
+const activeTitle = computed(() => activeSession.value?.title || '新会话');
+const activeSuffix = computed(() => branchSuffix(activeSession.value?.branchNumber));
 const {
   editingSessionId, titleDraft, setTitleInput, startEditing, cancelEditing, finishEditing, handleTitleKey,
 } = useSessionTitleEditing(sessionTitle, updateSessionTitle);
@@ -717,6 +721,7 @@ defineExpose({
   white-space: nowrap;
 }
 
+.chat-session-heading .branch-label,
 .chat-session-heading svg {
   flex-shrink: 0;
   color: var(--text-secondary);

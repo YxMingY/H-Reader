@@ -1,5 +1,10 @@
 import { nextTick, ref } from 'vue';
 
+export function branchSuffix(number) {
+  if (!number) return '';
+  return number > 1 ? '（分支 ' + number + '）' : '（分支）';
+}
+
 export function useSessionTitleEditing(getTitle, saveTitle) {
   const editingSessionId = ref('');
   const titleDraft = ref('');

@@ -1,6 +1,13 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { useSessionTitleEditing } from './useSessionTitleEditing.js';
+import { branchSuffix, useSessionTitleEditing } from './useSessionTitleEditing.js';
+
+test('branch suffix is empty for originals and numbered from the second branch', () => {
+  assert.equal(branchSuffix(undefined), '');
+  assert.equal(branchSuffix(0), '');
+  assert.equal(branchSuffix(1), '（分支）');
+  assert.equal(branchSuffix(2), '（分支 2）');
+});
 
 test('title editing focuses the active input, saves once, and ignores cancellation and composition', async () => {
   const calls = [];
