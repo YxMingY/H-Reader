@@ -1,0 +1,183 @@
+--- a/services/syncer/integration_test.go
++++ b/services/syncer/integration_test.go
+@@ -373,0 +374,19 @@
++	case "review-api":
++		url := "https://example.test/v1"
++		profileID := "qa"
++		if req.ID != "" {
++			profileID = req.ID
++		}
++		sel := config.APISelection{ProfileID: profileID, Model: "model1"}
++		profile := config.APIProfile{ID: profileID, Name: "QA", Models: []string{"model1", "model2"}, Provider: "openai", BaseURL: url, APIKey: req.Token}
++		data, err := json.Marshal(config.APISettings{Version: 2, Profiles: []config.APIProfile{profile}, Sidebar: sel, Inline: sel})
++		if err != nil {
++			return err
++		}
++		profile.APIKey = ""
++		return database.TrackSettings("api", map[string]any{
++			"profile:" + profileID: profile, "key:" + profileID: req.Token, "sidebar": sel, "inline": sel,
++		}, func() error {
++			path := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json")
++			return os.WriteFile(path, data, 0600)
++		})
+@@ -435,0 +455,20 @@
++	case "fork":
++		s := database.Session{Book: peerTestBook, ID: "shared-session"}
++		var obj map[string]any
++		if err := s.Load(&obj); err != nil {
++			return err
++		}
++		obj["messages"] = append(obj["messages"].([]any), map[string]any{"role": "user", "content": req.Token})
++		return s.Save(obj)
++	case "details":
++		return db.QueryRow("SELECT count(*) FROM chat_sessions").Scan(&res.Notes)
++	case "pos":
++		return db.QueryRow("SELECT origin_seq FROM change_log WHERE record_id=? ORDER BY seq DESC LIMIT 1", req.Token).Scan(&res.Notes)
++	case "progress-review":
++		return database.SaveProgress(peerTestBook, "Test.pdf", req.Port)
++	case "read-review":
++		var err error
++		res.Notes, err = database.Progress(peerTestBook)
++		return err
++	case "del-review":
++		return database.ChangeRecord(database.Notes, peerTestBook, "shared-note", func([]byte) (any, error) { return nil, nil })
+@@ -1188,0 +1228,139 @@
++
++func TestReviewChoicePartial(t *testing.T) {
++	for _, choice := range []exchange.Choice{exchange.Local, exchange.Other} {
++		t.Run(string(choice), func(t *testing.T) {
++			signal := filepath.Join(t.TempDir(), "signal")
++			a, b, pa, pb, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_COMMIT="+signal)
++			a.ask(t, fixtureRequest{Action: "review-api", Token: "test-a"})
++			b.ask(t, fixtureRequest{Action: "review-api", Token: "test-b"})
++			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
++			first := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, Choices: map[string]exchange.Choice{"qa": choice}})
++			if _, err := os.Stat(signal); err != nil || first.Error == "" {
++				t.Fatal("expected lost receipt")
++			}
++			a.ask(t, fixtureRequest{Action: "edit"})
++			t.Log("origin_seq on a note and b key", a.ask(t, fixtureRequest{Action: "pos", Token: peerTestBook + ":test-updated-note"}).Notes, b.ask(t, fixtureRequest{Action: "pos", Token: "api:key:qa"}).Notes)
++			r := a.try(t, fixtureRequest{Action: "resume", ID: pa})
++			t.Log("resume", r.Error, r.Write)
++			for i, d := range []fixtureDevice{a, b} {
++				id := []string{pa, pb}[i]
++				p = d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
++				selections := map[string]exchange.Choice{}
++				for _, k := range p.ChoiceProfiles {
++					selections[k] = exchange.Local
++				}
++				rr := d.try(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation, Choices: selections})
++				if rr.Error != "" {
++					t.Errorf("direction %d new confirmation failed %q", i, rr.Error)
++				} else {
++					break
++				}
++			}
++		})
++	}
++}
++func TestReviewChat(t *testing.T) {
++	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
++	for i, d := range []fixtureDevice{a, b, a, b} {
++		if i == 0 {
++			a.ask(t, fixtureRequest{Action: "fork", Token: "left"})
++			b.ask(t, fixtureRequest{Action: "fork", Token: "right"})
++		}
++		id := []string{pa, pb}[i%2]
++		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
++		t.Log(i, p.Diagnostics.Mode, p.Local.Branches, p.Remote.Branches, p.Diagnostics.BodyRecords)
++		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
++		for _, x := range []fixtureDevice{a, b} {
++			if n := x.ask(t, fixtureRequest{Action: "details"}).Notes; n != 2 {
++				t.Errorf("want two chats got %d", n)
++			}
++		}
++	}
++}
++func TestReviewDiskOther(t *testing.T) {
++	a, b, pa, _, _ := pairedPreviewFixtures(t, false)
++	a.ask(t, fixtureRequest{Action: "reuse"})
++	b.ask(t, fixtureRequest{Action: "block-asset-disk"})
++	p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
++	if got := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation}).Error; got != errWriteAsset.Error() {
++		t.Fatal("expected asset error", got)
++	}
++	b.ask(t, fixtureRequest{Action: "unblock-asset-disk"})
++	t.Log(a.try(t, fixtureRequest{Action: "resume", ID: pa}).Error)
++	p = a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
++	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation})
++}
++func TestReviewFourRetries(t *testing.T) {
++	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
++	b.ask(t, fixtureRequest{Action: "reuse"})
++	a.ask(t, fixtureRequest{Action: "block-asset-disk"})
++	for i := range 4 {
++		p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
++		r := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation})
++		if r.Error != errWriteAsset.Error() {
++			t.Fatal(i, r.Error)
++		}
++	}
++	a.ask(t, fixtureRequest{Action: "unblock-asset-disk"})
++	for i, d := range []fixtureDevice{a, b} {
++		id := []string{pa, pb}[i]
++		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
++		r := d.try(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
++		if r.Error != "" {
++			t.Errorf("direction %d retry after disk restored: %s", i, r.Error)
++		} else {
++			break
++		}
++	}
++}
++func TestReviewProgress(t *testing.T) {
++	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
++	for i, d := range []fixtureDevice{a, b, a} {
++		id := []string{pa, pb}[i%2]
++		if i == 1 {
++			b.ask(t, fixtureRequest{Action: "del-review"})
++		}
++		page := []int{9, 2, 1}[i]
++		d.ask(t, fixtureRequest{Action: "progress-review", Port: page})
++		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
++		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
++		for _, x := range []fixtureDevice{a, b} {
++			if n := x.ask(t, fixtureRequest{Action: "read-review"}).Notes; n != page {
++				t.Errorf("want %d got %d", page, n)
++			}
++			if i > 0 && x.ask(t, fixtureRequest{Action: "notes"}).Notes != 0 {
++				t.Fatal("deletion failed")
++			}
++		}
++	}
++}
++func TestReviewAliases(t *testing.T) { reviewProfiles(t, "beta") }
++func TestReviewSameID(t *testing.T)  { reviewProfiles(t, "alpha") }
++func reviewProfiles(t *testing.T, otherID string) {
++	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
++	a.ask(t, fixtureRequest{Action: "review-api", ID: "alpha", Token: "test-a"})
++	b.ask(t, fixtureRequest{Action: "review-api", ID: otherID, Token: "test-b"})
++	for i := range 6 {
++		d := []fixtureDevice{a, b}[i%2]
++		id := []string{pa, pb}[i%2]
++		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
++		selections := map[string]exchange.Choice{}
++		if i == 0 {
++			for _, k := range p.ChoiceProfiles {
++				selections[k] = exchange.Local
++			}
++		}
++		beforeA := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence
++		beforeB := b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence
++		t.Log(i, p.Diagnostics.Mode, p.Diagnostics.BodyRecords, p.Local.ByType["settings"], p.Remote.ByType["settings"], beforeA, beforeB)
++		if i >= 3 && p.Diagnostics.BodyRecords > 0 {
++			t.Errorf("round %d not quiet", i)
++		}
++		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation, Choices: selections})
++		for _, x := range []fixtureDevice{a, b} {
++			if !x.ask(t, fixtureRequest{Action: "has-selected-api", Token: "test-a"}).CredentialMatches {
++				t.Fatal("mismatch")
++			}
++		}
++	}
++}
