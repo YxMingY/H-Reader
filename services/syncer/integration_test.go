@@ -113,6 +113,12 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	if signal := os.Getenv("HREADER_SYNC_QA_LOST_COMMIT"); signal != "" {
 		next := handler
 		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			if method == "write.commit" && os.Getenv("HREADER_SYNC_QA_BEFORE_COMMIT") == "1" {
+				if f, err := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600); err == nil {
+					_ = f.Close()
+					return nil, errors.New("synthetic interruption before peer commit")
+				}
+			}
 			value, err := next(ctx, secret, method, raw)
 			if err == nil && method == "write.commit" {
 				f, openErr := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
@@ -371,19 +377,27 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "uncache":
 		svc.InvalidateAll()
 		return nil
-	case "save-api", "move-api":
+	case "save-api", "move-api", "profile-api":
 		url := "https://example.test/v1"
 		if req.Action == "move-api" {
 			url = "https://different.example.test/v1"
 		}
 		profile := config.APIProfile{ID: "qa", Provider: "openai", BaseURL: url, APIKey: req.Token}
-		data, err := json.Marshal(config.APISettings{Version: 2, Profiles: []config.APIProfile{profile}})
+		var sel config.APISelection
+		if req.Action == "profile-api" {
+			if req.ID != "" {
+				profile.ID = req.ID
+			}
+			profile.Name, profile.Models = "QA", []string{"model1", "model2"}
+			sel = config.APISelection{ProfileID: profile.ID, Model: "model1"}
+		}
+		data, err := json.Marshal(config.APISettings{Version: 2, Profiles: []config.APIProfile{profile}, Sidebar: sel, Inline: sel})
 		if err != nil {
 			return err
 		}
 		profile.APIKey = ""
 		return database.TrackSettings("api", map[string]any{
-			"profile:qa": profile, "key:qa": req.Token, "sidebar": config.APISelection{}, "inline": config.APISelection{},
+			"profile:" + profile.ID: profile, "key:" + profile.ID: req.Token, "sidebar": sel, "inline": sel,
 		}, func() error {
 			path := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json")
 			return os.WriteFile(path, data, 0600)
@@ -433,6 +447,26 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}()
 		return nil
+	case "fork":
+		s := database.Session{Book: peerTestBook, ID: "shared-session"}
+		var obj map[string]any
+		if err := s.Load(&obj); err != nil {
+			return err
+		}
+		obj["messages"] = append(obj["messages"].([]any), map[string]any{"role": "user", "content": req.Token})
+		return s.Save(obj)
+	case "details":
+		return db.QueryRow("SELECT count(*) FROM chat_sessions").Scan(&res.Notes)
+	case "pos":
+		return db.QueryRow("SELECT origin_seq FROM change_log WHERE record_id=? ORDER BY seq DESC LIMIT 1", req.Token).Scan(&res.Notes)
+	case "progress-review":
+		return database.SaveProgress(peerTestBook, "Test.pdf", req.Port)
+	case "read-review":
+		var err error
+		res.Notes, err = database.Progress(peerTestBook)
+		return err
+	case "del-review":
+		return database.ChangeRecord(database.Notes, peerTestBook, "shared-note", func([]byte) (any, error) { return nil, nil })
 	case "edit":
 		return database.ChangeRecord(database.Notes, peerTestBook, "test-updated-note", func([]byte) (any, error) {
 			return map[string]string{"text": "a second synthetic note"}, nil
@@ -900,21 +934,7 @@ func TestWriteResumesAfterLostCommitReceiptAndRestart(t *testing.T) {
 	if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
 		t.Fatalf("responder did not commit before simulated receipt loss: %d", got)
 	}
-	a.stop()
-	b.stop()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	a = startPreviewFixture(t, ctx, a.root)
-	b = startPreviewFixture(t, ctx, b.root)
-	tick := time.NewTicker(30 * time.Millisecond)
-	defer tick.Stop()
-	for !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerA] || !b.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerB] {
-		select {
-		case <-ctx.Done():
-			t.Fatal("paired processes did not reconnect")
-		case <-tick.C:
-		}
-	}
+	a, b = restartWriteFixtures(t, a, b, peerA, peerB)
 	resume := a.ask(t, fixtureRequest{Action: "resume", ID: peerA}).Write
 	if resume != (WriteResult{ID: first.Write.ID, Local: database.RoundConfirmed, Peer: database.RoundConfirmed}) {
 		t.Fatalf("recovery did not complete the original batch: %+v", resume)
@@ -1185,4 +1205,222 @@ func TestWriteResumesAfterResponderDiesDuringCommit(t *testing.T) {
 	t.Logf("compare, disconnect, reconnect and finish in %s; interrupted confirm sent=%d received=%d; recovery sent=%d received=%d",
 		time.Since(start), first.WriteTraffic.SentBytes, first.WriteTraffic.ReceivedBytes,
 		recovered.WriteTraffic.SentBytes, recovered.WriteTraffic.ReceivedBytes)
+}
+
+func TestWriteChoicePartial(t *testing.T) {
+	for _, tc := range []struct {
+		choice exchange.Choice
+		before bool
+	}{{exchange.Local, false}, {exchange.Other, false}, {exchange.Other, true}} {
+		t.Run(fmt.Sprintf("%s/beforePeerCommit=%t", tc.choice, tc.before), func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "interrupted")
+			env := []string{"HREADER_SYNC_QA_LOST_COMMIT=" + signal}
+			if tc.before {
+				env = append(env, "HREADER_SYNC_QA_BEFORE_COMMIT=1")
+			}
+			a, b, pa, pb, _ := pairedPreviewFixtures(t, false, env...)
+			a.ask(t, fixtureRequest{Action: "profile-api", Token: "test-a"})
+			b.ask(t, fixtureRequest{Action: "profile-api", Token: "test-b"})
+			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			first := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, Choices: map[string]exchange.Choice{"qa": tc.choice}})
+			if _, err := os.Stat(signal); err != nil || first.Error == "" || first.Write.Local != database.RoundCommitted {
+				t.Fatalf("expected durable origin before peer receipt: %+v", first.Write)
+			}
+			a.ask(t, fixtureRequest{Action: "edit"})
+			key := a.ask(t, fixtureRequest{Action: "pos", Token: "api:key:qa"}).Notes
+			note := a.ask(t, fixtureRequest{Action: "pos", Token: peerTestBook + ":test-updated-note"}).Notes
+			if note != key+1 {
+				t.Fatalf("choice=%d note=%d", key, note)
+			}
+			caller, id := a, pa
+			if tc.before {
+				a, b = restartWriteFixtures(t, a, b, pa, pb)
+				caller, id = b, pb
+			}
+			r := caller.ask(t, fixtureRequest{Action: "resume", ID: id}).Write
+			if r.ID != first.Write.ID || r.Local != database.RoundConfirmed || r.Peer != database.RoundConfirmed {
+				t.Fatal(r)
+			}
+			if got := b.ask(t, fixtureRequest{Action: "pos", Token: "api:key:qa"}).Notes; got != key {
+				t.Fatalf("peer key seq %d want %d", got, key)
+			}
+			want := "test-a"
+			if tc.choice == exchange.Other {
+				want = "test-b"
+			}
+			for _, d := range []fixtureDevice{a, b} {
+				if !d.ask(t, fixtureRequest{Action: "has-selected-api", Token: want}).CredentialMatches {
+					t.Fatal("incorrect selected credential")
+				}
+			}
+			for i, d := range []fixtureDevice{b, a} {
+				id := []string{pb, pa}[i]
+				next := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+				if i == 0 && next.Local.ByType["notes"].Added != 1 {
+					t.Fatal("new write lost during recovery")
+				}
+				d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: next.Confirmation})
+			}
+			if b.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 {
+				t.Fatal("note did not converge")
+			}
+		})
+	}
+}
+
+func TestWriteChatForkConvergence(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	for i, d := range []fixtureDevice{a, b, a, b} {
+		if i == 0 {
+			a.ask(t, fixtureRequest{Action: "fork", Token: "left"})
+			b.ask(t, fixtureRequest{Action: "fork", Token: "right"})
+		}
+		id := []string{pa, pb}[i%2]
+		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+		t.Log(i, p.Diagnostics.Mode, p.Local.Branches, p.Remote.Branches, p.Diagnostics.BodyRecords)
+		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
+		for _, x := range []fixtureDevice{a, b} {
+			if n := x.ask(t, fixtureRequest{Action: "details"}).Notes; n != 2 {
+				t.Errorf("want two chats got %d", n)
+			}
+		}
+	}
+}
+
+func TestWriteResponderDiskFailure(t *testing.T) {
+	a, b, pa, _, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "reuse"})
+	b.ask(t, fixtureRequest{Action: "block-asset-disk"})
+	p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	if got := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation}).Error; got != errWriteAsset.Error() {
+		t.Fatal("expected asset error", got)
+	}
+	b.ask(t, fixtureRequest{Action: "unblock-asset-disk"})
+	if got := a.try(t, fixtureRequest{Action: "resume", ID: pa}).Error; got != database.ErrPreviewStale.Error() {
+		t.Fatal(got)
+	}
+	p = a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation})
+}
+
+func TestWriteRepeatedDiskFailures(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	b.ask(t, fixtureRequest{Action: "reuse"})
+	a.ask(t, fixtureRequest{Action: "block-asset-disk"})
+	for i := range maxWritePreviews + 2 {
+		p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+		r := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation})
+		if r.Error != errWriteAsset.Error() {
+			t.Fatal(i, r.Error)
+		}
+	}
+	// A different pair must still be able to use the same service before
+	// the original recipient's disk fault is fixed.
+	root := t.TempDir()
+	if err := database.Open(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(stop)
+	c := startPreviewFixture(t, ctx, root)
+	_, cb := connectWriteFixtures(t, ctx, b, c)
+	preview := c.ask(t, fixtureRequest{Action: "preview", ID: cb}).Preview
+	other := c.ask(t, fixtureRequest{Action: "confirm", ID: cb, Token: preview.Confirmation}).Write
+	if other.Local != database.RoundConfirmed || other.Peer != database.RoundConfirmed || other.AttachmentBytes != 4 {
+		t.Fatalf("other pair blocked: %+v", other)
+	}
+	a.ask(t, fixtureRequest{Action: "unblock-asset-disk"})
+	for i, d := range []fixtureDevice{a, b} {
+		id := []string{pa, pb}[i]
+		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+		r := d.try(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
+		if r.Error != "" {
+			t.Errorf("direction %d retry after disk restored: %s", i, r.Error)
+		}
+	}
+}
+
+func TestWriteProgressAndDeletion(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	for i, d := range []fixtureDevice{a, b, a} {
+		id := []string{pa, pb}[i%2]
+		if i == 1 {
+			b.ask(t, fixtureRequest{Action: "del-review"})
+		}
+		page := []int{9, 2, 1}[i]
+		d.ask(t, fixtureRequest{Action: "progress-review", Port: page})
+		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
+		for _, x := range []fixtureDevice{a, b} {
+			if n := x.ask(t, fixtureRequest{Action: "read-review"}).Notes; n != page {
+				t.Errorf("want %d got %d", page, n)
+			}
+			if i > 0 && x.ask(t, fixtureRequest{Action: "notes"}).Notes != 0 {
+				t.Fatal("deletion failed")
+			}
+		}
+	}
+}
+
+func TestWriteProfileAliases(t *testing.T) { checkProfileConvergence(t, "beta") }
+
+func TestWriteProfileSameID(t *testing.T) { checkProfileConvergence(t, "alpha") }
+func checkProfileConvergence(t *testing.T, otherID string) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "profile-api", ID: "alpha", Token: "test-a"})
+	b.ask(t, fixtureRequest{Action: "profile-api", ID: otherID, Token: "test-b"})
+	want := "test-a"
+	for i := range 9 {
+		if i == 6 {
+			want = "changed"
+			b.ask(t, fixtureRequest{Action: "profile-api", ID: otherID, Token: want})
+		}
+		d := []fixtureDevice{a, b}[i%2]
+		id := []string{pa, pb}[i%2]
+		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+		selections := map[string]exchange.Choice{}
+		if i == 0 {
+			for _, k := range p.ChoiceProfiles {
+				selections[k] = exchange.Local
+			}
+		}
+		beforeA := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence
+		beforeB := b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence
+		t.Log(i, p.Diagnostics.Mode, p.Diagnostics.BodyRecords, p.Local.ByType["settings"], p.Remote.ByType["settings"], beforeA, beforeB)
+		if (i >= 2 && i < 6 || i >= 8) && (p.Diagnostics.Mode != "增量核对" || p.Diagnostics.BodyRecords > 0) {
+			t.Errorf("round %d not quiet", i)
+		}
+		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation, Choices: selections})
+		if i != 0 && i != 6 && (beforeA != a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence || beforeB != b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence) {
+			t.Fatal("unexpected business changes after convergence")
+		}
+		for _, x := range []fixtureDevice{a, b} {
+			if !x.ask(t, fixtureRequest{Action: "has-selected-api", Token: want}).CredentialMatches {
+				t.Fatal("mismatch")
+			}
+		}
+	}
+}
+
+func restartWriteFixtures(t *testing.T, a, b fixtureDevice, peerA, peerB string) (fixtureDevice, fixtureDevice) {
+	t.Helper()
+	a.stop()
+	b.stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	a = startPreviewFixture(t, ctx, a.root)
+	b = startPreviewFixture(t, ctx, b.root)
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	for !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerA] || !b.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerB] {
+		select {
+		case <-ctx.Done():
+			t.Fatal("paired processes did not reconnect")
+		case <-tick.C:
+		}
+	}
+	return a, b
 }

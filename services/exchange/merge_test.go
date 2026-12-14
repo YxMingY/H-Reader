@@ -375,7 +375,15 @@ func TestConfirmedModelSelectionPreservesConcurrentLocalChange(t *testing.T) {
 	if p.Result.Records[key].Data != a.Records[key].Data {
 		t.Fatal("concurrent cleared model was overridden")
 	}
-	opt.LocalSettings[key.ID] = true
+	// A later comparison of another setting must not swap the intentionally
+	// different selections after both have acknowledged their own values.
+	opt.LocalSettings[key.ID], opt.OtherSettings[key.ID] = true, true
+	p = merge(t, a, b, opt)
+	if p.Result.Records[key] != a.Records[key] {
+		t.Fatal("unchanged concurrent selections were exchanged")
+	}
+	opt.OtherSettings[key.ID] = false
+
 	p = merge(t, a, b, opt)
 	if p.Result.Records[key].Data != b.Records[key].Data {
 		t.Fatal("single-side model change did not propagate")

@@ -127,7 +127,9 @@ func (p *Plan) settings(local, other State, opt Options) error {
 			return err
 		}
 		// A changed address and its credential are an inseparable pair.
-		if a == b && in.Version.CompareVersion(old.Version) > 0 {
+		// Remapping an alias creates a local version. Do not generate a
+		// newer copy just because the other device did the same mapping.
+		if a == b && (src == id || !same(in, old)) && in.Version.CompareVersion(old.Version) > 0 {
 			p.Result.Records[k] = in
 		}
 		if a == b && same(localKey, remoteKey) {
@@ -198,7 +200,9 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		}
 		localSame, localKnown := opt.LocalSettings[k.ID]
 		if localKnown {
-			if !localSame && exists {
+			// After a concurrent edit both devices can intentionally keep
+			// different selections. Preserve them while neither has changed.
+			if exists && (!localSame || opt.OtherSettings[k.ID]) {
 				in = old
 			}
 		} else if prior.ProfileID != "" && (opt.Baseline == nil || !same(old, opt.Baseline.Records[k])) {
@@ -227,6 +231,9 @@ func (p *Plan) settings(local, other State, opt Options) error {
 				}
 			}
 			data, _ := json.Marshal(sel)
+			if exists && !old.deleted() && string(data) == old.Data {
+				continue
+			}
 			if string(data) != in.Data {
 				in.Data = string(data)
 				p.Derived[k] = true

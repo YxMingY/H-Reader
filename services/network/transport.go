@@ -46,34 +46,35 @@ type TransferStats struct {
 // Each direction has one outstanding request. The read loop stays free to
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
-	ctx             context.Context
-	conn            *websocket.Conn
-	secret          []byte
-	mu              sync.Mutex
-	writeMu         sync.Mutex
-	next            uint64
-	wait            chan frame
-	waitRound       string
-	cancelAck       chan struct{}
-	chunkWriters    [3]*chunkWriter
-	previewContext  context.Context
-	previewDone     chan struct{}
-	preview         chan struct{}
-	preferred       bool
-	claiming        bool
-	reservedUntil   time.Time
-	previewVersion  int
-	writeVersion    int
-	generation      string
-	writeAuthorized func(func() error) error
-	localID, peerID string
-	remoteReserved  bool
-	sentBytes       atomic.Uint64
-	receivedBytes   atomic.Uint64
-	roundSeq        atomic.Uint64
-	roundMu         sync.Mutex
-	activeRound     string
-	roundStats      map[string]TransferStats
+	ctx               context.Context
+	conn              *websocket.Conn
+	secret            []byte
+	mu                sync.Mutex
+	writeMu           sync.Mutex
+	next              uint64
+	wait              chan frame
+	waitRound         string
+	cancelAck         chan struct{}
+	chunkWriters      [3]*chunkWriter
+	previewContext    context.Context
+	previewDone       chan struct{}
+	preview           chan struct{}
+	preferred         bool
+	claiming          bool
+	reservedUntil     time.Time
+	previewVersion    int
+	writeVersion      int
+	generation        string
+	writeAuthorized   func(func() error) error
+	localID, peerID   string
+	remoteReservation context.Context
+	endReservation    context.CancelFunc
+	sentBytes         atomic.Uint64
+	receivedBytes     atomic.Uint64
+	roundSeq          atomic.Uint64
+	roundMu           sync.Mutex
+	activeRound       string
+	roundStats        map[string]TransferStats
 }
 
 func newChannel(ctx context.Context, c *websocket.Conn, secret []byte, preferred bool, previewVersion int) *Channel {
@@ -193,13 +194,14 @@ func (c *Channel) reservation(method string) bool {
 			return false
 		}
 		c.reservedUntil = time.Now().Add(previewReservationTimeout)
-		c.remoteReserved = true
+		c.remoteReservation, c.endReservation = context.WithDeadline(c.ctx, c.reservedUntil)
 		return true
 	case "preview.end":
 		c.mu.Lock()
-		reserved := c.remoteReserved
-		c.remoteReserved = false
+		reserved := c.endReservation != nil
 		if reserved {
+			c.endReservation()
+			c.remoteReservation, c.endReservation = nil, nil
 			c.reservedUntil = time.Time{}
 		}
 		c.mu.Unlock()
@@ -221,10 +223,17 @@ func (c *Channel) WriteVersion() int { return c.writeVersion }
 
 func (c *Channel) PairingGeneration() string { return c.generation }
 
-func (c *Channel) RemoteComparisonReserved() bool {
+func (c *Channel) RemoteComparisonReserved() bool { return c.RemoteComparisonContext() != nil }
+
+// RemoteComparisonContext ends with the reservation, its deadline or the link.
+// Unlike the request context it spans the plan and subsequent material calls.
+func (c *Channel) RemoteComparisonContext() context.Context {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.remoteReserved && time.Now().Before(c.reservedUntil)
+	if c.remoteReservation == nil || c.remoteReservation.Err() != nil || !time.Now().Before(c.reservedUntil) {
+		return nil
+	}
+	return c.remoteReservation
 }
 
 // WithWriteAuthorization orders a local write against link replacement and

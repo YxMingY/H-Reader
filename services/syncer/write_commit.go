@@ -37,6 +37,7 @@ type roundStatus struct {
 // proposed providers JSON and must never be returned in an RPC response.
 type diskWrite struct {
 	Offer                   writeOffer
+	SharedChoices           bool
 	Files                   map[string][]byte
 	Providers               []byte
 	Added, Updated, Deleted []exchange.Key
@@ -58,7 +59,7 @@ func stagePlan(p preparedWrite, m writeMaterial, current map[string][]byte) disk
 		providers = current[providersFile]
 	}
 	out := diskWrite{
-		Offer: p.offer, Files: m.Files, Providers: providers, Assets: m.Assets, OutgoingAssets: p.outgoingAssets, AttachmentBytes: m.Bytes,
+		Offer: p.offer, SharedChoices: p.sharedChoices, Files: m.Files, Providers: providers, Assets: m.Assets, OutgoingAssets: p.outgoingAssets, AttachmentBytes: m.Bytes,
 		Added: plan.Added, Updated: plan.Updated, Deleted: plan.Deleted, Chats: plan.Result.Chats, Ignored: plan.Result.Ignored,
 		Derived: slices.Collect(maps.Keys(plan.Derived)),
 	}
@@ -140,13 +141,19 @@ func readDiskWrite(r database.SyncRound) (diskWrite, error) {
 	return d, nil
 }
 
-func (s *Service) commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, reserved bool) (database.SyncRound, error) {
+func (s *Service) commitLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, peer database.SyncRoundReceipt, reserved bool) (database.SyncRound, error) {
 	if r.State == database.RoundCommitted || r.State == database.RoundConfirmed {
 		return r, nil
 	}
 	d, err := readDiskWrite(r)
 	if err != nil {
 		return r, err
+	}
+	// A shared choice uses the initiator's next local origin position.
+	// Never publish it on the responder before the owner has committed it.
+	if d.SharedChoices && r.Initiator != r.Key.Local && (peer.Before.String() != d.Offer.SourceVersion ||
+		peer.After.Device != peer.Before.Device || peer.After.Epoch != peer.Before.Epoch || peer.After.Sequence <= peer.Before.Sequence || peer.After.Config == "") {
+		return r, database.ErrSyncRoundConflict
 	}
 	dir, _, err := database.ReadSyncFiles(ctx, r.Expected)
 	if err != nil {
@@ -319,7 +326,7 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 		}
 	case "write.commit":
 		if err = rememberPeerReady(ctx, ch, r, req.Receipt); err == nil {
-			r, err = s.commitLocal(ctx, ch, r, false)
+			r, err = s.commitLocal(ctx, ch, r, req.Receipt, false)
 		}
 	case "write.confirm":
 		err = confirmLocal(ctx, ch, r, req.Receipt)
@@ -367,6 +374,8 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 	if err != nil {
 		return WriteResult{}, err
 	}
+	// Once staged, the durable record owns recovery, including asset requests.
+	defer s.forgetPrepared(p.ref())
 	local, err := stageLocal(ctx, p)
 	if err != nil {
 		return WriteResult{}, err
@@ -377,11 +386,7 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 		return WriteResult{ID: p.offer.ID, Local: local.State}, err
 	}
 	s.CancelWritePreview(ch, confirmation)
-	result, err = s.finishWriteRound(ctx, ch, local, peer)
-	if err == nil || errors.Is(err, database.ErrPreviewStale) {
-		s.forgetPrepared(request.Ref)
-	}
-	return result, err
+	return s.finishWriteRound(ctx, ch, local, peer)
 }
 
 // ResumeWrite continues a previously authorized round without comparing or
@@ -437,6 +442,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 	if err := rememberPeerReady(ctx, ch, local, peer.Receipt); err != nil {
 		return result, err
 	}
+	originFirst := false
 	if local.State == database.RoundPrepared {
 		d, err := readDiskWrite(local)
 		if err != nil {
@@ -448,6 +454,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		}
 		defer release()
 		result.AttachmentBytes = d.AttachmentBytes
+		originFirst = d.SharedChoices && local.Initiator == local.Key.Local
 		if err := requireWriteVersion(ctx, local.Expected); err != nil {
 			if errors.Is(err, database.ErrPreviewStale) {
 				err = needsFreshPreview(ctx, ch, local, peer.Ref)
@@ -463,6 +470,26 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 			}
 			return result, err
 		}
+	}
+	// The caller of ResumeWrite may be either device. Follow the persisted
+	// initiator, not the connection direction. Ordinary rounds stay peer-first.
+	commitHere := func() error {
+		next, err := s.commitLocal(ctx, ch, local, peer.Receipt, true)
+		if errors.Is(err, database.ErrPreviewStale) {
+			return needsFreshPreview(ctx, ch, local, peer.Ref)
+		}
+		if err == nil {
+			local, result.Local = next, next.State
+		}
+		return err
+	}
+	if originFirst {
+		if err := commitHere(); err != nil {
+			return result, err
+		}
+		request.Receipt = local.Receipt
+	}
+	if peer.State == database.RoundPrepared {
 		next, err := callWriteRound(ctx, ch, "write.commit", request)
 		if err != nil {
 			result.Peer = ""
@@ -471,14 +498,9 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		peer, result.Peer = next, next.State
 	}
 	if local.State == database.RoundPrepared {
-		next, err := s.commitLocal(ctx, ch, local, true)
-		if err != nil {
-			if errors.Is(err, database.ErrPreviewStale) {
-				err = needsFreshPreview(ctx, ch, local, peer.Ref)
-			}
+		if err := commitHere(); err != nil {
 			return result, err
 		}
-		local, result.Local = next, next.State
 	}
 	if peer.State != database.RoundConfirmed {
 		request.Receipt = local.Receipt

@@ -70,7 +70,7 @@ func (s *Service) rememberPrepared(p preparedWrite) error {
 		s.preparedWrites = make(map[string]preparedWrite)
 	}
 	for id, prior := range s.preparedWrites {
-		if timeSinceExpired(prior) {
+		if timeSinceExpired(prior) || prior.reservation != nil && prior.reservation.Err() != nil {
 			delete(s.preparedWrites, id)
 		}
 	}
@@ -79,6 +79,21 @@ func (s *Service) rememberPrepared(p preparedWrite) error {
 	}
 	if _, found := s.preparedWrites[p.offer.ID]; !found && len(s.preparedWrites) >= maxWritePreviews {
 		return errors.New("等待处理的同步过多")
+	}
+	if p.reservation != nil {
+		if p.reservation.Err() != nil {
+			return errInvalidConfirmation
+		}
+		// A retry can reuse the same preview ID and manifest. An old
+		// reservation's callback must not delete that newer plan.
+		id, reservation := p.offer.ID, p.reservation
+		context.AfterFunc(reservation, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.preparedWrites[id].reservation == reservation {
+				delete(s.preparedWrites, id)
+			}
+		})
 	}
 	s.preparedWrites[p.offer.ID] = p
 	return nil
@@ -96,7 +111,7 @@ func (s *Service) findPrepared(ch *network.Channel, ref writeRef) (preparedWrite
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, found := s.preparedWrites[ref.ID]
-	if !found || p.channel != ch || p.manifest != ref.Manifest || timeSinceExpired(p) {
+	if !found || p.channel != ch || p.manifest != ref.Manifest || timeSinceExpired(p) || p.reservation != nil && p.reservation.Err() != nil {
 		return preparedWrite{}, errInvalidConfirmation
 	}
 	return p, nil

@@ -55,6 +55,8 @@ type preparedWrite struct {
 	options        exchange.Options
 	plan           exchange.Plan
 	reverse        bool
+	sharedChoices  bool
+	reservation    context.Context
 	created        time.Time
 	channel        *network.Channel
 	credentials    credentialSources
@@ -236,7 +238,8 @@ func (o writeOffer) validFor(ch *network.Channel) bool {
 
 func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, request writeRequest) (string, error) {
 	o := request.Offer
-	if !o.validFor(ch) || !ch.RemoteComparisonReserved() {
+	reservation := ch.RemoteComparisonContext()
+	if !o.validFor(ch) || reservation == nil {
 		return "", errInvalidConfirmation
 	}
 	version, err := database.CurrentVersion(ctx)
@@ -293,6 +296,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	if err = requireWriteVersion(ctx, o.TargetVersion); err != nil {
 		return "", err
 	}
+	p.reservation = reservation
 	return p.manifest, s.rememberPrepared(p)
 }
 
@@ -389,7 +393,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	}
 	return preparedWrite{
 		offer: request.Offer, manifest: writeProof(request), local: a, peer: b, sizes: have,
-		options: options, plan: plan, reverse: reverse, created: time.Now(), channel: ch,
+		options: options, plan: plan, reverse: reverse, sharedChoices: len(request.ChoiceChanges) > 0, created: time.Now(), channel: ch,
 		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have),
 	}, nil
 }
