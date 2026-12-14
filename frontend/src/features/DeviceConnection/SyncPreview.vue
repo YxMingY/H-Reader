@@ -9,6 +9,7 @@ const updating = ref(false)
 const committing = ref(false)
 const receipt = ref(null)
 const selections = ref({})
+const enableDefault = ref(false)
 const unresolved = computed(() => (result.value?.ChoiceProfiles || []).some(id => !selections.value[id]))
 const complete = computed(() => receipt.value?.Local === 'confirmed' && receipt.value?.Peer === 'confirmed')
 const sideName = computed(() => state.value.peers?.[syncDevice.value]?.Name || '另一台设备')
@@ -79,6 +80,7 @@ watch(syncDevice, (id, prior) => {
   result.value = null
   receipt.value = null
   selections.value = {}
+  enableDefault.value = false
   failure.value = ''
   busy.value = false
   updating.value = false
@@ -127,6 +129,7 @@ async function load(id, request) {
   failure.value = ''
   receipt.value = null
   selections.value = {}
+  enableDefault.value = false
   try {
     pending = api.PendingSync(id)
     const prior = await pending
@@ -184,7 +187,7 @@ async function write(resume = false) {
     const id = syncDevice.value
     const response = resume
       ? await api.ResumeSync(id)
-      : await api.ConfirmSync(id, result.value.Confirmation, selections.value)
+      : await api.ConfirmSync(id, result.value.Confirmation, selections.value, enableDefault.value)
     result.value = null
     receipt.value = response.Result?.ID ? response.Result : null
     failure.value = response.Error || ''
@@ -282,6 +285,11 @@ function close() {
               <small v-if="result.ChoiceDetails?.[profile]?.RemoteEndpoint">{{ result.ChoiceDetails[profile].RemoteEndpoint }}</small>
             </label>
           </fieldset>
+          <label v-if="result.DefaultSyncAvailable">
+            <input v-model="enableDefault" type="checkbox">
+            以后默认与此设备同步
+            <small>适用于两台设备，双向同步包含供应商配置和 API Key。可在任一端关闭。</small>
+          </label>
           <p v-if="!result.Confirmation">此连接支持只读预览。</p>
           <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">
             <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} API Key 冲突`">

@@ -241,6 +241,9 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			}
 		}()
 	}
+	if l.rpc != nil && m.connected != nil {
+		go m.connected(ctx, l.rpc)
+	}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -356,7 +359,7 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")
 
 const previewProtocolMax = 3
-const syncWriteProtocolMax = 1
+const syncWriteProtocolMax = 2
 
 func negotiatedWrite(a, b hello) int {
 	if negotiatedPreview(a, b) < 3 {

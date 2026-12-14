@@ -4,6 +4,31 @@ import { state, error, api, run, syncDevice } from './devices'
 const name = ref(''), port = ref(0), publicAccess = ref(false)
 const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
+const defaults = ref(null), updatingDefault = ref(false)
+const defaultLabel = { on: '开启', off: '关闭', pending: '待核对', unknown: '状态未知', unsupported: '版本不支持' }
+let checkingDefault = false
+async function checkDefault(id) {
+  if (!id || checkingDefault || updatingDefault.value) return
+  checkingDefault = true
+  try {
+    const status = await api.DefaultSyncStatus(id)
+    if (editing.value === id && !updatingDefault.value) defaults.value = status
+  } catch {
+    if (editing.value === id) defaults.value = null
+  } finally {
+    checkingDefault = false
+  }
+}
+watch([editing, state], ([id], [previous]) => {
+  if (id !== previous) defaults.value = null
+  void checkDefault(id)
+})
+async function disableDefault(id) {
+  updatingDefault.value = true
+  await run(() => api.DisableDefaultSync(id), '已关闭本机默认同步')
+  updatingDefault.value = false
+  await checkDefault(id)
+}
 watch(() => state.value.name, () => {
   name.value = state.value.name
   port.value = state.value.port
@@ -62,6 +87,8 @@ async function remove(id) {
           <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">
+          <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
+          <button v-if="defaults && defaults.Local !== 'off'" :disabled="updatingDefault" @click="disableDefault(id)">关闭默认同步</button>
           <p v-if="peer.Public">已保存的公网入口　{{ peer.Public }}（{{ state.publicStatus?.[id] || '本次启动尚无连接结果' }}）</p>
           <p v-if="peer.Address">已保存的局域网地址　{{ peer.Address }}</p>
           <button class="danger" @click="remove(id)">解除配对</button>

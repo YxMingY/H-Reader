@@ -263,6 +263,7 @@ func needsFreshPreview(ctx context.Context, ch *network.Channel, r database.Sync
 
 func confirmLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, peer database.SyncRoundReceipt) error {
 	var settings map[string]string
+	var defaults []database.SyncDefaultIntent
 	if r.State != database.RoundConfirmed {
 		d, err := readDiskWrite(r)
 		if err != nil {
@@ -275,13 +276,16 @@ func confirmLocal(ctx context.Context, ch *network.Channel, r database.SyncRound
 		if peer.Before.String() != expected {
 			return database.ErrSyncRoundConflict
 		}
+		if d.Offer.DefaultSync != nil && defaultSyncCapable(ch) {
+			defaults = append(defaults, *d.Offer.DefaultSync)
+		}
 		settings, err = configurationValues(d.Providers)
 		if err != nil {
 			return errWriteCredential
 		}
 	}
 	return ch.WithWriteAuthorization(func() error {
-		return database.ConfirmManualRound(ctx, r.Key, peer, settings)
+		return database.ConfirmManualRound(ctx, r.Key, peer, settings, defaults...)
 	})
 }
 
@@ -352,7 +356,7 @@ func callWriteRound(ctx context.Context, ch *network.Channel, method string, req
 }
 
 // ConfirmWrite authorizes only the preview referenced by confirmation.
-func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirmation string, choices map[string]exchange.Choice) (result WriteResult, resultErr error) {
+func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirmation string, choices map[string]exchange.Choice, enableDefault ...bool) (result WriteResult, resultErr error) {
 	defer func() { resultErr = safeWriteError(resultErr) }()
 	if ch.WriteVersion() == 0 {
 		return WriteResult{}, network.ErrSyncWriteUnavailable
@@ -370,7 +374,7 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 		}
 		return WriteResult{}, database.ErrSyncRoundBusy
 	}
-	p, err := s.prepareWrite(ctx, ch, confirmation, choices)
+	p, err := s.prepareWrite(ctx, ch, confirmation, choices, len(enableDefault) > 0 && enableDefault[0])
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -522,7 +526,7 @@ func safeWriteError(err error) error {
 		return nil
 	}
 	for _, allowed := range []error{
-		context.Canceled, context.DeadlineExceeded, database.ErrPreviewStale, database.ErrSyncRoundAbsent,
+		context.Canceled, context.DeadlineExceeded, errDefaultSyncUnavailable, database.ErrPreviewStale, database.ErrSyncRoundAbsent,
 		database.ErrSyncRoundConflict, database.ErrSyncRoundBusy, network.ErrSyncWriteUnavailable,
 		errInvalidConfirmation, errInvalidWriteRecords, errWriteCredential, errWriteAsset, database.ErrSyncSessionActive,
 	} {

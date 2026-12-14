@@ -50,6 +50,7 @@ type fixtureRequest struct {
 	Local, Peer       fixtureClocks
 	Choices           map[string]exchange.Choice
 	Signal            string
+	EnableDefault     bool
 }
 
 type fixtureResponse struct {
@@ -63,6 +64,7 @@ type fixtureResponse struct {
 	Write             WriteResult
 	WriteTraffic      network.TransferStats
 	Notes             int
+	DefaultSync       DefaultSyncStatus
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -161,7 +163,20 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 			return next(ctx, secret, method, raw)
 		}
 	}
-	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer)
+	if signal := os.Getenv("HREADER_SYNC_QA_LOST_CONFIRM"); signal != "" {
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			v, err := next(ctx, secret, method, raw)
+			if err == nil && method == "write.confirm" {
+				if f, err := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600); err == nil {
+					_ = f.Close()
+					return nil, errors.New("synthetic lost confirmation receipt")
+				}
+			}
+			return v, err
+		}
+	}
+	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer, svc.CoordinateConnection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +209,66 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 
 func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Service, db *sql.DB, req fixtureRequest, res *fixtureResponse) error {
 	switch req.Action {
+	case "default-permission", "default-queued":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		if req.Action == "default-permission" {
+			res.Write.ID, err = defaultSyncPermission(ctx, ch)
+			return err
+		}
+		return ch.WithWriteAuthorization(func() error {
+			if err := requireDefaultSyncPermission(ctx, ch, req.Token); err != nil {
+				return err
+			}
+			res.Notes++
+			return nil
+		})
+	case "default-sync":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		res.DefaultSync = svc.DefaultSyncStatus(ctx, ch)
+		return nil
+	case "default-close":
+		err := manager.WithPairedPeer(req.ID, func(local, generation string) error {
+			_, err := database.CoordinateSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: req.ID, Generation: generation}, 0, true)
+			return err
+		})
+		if err == nil {
+			if ch, err := manager.PreviewChannel(req.ID); err == nil {
+				svc.CoordinateConnection(ctx, ch)
+			}
+		}
+		return err
+	case "default-stored-round":
+		return db.QueryRowContext(ctx, `SELECT confirmed_round FROM sync_defaults WHERE peer_id=?`, req.ID).Scan(&res.Write.ID)
+	case "default-stale-state":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		var response database.SyncDefault
+		return ch.Call(ctx, "defaultSync.state", database.SyncDefault{ConfirmedRound: req.Token}, &response)
+	case "cancel-preview", "expire-preview":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		if req.Action == "cancel-preview" {
+			svc.CancelWritePreview(ch, req.Token)
+		} else {
+			svc.mu.Lock()
+			entry := svc.writePreviews[req.Token]
+			entry.created = time.Now().Add(-writePreviewTTL)
+			svc.writePreviews[req.Token] = entry
+			svc.mu.Unlock()
+		}
+		return nil
+	case "unpair":
+		return manager.Update(req.ID, "", 0, true)
 	case "status":
 		return json.Unmarshal([]byte(manager.Status()), &res.Status)
 	case "connect":
@@ -231,7 +306,7 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			stop()
 			<-done
 		} else if req.Action == "confirm" {
-			res.Write, err = svc.ConfirmWrite(ctx, ch, req.Token, req.Choices)
+			res.Write, err = svc.ConfirmWrite(ctx, ch, req.Token, req.Choices, req.EnableDefault)
 		} else {
 			res.Write, err = svc.ResumeWrite(ctx, ch)
 		}
@@ -309,7 +384,7 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			return err
 		}
 		defer release()
-		p, err := svc.prepareWrite(ctx, ch, req.Token, req.Choices)
+		p, err := svc.prepareWrite(ctx, ch, req.Token, req.Choices, false)
 		if err != nil {
 			return err
 		}
@@ -1470,5 +1545,106 @@ func TestSharedReadingDefersOnlyProgress(t *testing.T) {
 				t.Fatal("progress remained pending")
 			}
 		})
+	}
+}
+
+func TestDefaultSyncRequiresCurrentConfirmation(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	cRoot, _ := makePreviewFixtureProfiles(t, false)
+	c := startPreviewFixture(t, ctx, cRoot)
+	pc, _ := connectWriteFixtures(t, ctx, a, c)
+	preview := func() Preview { return a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview }
+	commit := func(p Preview, enable bool) fixtureRequest {
+		return fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: enable}
+	}
+	a.ask(t, commit(preview(), false))
+	for _, action := range []string{"cancel-preview", "expire-preview"} {
+		p := preview()
+		if !p.DefaultSyncAvailable || p.Diagnostics.Mode != "增量核对" {
+			t.Fatalf("existing baseline or opt-in missing: %+v", p.Diagnostics)
+		}
+		a.ask(t, fixtureRequest{Action: action, ID: pa, Token: p.Confirmation})
+		if a.try(t, commit(p, true)).Error == "" {
+			t.Fatalf("%s preview was accepted", action)
+		}
+		testDefaultStatus(t, a, pa, "off", "off")
+	}
+	a.ask(t, commit(preview(), true))
+	testDefaultStatus(t, a, pa, "on", "on")
+	testDefaultStatus(t, b, pb, "on", "on")
+	testDefaultStatus(t, a, pc, "off", "off")
+	a, b = restartWriteFixtures(t, a, b, pa, pb)
+	a.ask(t, commit(preview(), false))
+	testDefaultStatus(t, a, pa, "on", "on")
+	testDefaultStatus(t, b, pb, "on", "on")
+	t.Log("cancelled and expired previews stayed off, established baseline stayed incremental, ordinary confirmation and restart preserved only A/B")
+}
+
+func TestDefaultSyncLostReceiptAndOfflineClose(t *testing.T) {
+	signal := filepath.Join(t.TempDir(), "last-confirm")
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_CONFIRM="+signal)
+	p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	req := fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true}
+	if got := a.try(t, req); got.Error == "" || got.Write.Local != database.RoundCommitted {
+		t.Fatalf("final receipt fault did not produce a partial acknowledgement: %+v", got.Write)
+	}
+	testDefaultStatus(t, a, pa, "off", "pending")
+	testDefaultStatus(t, b, pb, "pending", "off")
+	a, b = restartWriteFixtures(t, a, b, pa, pb)
+	a.ask(t, fixtureRequest{Action: "resume", ID: pa})
+	testDefaultStatus(t, a, pa, "on", "on")
+	oldManifest := a.ask(t, fixtureRequest{Action: "default-stored-round", ID: pa}).Write.ID
+	a.stop()
+	b.ask(t, fixtureRequest{Action: "default-close", ID: pb})
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	a = startPreviewFixture(t, ctx, a.root)
+	for !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] {
+		select {
+		case <-ctx.Done():
+			t.Fatal("paired processes did not reconnect")
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	a.ask(t, fixtureRequest{Action: "default-stale-state", ID: pa, Token: oldManifest})
+	b.ask(t, fixtureRequest{Action: "default-sync", ID: pb})
+	if result := a.try(t, fixtureRequest{Action: "default-queued", ID: pa, Token: oldManifest}); result.Error == "" || result.Notes != 0 {
+		t.Fatal("queued preparation retained consent across close")
+	}
+	testDefaultStatus(t, a, pa, "off", "off")
+	testDefaultStatus(t, b, pb, "off", "off")
+	p = a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	req.Token = p.Confirmation
+	a.ask(t, req)
+	testDefaultStatus(t, b, pb, "on", "on")
+	newManifest := a.ask(t, fixtureRequest{Action: "default-permission", ID: pa}).Write.ID
+	if oldManifest == newManifest || a.ask(t, fixtureRequest{Action: "default-queued", ID: pa, Token: newManifest}).Notes != 1 {
+		t.Fatal("new confirmation did not grant a new preparation")
+	}
+	a.ask(t, fixtureRequest{Action: "unpair", ID: pa})
+	if a.try(t, fixtureRequest{Action: "default-sync", ID: pa}).Error == "" {
+		t.Fatal("revoked pair could still exchange settings")
+	}
+	b.try(t, fixtureRequest{Action: "unpair", ID: pb})
+	pa, pb = connectWriteFixtures(t, ctx, a, b)
+	testDefaultStatus(t, a, pa, "off", "off")
+	testDefaultStatus(t, b, pb, "off", "off")
+	t.Log("recoverable final receipt, offline close, old message, explicit re-enable and re-pair verified")
+}
+
+func testDefaultStatus(t *testing.T, d fixtureDevice, id, local, peer string) {
+	t.Helper()
+	got := d.ask(t, fixtureRequest{Action: "default-sync", ID: id}).DefaultSync
+	for range 10 {
+		if got.Peer != "unknown" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		got = d.ask(t, fixtureRequest{Action: "default-sync", ID: id}).DefaultSync
+	}
+	if got != (DefaultSyncStatus{local, peer}) {
+		t.Fatalf("default status %+v, want %s/%s", got, local, peer)
 	}
 }

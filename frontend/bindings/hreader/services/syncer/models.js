@@ -10,6 +10,41 @@ import { Create as $Create } from "@wailsio/runtime";
 // @ts-ignore: Unused imports
 import * as exchange$0 from "../exchange/models.js";
 
+export class DefaultSyncStatus {
+    /**
+     * Creates a new DefaultSyncStatus instance.
+     * @param {Partial<DefaultSyncStatus>} [$$source = {}] - The source object to create the DefaultSyncStatus.
+     */
+    constructor($$source = {}) {
+        if (!("Local" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Local"] = "";
+        }
+        if (!("Peer" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Peer"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DefaultSyncStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DefaultSyncStatus}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DefaultSyncStatus(/** @type {Partial<DefaultSyncStatus>} */($$parsedSource));
+    }
+}
+
 export class WriteNotice {
     /**
      * Creates a new WriteNotice instance.

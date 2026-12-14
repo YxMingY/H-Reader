@@ -34,6 +34,7 @@ type Preview struct {
 	Diagnostics                 Diagnostics
 	Confirmation                string                       `json:",omitempty"`
 	ChoiceProfiles              []string                     `json:",omitempty"`
+	DefaultSyncAvailable        bool                         `json:",omitempty"`
 	ChoiceDetails               map[string]ChoiceDescription `json:",omitempty"`
 }
 
@@ -238,6 +239,8 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "defaultSync.state":
+		return serveDefaultSync(ctx, network.ChannelFromContext(ctx), data)
 	case "write.stage", "write.status", "write.ready", "write.commit", "write.confirm", "write.recompare":
 		var req roundCommand
 		if json.Unmarshal(data, &req) != nil {
@@ -433,7 +436,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 					}
 					empty := Direction{ByType: map[string]Counts{}}
 					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
-					s.rememberWritePreview(ch, &result, nil, nil, incremental, exchange.Options{})
+					s.rememberWritePreview(ctx, ch, &result, nil, nil, incremental, exchange.Options{})
 					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 				}
 			}
@@ -560,7 +563,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		}
 		if fresh {
 			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
-			s.rememberWritePreview(ch, &result, local, remote, incremental, options)
+			s.rememberWritePreview(ctx, ch, &result, local, remote, incremental, options)
 			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}

@@ -33,7 +33,7 @@ func TestManualSyncUpgradesAnExistingV6Profile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := openTest(t, root, false)
-	if v := scalar(t, s, "PRAGMA user_version"); v != 7 {
+	if v := scalar(t, s, "PRAGMA user_version"); v != 8 {
 		t.Fatalf("upgraded schema version: %d", v)
 	}
 	if n := scalar(t, s, "SELECT count(*) FROM books"); n != 1 {

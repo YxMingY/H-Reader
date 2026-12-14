@@ -70,10 +70,11 @@ type Manager struct {
 	revoke          func(local, peer string) error
 	previewMax      int
 	paired          *pairPrompt
+	connected       func(context.Context, *Channel)
 }
 
-func Start(path string, handler Handler, revoke func(local, peer string) error) (*Manager, error) {
-	return startWithRevocation(path, true, 60*time.Second, handler, revoke)
+func Start(path string, handler Handler, revoke func(local, peer string) error, connected ...func(context.Context, *Channel)) (*Manager, error) {
+	return startWithRevocation(path, true, 60*time.Second, handler, revoke, connected...)
 }
 
 func start(path string, discover bool, timeout time.Duration, handlers ...Handler) (*Manager, error) {
@@ -84,7 +85,7 @@ func start(path string, discover bool, timeout time.Duration, handlers ...Handle
 	return startWithRevocation(path, discover, timeout, handler, nil)
 }
 
-func startWithRevocation(path string, discover bool, timeout time.Duration, handler Handler, revoke func(local, peer string) error) (*Manager, error) {
+func startWithRevocation(path string, discover bool, timeout time.Duration, handler Handler, revoke func(local, peer string) error, connected ...func(context.Context, *Channel)) (*Manager, error) {
 	s, cert, err := load(path)
 	if err != nil {
 		return nil, err
@@ -96,6 +97,9 @@ func startWithRevocation(path string, discover bool, timeout time.Duration, hand
 		online: map[string]*link{}, publicStatus: map[string]string{}, seen: map[string]time.Time{}, nearby: map[string]string{},
 		busy: map[string]bool{}, probes: map[string]time.Time{}, last: map[string]time.Time{}, pairTimeout: timeout,
 		wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), slots: make(chan struct{}, 16),
+	}
+	if len(connected) > 0 {
+		m.connected = connected[0]
 	}
 	m.handler = handler
 	m.revoke = revoke
@@ -237,6 +241,17 @@ func (m *Manager) revokeSync(id string) error {
 		return nil
 	}
 	return m.revoke(m.id, id)
+}
+
+// WithPairedPeer orders offline settings changes against revocation.
+func (m *Manager) WithPairedPeer(id string, fn func(local, generation string) error) error {
+	m.Lock()
+	defer m.Unlock()
+	p, ok := m.cfg.Peers[id]
+	if !ok {
+		return errors.New("设备未配对")
+	}
+	return fn(m.id, p.Generation)
 }
 
 func (m *Manager) Update(id, host string, port int, remove bool) error {

@@ -40,7 +40,7 @@ func TestSyncRelationshipUpgradeAndRestore(t *testing.T) {
 	}
 
 	s := openTest(t, root, false)
-	if scalar(t, s, "PRAGMA user_version") != 7 {
+	if scalar(t, s, "PRAGMA user_version") != 8 {
 		t.Fatal("V3 did not upgrade")
 	}
 	versions, err := Versions("")
@@ -75,10 +75,18 @@ func TestSyncRelationshipUpgradeAndRestore(t *testing.T) {
 	if err != nil || before.Received[original.Device].Continuous != 0 || before.Acknowledged[original.Device].Continuous != 42 {
 		t.Fatal(before, err)
 	}
+	// Reopen a V7 profile with a confirmed relationship through the V8 upgrade.
+	if _, err = s.db.Exec("DROP TABLE sync_defaults; PRAGMA user_version=7;"); err != nil {
+		t.Fatal(err)
+	}
 	if err = Close(); err != nil {
 		t.Fatal(err)
 	}
 	s = openTest(t, root, false)
+	setting, err := ReadSyncDefault(ctx, SyncRoundKey{Local: "local-cert", Peer: "remote-cert", Generation: "existing-pair"})
+	if err != nil || setting != (SyncDefault{}) {
+		t.Fatal(setting, err)
+	}
 	reopened, err := CurrentVersion(ctx)
 	if err != nil || reopened != version {
 		t.Fatal(reopened, err)

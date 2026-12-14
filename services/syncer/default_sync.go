@@ -1,0 +1,127 @@
+package syncer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"hreader/services/database"
+	"hreader/services/network"
+)
+
+const defaultSyncWriteVersion = 2
+
+type DefaultSyncStatus struct {
+	Local, Peer string
+}
+
+var errDefaultSyncUnavailable = errors.New("当前设备连接无法核对默认同步设置")
+
+func defaultSyncCapable(ch *network.Channel) bool {
+	return ch != nil && ch.WriteVersion() >= defaultSyncWriteVersion && ch.PairingGeneration() != ""
+}
+
+func readDefaultSync(ctx context.Context, ch *network.Channel) (database.SyncDefault, error) {
+	var local database.SyncDefault
+	err := ch.WithWriteAuthorization(func() error {
+		var err error
+		local, err = database.ReadSyncDefault(ctx, roundKey(ch, writeRef{}))
+		return err
+	})
+	return local, err
+}
+
+func coordinateDefaultSync(ctx context.Context, ch *network.Channel) (database.SyncDefault, database.SyncDefault, error) {
+	if !defaultSyncCapable(ch) {
+		return database.SyncDefault{}, database.SyncDefault{}, errDefaultSyncUnavailable
+	}
+	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	local, err := readDefaultSync(ctx, ch)
+	if err != nil {
+		return local, database.SyncDefault{}, err
+	}
+	var peer database.SyncDefault
+	if err = ch.Call(ctx, "defaultSync.state", local, &peer); err != nil {
+		return local, peer, err
+	}
+	if peer.LocalClose < 0 || peer.PeerClose < 0 {
+		return local, peer, errDefaultSyncUnavailable
+	}
+	err = ch.WithWriteAuthorization(func() error {
+		var err error
+		local, err = database.CoordinateSyncDefault(ctx, roundKey(ch, writeRef{}), peer.LocalClose, false)
+		return err
+	})
+	return local, peer, err
+}
+
+func serveDefaultSync(ctx context.Context, ch *network.Channel, data json.RawMessage) (database.SyncDefault, error) {
+	var remote, local database.SyncDefault
+	if !defaultSyncCapable(ch) || json.Unmarshal(data, &remote) != nil || remote.LocalClose < 0 {
+		return local, errDefaultSyncUnavailable
+	}
+	err := ch.WithWriteAuthorization(func() error {
+		var err error
+		local, err = database.CoordinateSyncDefault(ctx, roundKey(ch, writeRef{}), remote.LocalClose, false)
+		return err
+	})
+	if err != nil {
+		return database.SyncDefault{}, errDefaultSyncUnavailable
+	}
+	return local, nil
+}
+
+func defaultSyncAgreed(local, peer database.SyncDefault) bool {
+	return local.ConfirmedRound != "" && local.ConfirmedRound == peer.ConfirmedRound &&
+		local.LocalClose == peer.PeerClose && local.PeerClose == peer.LocalClose
+}
+
+func DefaultSyncSetting(local database.SyncDefault) string {
+	if local.ConfirmedRound != "" {
+		return "pending"
+	}
+	return "off"
+}
+
+func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) DefaultSyncStatus {
+	if !defaultSyncCapable(ch) {
+		return DefaultSyncStatus{"off", "unsupported"}
+	}
+	local, peer, err := coordinateDefaultSync(ctx, ch)
+	if err != nil {
+		return DefaultSyncStatus{DefaultSyncSetting(local), "unknown"}
+	}
+	if defaultSyncAgreed(local, peer) {
+		return DefaultSyncStatus{"on", "on"}
+	}
+	return DefaultSyncStatus{DefaultSyncSetting(local), DefaultSyncSetting(peer)}
+}
+
+func (s *Service) CoordinateConnection(ctx context.Context, ch *network.Channel) {
+	_, _, _ = coordinateDefaultSync(ctx, ch)
+}
+
+// defaultSyncPermission fixes the user consent version for an automatic
+// preparation. A later close or re-enable must invalidate the old permission.
+func defaultSyncPermission(ctx context.Context, ch *network.Channel) (string, error) {
+	local, peer, err := coordinateDefaultSync(ctx, ch)
+	if err != nil || !defaultSyncAgreed(local, peer) {
+		return "", errDefaultSyncUnavailable
+	}
+	return local.ConfirmedRound, nil
+}
+
+// The caller must hold the channel's write authorization. Settings mutations
+// and the transition to a new commit are ordered by the same pairing lock.
+func requireDefaultSyncPermission(ctx context.Context, ch *network.Channel, manifest string) error {
+	if !defaultSyncCapable(ch) || manifest == "" {
+		return errDefaultSyncUnavailable
+	}
+	value, err := database.ReadSyncDefault(ctx, roundKey(ch, writeRef{}))
+	if err != nil || value.ConfirmedRound != manifest {
+		return errDefaultSyncUnavailable
+	}
+	return nil
+}

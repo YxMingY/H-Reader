@@ -29,6 +29,7 @@ type writeOffer struct {
 	Groups                                      []string
 	Full                                        bool
 	SourceConfiguration                         map[string]bool
+	DefaultSync                                 *database.SyncDefaultIntent `json:",omitempty"`
 }
 
 type writeRequest struct {
@@ -38,13 +39,14 @@ type writeRequest struct {
 }
 
 type writePreview struct {
-	channel   *network.Channel
-	created   time.Time
-	offer     writeOffer
-	a, b      groups
-	options   exchange.Options
-	allowed   map[string]bool
-	confirmed *writeRequest
+	channel     *network.Channel
+	created     time.Time
+	offer       writeOffer
+	a, b        groups
+	options     exchange.Options
+	allowed     map[string]bool
+	confirmed   *writeRequest
+	defaultSync *database.SyncDefaultIntent
 }
 
 type preparedWrite struct {
@@ -71,7 +73,7 @@ func writeProof(request writeRequest) string {
 	return digest(b)
 }
 
-func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options) {
+func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options) {
 	if ch.WriteVersion() == 0 {
 		return
 	}
@@ -98,6 +100,12 @@ func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, lo
 	for _, conflict := range preview.Remote.KeyConflicts {
 		allowed[choiceID(conflict.ProfileID, aliases)] = true
 	}
+	var intent *database.SyncDefaultIntent
+	if defaultSyncCapable(ch) {
+		if local, peer, err := coordinateDefaultSync(ctx, ch); err == nil && local.LocalClose == peer.PeerClose && local.PeerClose == peer.LocalClose && !defaultSyncAgreed(local, peer) {
+			intent = &database.SyncDefaultIntent{SourceClose: local.LocalClose, TargetClose: local.PeerClose}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writePreviews == nil {
@@ -117,8 +125,9 @@ func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, lo
 		}
 		delete(s.writePreviews, oldest)
 	}
-	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed}
+	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed, defaultSync: intent}
 	preview.Confirmation = id
+	preview.DefaultSyncAvailable = intent != nil
 	preview.ChoiceProfiles = slices.Sorted(maps.Keys(allowed))
 	preview.ChoiceDetails = describeChoices(a, b, aliases, preview.ChoiceProfiles)
 }
@@ -143,7 +152,7 @@ func validateChoices(allowed map[string]bool, selected map[string]exchange.Choic
 	return nil
 }
 
-func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id string, choices map[string]exchange.Choice) (preparedWrite, error) {
+func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id string, choices map[string]exchange.Choice, enableDefault bool) (preparedWrite, error) {
 	if ch.WriteVersion() == 0 {
 		return preparedWrite{}, network.ErrSyncWriteUnavailable
 	}
@@ -157,7 +166,17 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 		return preparedWrite{}, err
 	}
 	request := writeRequest{Offer: preview.offer, Choices: choices}
-	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) {
+	if enableDefault {
+		if preview.defaultSync == nil {
+			return preparedWrite{}, errDefaultSyncUnavailable
+		}
+		local, peer, err := coordinateDefaultSync(ctx, ch)
+		if err != nil || local.LocalClose != preview.defaultSync.SourceClose || peer.LocalClose != preview.defaultSync.TargetClose || local.LocalClose != peer.PeerClose || local.PeerClose != peer.LocalClose {
+			return preparedWrite{}, database.ErrPreviewStale
+		}
+		request.Offer.DefaultSync = preview.defaultSync
+	}
+	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) && preview.confirmed.Offer.DefaultSync == request.Offer.DefaultSync {
 		request = *preview.confirmed
 	} else {
 
@@ -241,6 +260,15 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	reservation := ch.RemoteComparisonContext()
 	if !o.validFor(ch) || reservation == nil {
 		return "", errInvalidConfirmation
+	}
+	if o.DefaultSync != nil {
+		if !defaultSyncCapable(ch) {
+			return "", errDefaultSyncUnavailable
+		}
+		local, err := readDefaultSync(ctx, ch)
+		if err != nil || local.LocalClose != o.DefaultSync.TargetClose || local.PeerClose != o.DefaultSync.SourceClose {
+			return "", database.ErrPreviewStale
+		}
 	}
 	version, err := database.CurrentVersion(ctx)
 	if err != nil {

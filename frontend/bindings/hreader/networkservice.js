@@ -37,10 +37,11 @@ export function Configure(name, port, $public) {
  * @param {string} id
  * @param {string} confirmation
  * @param {{ [_ in string]?: string }} selections
+ * @param {boolean} enableDefault
  * @returns {$CancellablePromise<$models.SyncWriteResponse>}
  */
-export function ConfirmSync(id, confirmation, selections) {
-    return $Call.ByID(870036206, id, confirmation, selections).then(/** @type {($result: any) => any} */(($result) => {
+export function ConfirmSync(id, confirmation, selections, enableDefault) {
+    return $Call.ByID(870036206, id, confirmation, selections, enableDefault).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }
@@ -74,11 +75,29 @@ export function Decide(token, yes) {
 
 /**
  * @param {string} id
+ * @returns {$CancellablePromise<syncer$0.DefaultSyncStatus>}
+ */
+export function DefaultSyncStatus(id) {
+    return $Call.ByID(789434765, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
+ * @param {string} id
+ * @returns {$CancellablePromise<void>}
+ */
+export function DisableDefaultSync(id) {
+    return $Call.ByID(1174803553, id);
+}
+
+/**
+ * @param {string} id
  * @returns {$CancellablePromise<syncer$0.WriteResult>}
  */
 export function PendingSync(id) {
     return $Call.ByID(707746997, id).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType1($result);
+        return $$createType2($result);
     }));
 }
 
@@ -139,4 +158,5 @@ export function Update(id, host, port, remove) {
 
 // Private type creation functions
 const $$createType0 = $models.SyncWriteResponse.createFrom;
-const $$createType1 = syncer$0.WriteResult.createFrom;
+const $$createType1 = syncer$0.DefaultSyncStatus.createFrom;
+const $$createType2 = syncer$0.WriteResult.createFrom;

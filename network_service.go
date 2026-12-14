@@ -38,7 +38,7 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 				_ = app.Event.Emit("sync:committed", change)
 			}
 		})
-		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer)
+		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer, s.sync.CoordinateConnection)
 	}
 	return s
 }
@@ -123,7 +123,7 @@ type SyncWriteResponse struct {
 	Error  string
 }
 
-func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation string, selections map[string]string) (SyncWriteResponse, error) {
+func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation string, selections map[string]string, enableDefault bool) (SyncWriteResponse, error) {
 	if s.err != nil {
 		return SyncWriteResponse{}, s.err
 	}
@@ -135,7 +135,7 @@ func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation strin
 	for profile, selection := range selections {
 		choices[profile] = exchange.Choice(selection)
 	}
-	result, err := s.sync.ConfirmWrite(ctx, ch, confirmation, choices)
+	result, err := s.sync.ConfirmWrite(ctx, ch, confirmation, choices, enableDefault)
 	return syncWriteResponse(result, err), nil
 }
 
@@ -149,6 +149,40 @@ func (s *NetworkService) ResumeSync(ctx context.Context, id string) (SyncWriteRe
 	}
 	result, err := s.sync.ResumeWrite(ctx, ch)
 	return syncWriteResponse(result, err), nil
+}
+
+func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (syncer.DefaultSyncStatus, error) {
+	if s.err != nil {
+		return syncer.DefaultSyncStatus{}, s.err
+	}
+	if ch, err := s.manager.PreviewChannel(id); err == nil {
+		return s.sync.DefaultSyncStatus(ctx, ch), nil
+	}
+	status := syncer.DefaultSyncStatus{Local: "off", Peer: "unknown"}
+	err := s.manager.WithPairedPeer(id, func(local, generation string) error {
+		value, err := database.ReadSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
+		if err == nil {
+			status.Local = syncer.DefaultSyncSetting(value)
+		}
+		return err
+	})
+	return status, err
+}
+
+func (s *NetworkService) DisableDefaultSync(ctx context.Context, id string) error {
+	if s.err != nil {
+		return s.err
+	}
+	if err := s.manager.WithPairedPeer(id, func(local, generation string) error {
+		_, err := database.CoordinateSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation}, 0, true)
+		return err
+	}); err != nil {
+		return err
+	}
+	if ch, err := s.manager.PreviewChannel(id); err == nil {
+		s.sync.CoordinateConnection(ctx, ch)
+	}
+	return nil
 }
 
 func (s *NetworkService) PendingSync(ctx context.Context, id string) (syncer.WriteResult, error) {

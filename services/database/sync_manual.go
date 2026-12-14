@@ -287,7 +287,7 @@ func readSyncSources(ctx context.Context, tx *sql.Tx, upper int64) (map[string]S
 	return sources, rows.Err()
 }
 
-func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundReceipt, settings map[string]string) error {
+func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundReceipt, settings map[string]string, defaults ...SyncDefaultIntent) error {
 	s, err := Current()
 	if err != nil {
 		return err
@@ -353,6 +353,11 @@ func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundRec
 		if _, err = tx.ExecContext(ctx, `UPDATE sync_manual_rounds SET state=?,stage='',peer_receipt=?
 			WHERE local_id=? AND peer_id=? AND scope=? AND id=?`, RoundConfirmed, body, key.Local, key.Peer, key.Scope, key.ID); err != nil {
 			return err
+		}
+		if len(defaults) > 0 {
+			if err := confirmSyncDefault(ctx, tx, key, r.Initiator, defaults[0]); err != nil {
+				return err
+			}
 		}
 		return advanceSyncBatch(tx, key.Local, key.Peer, key.Scope, "received", key.ID, key.Manifest, "acknowledged")
 	})
