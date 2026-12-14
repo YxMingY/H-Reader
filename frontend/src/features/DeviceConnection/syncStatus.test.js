@@ -10,9 +10,18 @@ async function mount(t, name, api) {
   const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
     .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
     .replace(/import (\{[^}]+\}) from '.\/devices'/, 'const $1 = globalThis.testDevices')
+    .replace("import SyncPreview from './SyncPreview.vue'", 'const SyncPreview = { render: () => null }')
+    .replace("import { Events } from '@wailsio/runtime'", 'const Events = globalThis.testDevices.events')
   const state = shallowRef({ name: 'A', peers: { b: { Name: 'B' } }, online: { b: true } })
   const syncDevice = ref('')
-  globalThis.testDevices = { api, state, syncDevice, error: ref('') }
+  const listeners = new Map()
+  const events = { On(name, listener) {
+    listeners.set(name, listener)
+    return () => listeners.delete(name)
+  } }
+  const notice = ref('')
+  const show = text => { notice.value = text }
+  globalThis.testDevices = { api, state, syncDevice, error: ref(''), events, notice, show, poll: async () => {} }
   const component = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
   delete globalThis.testDevices
   const node = (text = '') => ({ text, children: [], focus() {}, addEventListener() {} })
@@ -38,7 +47,8 @@ async function mount(t, name, api) {
   app.mount(body)
   const all = el => [el, ...el.children.flatMap(all)]
   return { state, syncDevice, click: text => all(body).find(el => el.text === text).onClick(),
-    text: () => all(body).map(el => el.text).join('') }
+    text: () => all(body).map(el => el.text).join(''),
+    emit: (name, data) => listeners.get(name)({ data }) }
 }
 
 test('状态读取失败时保留确认结果，重查只读取待处理项', async t => {
@@ -76,4 +86,18 @@ test('管理面板复用状态，预览期间暂停查询，关闭后重新读�
     await nextTick()
     assert.equal(reads, expected)
   }
+})
+
+test('自动同步提示区分确认完成、部分完成和待处理状态未知', async t => {
+  const view = await mount(t, 'PairDialog.vue', {})
+  view.emit('sync:auto-result', { Peer: 'b', Pending: 0, PendingUnknown: true })
+  await nextTick()
+  assert.match(view.text(), /与 B 的同步已确认，待处理状态暂时未知/)
+  assert.doesNotMatch(view.text(), /完成同步/)
+  view.emit('sync:auto-result', { Peer: 'b', Pending: 1 })
+  await nextTick()
+  assert.match(view.text(), /与 B 的同步部分完成，1 项配置待处理/)
+  view.emit('sync:auto-result', { Peer: 'b', Pending: 0 })
+  await nextTick()
+  assert.match(view.text(), /已与 B 完成同步/)
 })
