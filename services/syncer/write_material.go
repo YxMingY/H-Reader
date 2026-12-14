@@ -144,15 +144,36 @@ func checkWriteAsset(dir, hash string, size int64) bool {
 
 func (s *Service) serveAsset(ctx context.Context, ch *network.Channel, req assetBlock) ([]byte, error) {
 	p, err := s.findPrepared(ch, req.Ref)
-	if err != nil {
-		return nil, err
+	allowed := p.outgoingAssets
+	expected := ""
+	if err == nil {
+		expected = p.expectedVersion()
+	} else {
+		// A restarted participant can still serve verified content named in
+		// its original durable stage, even if it already applied its plan.
+		r, err := database.LookupSyncRound(ctx, roundKey(ch, req.Ref))
+		if err != nil || r.State != database.RoundPrepared && r.State != database.RoundCommitted {
+			return nil, errInvalidConfirmation
+		}
+		d, err := readDiskWrite(r)
+		if err != nil {
+			return nil, err
+		}
+		allowed = d.OutgoingAssets
 	}
-	total, exists := p.outgoingAssets[req.Hash]
+	total, exists := allowed[req.Hash]
 	if !exists || !validDigest(req.Hash, 32) || req.Offset < 0 || req.Offset >= total ||
 		req.Count < 1 || req.Count > assetBlockBytes || int64(req.Count) > total-req.Offset {
 		return nil, errWriteAsset
 	}
-	dir, _, err := database.ReadSyncFiles(ctx, p.expectedVersion())
+	if expected == "" {
+		v, err := database.CurrentVersion(ctx)
+		if err != nil {
+			return nil, err
+		}
+		expected = v.String()
+	}
+	dir, _, err := database.ReadSyncFiles(ctx, expected)
 	if err != nil {
 		return nil, err
 	}

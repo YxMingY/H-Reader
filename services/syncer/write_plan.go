@@ -150,7 +150,7 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 		return preparedWrite{}, err
 	}
 	request := writeRequest{Offer: preview.offer, Choices: choices}
-	p, err := makeWritePlan(ch, request, preview.a, preview.b, preview.options, false)
+	p, err := makeWritePlan(ctx, ch, request, preview.a, preview.b, preview.options, false)
 	if err != nil {
 		return preparedWrite{}, err
 	}
@@ -257,7 +257,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 		return "", err
 	}
 	options.OtherSettings = o.SourceConfiguration
-	p, err := makeWritePlan(ch, request, local, remote, options, true)
+	p, err := makeWritePlan(ctx, ch, request, local, remote, options, true)
 	if err != nil {
 		return "", err
 	}
@@ -267,7 +267,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	return p.manifest, s.rememberPrepared(p)
 }
 
-func makeWritePlan(ch *network.Channel, request writeRequest, local, remote groups, options exchange.Options, reverse bool) (preparedWrite, error) {
+func makeWritePlan(ctx context.Context, ch *network.Channel, request writeRequest, local, remote groups, options exchange.Options, reverse bool) (preparedWrite, error) {
 	a, have, err := local.unpack()
 	if err != nil || validateWriteRecords(a, have) != nil {
 		return preparedWrite{}, errInvalidWriteRecords
@@ -275,6 +275,13 @@ func makeWritePlan(ch *network.Channel, request writeRequest, local, remote grou
 	b, incoming, err := remote.unpack()
 	if err != nil || validateWriteRecords(b, incoming) != nil {
 		return preparedWrite{}, errInvalidWriteRecords
+	}
+	expected := request.Offer.SourceVersion
+	if reverse {
+		expected = request.Offer.TargetVersion
+	}
+	if err := database.VerifySyncOrigins(ctx, expected, stateVersions(b)); err != nil {
+		return preparedWrite{}, err
 	}
 	first, second := a, b
 	if reverse {
@@ -410,4 +417,20 @@ func directionalChoices(chosen map[string]exchange.Choice, aliases map[string]st
 		}
 	}
 	return out
+}
+
+func stateVersions(state exchange.State) []database.Change {
+	versions := make([]database.Change, 0, len(state.Records))
+	for _, r := range state.Records {
+		versions = append(versions, r.Version)
+	}
+	for _, h := range state.Chats {
+		for _, m := range h.Messages {
+			versions = append(versions, m.Version)
+		}
+		for _, r := range h.Rollbacks {
+			versions = append(versions, r.Version)
+		}
+	}
+	return versions
 }

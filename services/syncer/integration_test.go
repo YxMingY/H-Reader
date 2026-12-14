@@ -48,6 +48,7 @@ type fixtureRequest struct {
 	Port              int
 	Local, Peer       fixtureClocks
 	Choices           map[string]exchange.Choice
+	Signal            string
 }
 
 type fixtureResponse struct {
@@ -58,6 +59,8 @@ type fixtureResponse struct {
 	LocalPlanSize     int
 	AttachmentBytes   int64
 	CredentialMatches bool
+	Write             WriteResult
+	Notes             int
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -71,15 +74,19 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	defer database.Close()
 	svc := New()
 	identityPath := filepath.Join(root, "identity.json")
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatal(err)
-	}
-	identity, err := json.Marshal(map[string]any{"Key": key, "Name": "QA fixture reader", "Port": 0, "Peers": map[string]any{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(identityPath, identity, 0600); err != nil {
+	if _, err := os.Stat(identityPath); os.IsNotExist(err) {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			t.Fatal(err)
+		}
+		identity, err := json.Marshal(map[string]any{"Key": key, "Name": "QA fixture reader", "Port": 0, "Peers": map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(identityPath, identity, 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	handler := svc.Handle
@@ -99,6 +106,48 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 				}
 			}
 			return svc.Handle(ctx, secret, method, raw)
+		}
+	}
+	if signal := os.Getenv("HREADER_SYNC_QA_LOST_COMMIT"); signal != "" {
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			value, err := next(ctx, secret, method, raw)
+			if err == nil && method == "write.commit" {
+				f, openErr := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+				if openErr == nil {
+					_ = f.Close()
+					return nil, errors.New("synthetic lost commit receipt")
+				}
+			}
+			return value, err
+		}
+	}
+	if fault := os.Getenv("HREADER_SYNC_QA_ASSET_FAULT"); fault != "" {
+		kind, signal, _ := strings.Cut(fault, "|")
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			if method == "write.asset" {
+				f, err := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+				if err == nil {
+					_ = f.Close()
+					if kind == "cancel" {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					value, err := next(ctx, secret, method, raw)
+					if err != nil {
+						return nil, err
+					}
+					bytes, _ := value.([]byte)
+					if kind == "truncate" {
+						bytes = bytes[:len(bytes)-1]
+					} else if len(bytes) > 0 {
+						bytes[0] ^= 0xff
+					}
+					return bytes, nil
+				}
+			}
+			return next(ctx, secret, method, raw)
 		}
 	}
 	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer)
@@ -146,6 +195,93 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			return err
 		}
 		res.Preview, err = svc.Preview(ctx, ch)
+		return err
+	case "confirm", "confirm-cancel", "resume":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		if req.Action == "confirm-cancel" {
+			pauseContext, stop := context.WithCancel(ctx)
+			defer stop()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if waitFixtureFile(pauseContext, req.Signal) == nil {
+					stop()
+				}
+			}()
+			res.Write, err = svc.ConfirmWrite(pauseContext, ch, req.Token, req.Choices)
+			stop()
+			<-done
+		} else if req.Action == "confirm" {
+			res.Write, err = svc.ConfirmWrite(ctx, ch, req.Token, req.Choices)
+		} else {
+			res.Write, err = svc.ResumeWrite(ctx, ch)
+		}
+		return err
+	case "replay-commit":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		pair := roundKey(ch, writeRef{})
+		var id, manifest string
+		if err := db.QueryRow("SELECT id,manifest FROM sync_manual_rounds WHERE local_id=? AND peer_id=? AND state='confirmed' ORDER BY rowid DESC LIMIT 1", pair.Local, pair.Peer).Scan(&id, &manifest); err != nil {
+			return err
+		}
+		ref := writeRef{id, manifest}
+		round, err := database.LookupSyncRound(ctx, roundKey(ch, ref))
+		if err != nil {
+			return err
+		}
+		if req.Token == "corrupt" {
+			ref.Manifest = strings.Repeat("f", 64)
+		}
+		release, err := ch.BeginComparison(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		status, err := callWriteRound(ctx, ch, "write.commit", roundCommand{Ref: ref, Receipt: round.Receipt})
+		res.Write = WriteResult{ID: status.Ref.ID, Peer: status.State}
+		return err
+	case "notes":
+		return db.QueryRow("SELECT count(*) FROM notes WHERE book_hash=?", peerTestBook).Scan(&res.Notes)
+	case "fill-to":
+		for {
+			v, err := database.CurrentVersion(ctx)
+			if err != nil {
+				return err
+			}
+			if v.Sequence == int64(req.Port) {
+				return nil
+			}
+			if v.Sequence > int64(req.Port) {
+				return errors.New("fixture exceeded fixed sequence")
+			}
+			if err := database.ChangeRecord(database.Notes, peerTestBook, "baseline-fill", func([]byte) (any, error) {
+				return map[string]string{"text": fmt.Sprint(v.Sequence)}, nil
+			}); err != nil {
+				return err
+			}
+		}
+	case "late-note":
+		return database.ChangeRecord(database.Notes, peerTestBook, req.Token, func([]byte) (any, error) {
+			return map[string]string{"text": "note changed after first device committed"}, nil
+		})
+	case "confirmed-local-sequence":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		v, err := database.CurrentVersion(ctx)
+		if err != nil {
+			return err
+		}
+		local, peer := ch.PeerIdentities()
+		b, err := database.ReadSyncBaseline(ctx, local, peer, database.FullSyncScope, v)
+		res.Notes = int(b.LocalSeq)
 		return err
 	case "prepare", "prepare-material", "stale-before-commit":
 		ch, err := manager.PreviewChannel(req.ID)
@@ -225,8 +361,12 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "uncache":
 		svc.InvalidateAll()
 		return nil
-	case "save-api":
-		profile := config.APIProfile{ID: "qa", Provider: "openai", BaseURL: "https://example.test/v1", APIKey: req.Token}
+	case "save-api", "move-api":
+		url := "https://example.test/v1"
+		if req.Action == "move-api" {
+			url = "https://different.example.test/v1"
+		}
+		profile := config.APIProfile{ID: "qa", Provider: "openai", BaseURL: url, APIKey: req.Token}
 		data, err := json.Marshal(config.APISettings{Version: 2, Profiles: []config.APIProfile{profile}})
 		if err != nil {
 			return err
@@ -238,6 +378,17 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			path := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json")
 			return os.WriteFile(path, data, 0600)
 		})
+	case "has-selected-api":
+		data, err := os.ReadFile(filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json"))
+		if err != nil {
+			return err
+		}
+		var settings config.APISettings
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return err
+		}
+		res.CredentialMatches = len(settings.Profiles) == 1 && settings.Profiles[0].APIKey == req.Token
+		return nil
 	case "damage-image":
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte{0xff, 0xd8, 0xff, 0xd9}))
 		dir := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data")
@@ -311,6 +462,8 @@ func waitFixtureFile(ctx context.Context, path string) error {
 type fixtureDevice struct {
 	stdin io.WriteCloser
 	out   *bufio.Reader
+	stop  func()
+	root  string
 }
 
 func startPreviewFixture(t *testing.T, ctx context.Context, root string, env ...string) fixtureDevice {
@@ -329,13 +482,19 @@ func startPreviewFixture(t *testing.T, ctx context.Context, root string, env ...
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
 		_ = in.Close()
 		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
 			t.Error(err)
 		}
-	})
-	return fixtureDevice{stdin: in, out: bufio.NewReader(out)}
+	}
+	t.Cleanup(stop)
+	return fixtureDevice{stdin: in, out: bufio.NewReader(out), root: root, stop: stop}
 }
 
 func (d fixtureDevice) ask(t *testing.T, action fixtureRequest) fixtureResponse {
@@ -430,40 +589,18 @@ func pairedPreviewFixtures(t *testing.T, sharedImage bool, peerEnv ...string) (a
 	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
 	t.Cleanup(stop)
 	a, b = startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot, peerEnv...)
-	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
-	a.ask(t, fixtureRequest{Action: "connect", Port: port})
-	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
-		t.Helper()
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			status := d.ask(t, fixtureRequest{Action: "status"}).Status
-			if match(status) {
-				return status
-			}
-			select {
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case <-tick.C:
-			}
-		}
-	}
-	pending := func(s fixtureStatus) bool { return s.Pending != nil }
-	onA, onB := waitStatus(a, pending).Pending, waitStatus(b, pending).Pending
-	a.ask(t, fixtureRequest{Action: "decide", Token: onA.Token})
-	b.ask(t, fixtureRequest{Action: "decide", Token: onB.Token})
-	waitStatus(a, func(s fixtureStatus) bool { return s.Online[onA.ID] })
-	waitStatus(b, func(s fixtureStatus) bool { return s.Online[onB.ID] })
+	peerA, peerB = connectWriteFixtures(t, ctx, a, b)
+
 	ac := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
 	bc := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
 	if len(ac.Sources) == 0 || !reflect.DeepEqual(ac.Sources, bc.Sources) {
 		t.Fatal("backup did not preserve the same source checkpoints")
 	}
 	seed = func() {
-		a.ask(t, fixtureRequest{Action: "seed", Token: onB.ID, ID: onA.ID, Local: ac, Peer: bc})
-		b.ask(t, fixtureRequest{Action: "seed", Token: onA.ID, ID: onB.ID, Local: bc, Peer: ac})
+		a.ask(t, fixtureRequest{Action: "seed", Token: peerB, ID: peerA, Local: ac, Peer: bc})
+		b.ask(t, fixtureRequest{Action: "seed", Token: peerA, ID: peerB, Local: bc, Peer: ac})
 	}
-	return a, b, onA.ID, onB.ID, seed
+	return a, b, peerA, peerB, seed
 }
 
 func TestPreviewTwoProcessesWithConfirmedAndMissingBaseline(t *testing.T) {
@@ -683,5 +820,286 @@ func TestWriteCredentialsAreSelectedAfterPreview(t *testing.T) {
 	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-rotated"})
 	if got := a.try(t, req).Error; got != database.ErrPreviewStale.Error() {
 		t.Fatalf("changed peer credential did not expire the old choice: %q", got)
+	}
+}
+
+func TestWriteEstablishesRealBaseline(t *testing.T) {
+	for _, firstDiffers := range []bool{false, true} {
+		t.Run(fmt.Sprint(firstDiffers), func(t *testing.T) {
+			a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false)
+			if firstDiffers {
+				a.ask(t, fixtureRequest{Action: "edit"})
+			}
+			start := time.Now()
+			preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+			first := a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+			if first.Write.Local != database.RoundConfirmed || first.Write.Peer != database.RoundConfirmed {
+				t.Fatalf("first commit: %+v", first.Write)
+			}
+			quiet := b.ask(t, fixtureRequest{Action: "preview", ID: peerB}).Preview
+			if d := quiet.Diagnostics; d.Mode != "增量核对" || d.BodyRecords != 0 || d.LocalMetrics.Snapshots != 0 || d.RemoteMetrics.Snapshots != 0 {
+				t.Fatalf("real confirmed baseline did not produce an empty increment: %+v", d)
+			}
+			t.Logf("first round took %s; preview sent=%d received=%d bodies=%d; empty sent=%d received=%d",
+				time.Since(start), preview.Diagnostics.SentBytes, preview.Diagnostics.ReceivedBytes, preview.Diagnostics.BodyRecords,
+				quiet.Diagnostics.SentBytes, quiet.Diagnostics.ReceivedBytes)
+			if !firstDiffers {
+				a.ask(t, fixtureRequest{Action: "edit"})
+				one := b.ask(t, fixtureRequest{Action: "preview", ID: peerB}).Preview
+				if one.Diagnostics.Mode != "增量核对" || one.Diagnostics.BodyRecords != 1 || one.Local.ByType["notes"].Added != 1 {
+					t.Fatalf("single changed note was not the only body: %+v", one)
+				}
+				b.ask(t, fixtureRequest{Action: "confirm", ID: peerB, Token: one.Confirmation})
+			}
+			for _, d := range []fixtureDevice{a, b} {
+				if got := d.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
+					t.Fatalf("device has %d notes, want 2", got)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteResumesAfterLostCommitReceiptAndRestart(t *testing.T) {
+	signal := filepath.Join(t.TempDir(), "first-commit")
+	a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_COMMIT="+signal)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	first := a.try(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+	if first.Error == "" || first.Write.Local != database.RoundPrepared || first.Write.Peer != "" {
+		t.Fatalf("lost receipt did not leave an observable partial round: %+v", first)
+	}
+	if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
+		t.Fatalf("responder did not commit before simulated receipt loss: %d", got)
+	}
+	a.stop()
+	b.stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	a = startPreviewFixture(t, ctx, a.root)
+	b = startPreviewFixture(t, ctx, b.root)
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	for !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerA] || !b.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerB] {
+		select {
+		case <-ctx.Done():
+			t.Fatal("paired processes did not reconnect")
+		case <-tick.C:
+		}
+	}
+	resume := a.ask(t, fixtureRequest{Action: "resume", ID: peerA}).Write
+	if resume != (WriteResult{ID: first.Write.ID, Local: database.RoundConfirmed, Peer: database.RoundConfirmed}) {
+		t.Fatalf("recovery did not complete the original batch: %+v", resume)
+	}
+	quiet := b.ask(t, fixtureRequest{Action: "preview", ID: peerB}).Preview
+	if quiet.Diagnostics.Mode != "增量核对" || quiet.Diagnostics.BodyRecords != 0 || quiet.Diagnostics.LocalMetrics.Snapshots != 0 {
+		t.Fatalf("recovery did not publish the common baseline: %+v", quiet)
+	}
+}
+
+func TestWriteCommittedUpperDoesNotAcknowledgeNextWrite(t *testing.T) {
+	for _, id := range []string{"independent", "baseline-fill"} {
+		t.Run(id, func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "first-commit")
+			a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_COMMIT="+signal)
+			b.ask(t, fixtureRequest{Action: "fill-to", Port: 100})
+			preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+			first := a.try(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+			if first.Error == "" || first.Write.Local != database.RoundPrepared {
+				t.Fatalf("did not interrupt an original prepared round: %+v", first)
+			}
+			b.ask(t, fixtureRequest{Action: "late-note", Token: id})
+			if got := b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Sequence; got != 101 {
+				t.Fatalf("new write landed at %d, want 101", got)
+			}
+			a.ask(t, fixtureRequest{Action: "resume", ID: peerA})
+			if confirmed := b.ask(t, fixtureRequest{Action: "confirmed-local-sequence", ID: peerB}).Notes; confirmed != 100 {
+				t.Fatalf("original round acknowledged %d, want 100", confirmed)
+			}
+			next := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+			want := Counts{Added: 1}
+			if id == "baseline-fill" {
+				want = Counts{Updated: 1}
+			}
+			if next.Diagnostics.Mode != "增量核对" || next.Diagnostics.BodyRecords != 1 || next.Local.ByType["notes"] != want {
+				t.Fatalf("next round missed the write outside the original upper bound: %+v", next)
+			}
+			a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: next.Confirmation})
+		})
+	}
+}
+
+func TestWritePartialStaleRequiresAnotherConfirmation(t *testing.T) {
+	signal := filepath.Join(t.TempDir(), "first-commit")
+	a, b, peerA, _, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_COMMIT="+signal)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if first := a.try(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation}); first.Error == "" {
+		t.Fatal("did not lose the receipt")
+	}
+	a.ask(t, fixtureRequest{Action: "late-note", Token: "new-before-resume"})
+	res := a.try(t, fixtureRequest{Action: "resume", ID: peerA})
+	if res.Error != database.ErrPreviewStale.Error() || res.Write.Peer != database.RoundCommitted {
+		t.Fatalf("stale pending direction was applied or committed peer evidence was lost: %+v", res)
+	}
+	next := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if next.Remote.ByType["notes"].Added != 1 {
+		t.Fatalf("re-comparison missed the remaining note: %+v", next)
+	}
+	if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
+		t.Fatalf("the peer's original commit changed during re-comparison: %d", got)
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: next.Confirmation})
+}
+
+func TestWriteAssetFaultsLeaveTheOriginalLinkReusable(t *testing.T) {
+	for _, fault := range []string{"truncate", "hash", "cancel"} {
+		t.Run(fault, func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "asset-request")
+			a, b, peer, _, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_ASSET_FAULT="+fault+"|"+signal)
+			b.ask(t, fixtureRequest{Action: "reuse"})
+			beforeA := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
+			beforeB := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
+			preview := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
+			action := "confirm"
+			if fault == "cancel" {
+				action = "confirm-cancel"
+			}
+			failed := a.try(t, fixtureRequest{Action: action, ID: peer, Token: preview.Confirmation, Signal: signal})
+			if failed.Error == "" || !reflect.DeepEqual(beforeA, a.ask(t, fixtureRequest{Action: "clock"}).Clocks) ||
+				!reflect.DeepEqual(beforeB, b.ask(t, fixtureRequest{Action: "clock"}).Clocks) {
+				t.Fatalf("fault changed business data or confirmed a position: %+v", failed)
+			}
+			fixed := a.ask(t, fixtureRequest{Action: "confirm", ID: peer, Token: preview.Confirmation})
+			if fixed.Write.Local != database.RoundConfirmed || fixed.Write.Peer != database.RoundConfirmed || fixed.Write.AttachmentBytes != 4 {
+				t.Fatalf("original confirmation did not recover on the paired link: %+v", fixed.Write)
+			}
+		})
+	}
+}
+
+func TestWriteCredentialChoicesAndCommonVersionBothDirections(t *testing.T) {
+	a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-local"})
+	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-other"})
+	first := b.ask(t, fixtureRequest{Action: "preview", ID: peerB}).Preview
+	b.ask(t, fixtureRequest{Action: "confirm", ID: peerB, Token: first.Confirmation, Choices: map[string]exchange.Choice{"qa": exchange.Local}})
+	for _, d := range []fixtureDevice{a, b} {
+		if !d.ask(t, fixtureRequest{Action: "has-selected-api", Token: "qa-key-other"}).CredentialMatches {
+			t.Fatal("responder-facing local choice did not propagate to both sides")
+		}
+	}
+	a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-one-device"})
+	one := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if len(one.Local.KeyConflicts)+len(one.Remote.KeyConflicts) != 0 {
+		t.Fatal("common version did not resolve a single device's change")
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: one.Confirmation})
+	if !b.ask(t, fixtureRequest{Action: "has-selected-api", Token: "qa-one-device"}).CredentialMatches {
+		t.Fatal("one-sided credential change was not propagated")
+	}
+	a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-new-local"})
+	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-new-remote"})
+	both := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	if len(both.Local.KeyConflicts) != 1 || len(both.Remote.KeyConflicts) != 1 {
+		t.Fatal("concurrent credential changes did not need a choice")
+	}
+	b.ask(t, fixtureRequest{Action: "move-api", Token: "qa-new-remote"})
+	if got := a.try(t, fixtureRequest{Action: "confirm", ID: peerA, Token: both.Confirmation, Choices: map[string]exchange.Choice{"qa": exchange.Other}}).Error; got != database.ErrPreviewStale.Error() {
+		t.Fatalf("endpoint change did not invalidate the former choice: %q", got)
+	}
+	both = a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: both.Confirmation, Choices: map[string]exchange.Choice{"qa": exchange.Other}})
+	for _, d := range []fixtureDevice{a, b} {
+		if !d.ask(t, fixtureRequest{Action: "has-selected-api", Token: "qa-new-remote"}).CredentialMatches {
+			t.Fatal("initiator-facing remote choice did not propagate to both sides")
+		}
+	}
+}
+
+func connectWriteFixtures(t *testing.T, ctx context.Context, a, b fixtureDevice) (string, string) {
+	t.Helper()
+	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
+	a.ask(t, fixtureRequest{Action: "connect", Port: port})
+	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
+		t.Helper()
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			status := d.ask(t, fixtureRequest{Action: "status"}).Status
+			if match(status) {
+				return status
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-tick.C:
+			}
+		}
+	}
+	pending := func(s fixtureStatus) bool { return s.Pending != nil }
+	onA, onB := waitStatus(a, pending).Pending, waitStatus(b, pending).Pending
+	a.ask(t, fixtureRequest{Action: "decide", Token: onA.Token})
+	b.ask(t, fixtureRequest{Action: "decide", Token: onB.Token})
+	waitStatus(a, func(s fixtureStatus) bool { return s.Online[onA.ID] })
+	waitStatus(b, func(s fixtureStatus) bool { return s.Online[onB.ID] })
+	return onA.ID, onB.ID
+}
+
+func TestWriteReplayRejectsDifferentManifestAndKeepsVersions(t *testing.T) {
+	a, b, peerA, _, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+	beforeA := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	beforeB := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	if got := a.try(t, fixtureRequest{Action: "replay-commit", ID: peerA, Token: "corrupt"}).Error; got != database.ErrSyncRoundConflict.Error() {
+		t.Fatalf("different manifest was accepted: %q", got)
+	}
+	for range 2 {
+		response := a.ask(t, fixtureRequest{Action: "replay-commit", ID: peerA})
+		if response.Write.Peer != database.RoundConfirmed || response.Write.ID != preview.Confirmation {
+			t.Fatalf("could not replay the persisted receipt: %+v", response)
+		}
+	}
+	if !reflect.DeepEqual(beforeA, a.ask(t, fixtureRequest{Action: "clock"}).Clocks) ||
+		!reflect.DeepEqual(beforeB, b.ask(t, fixtureRequest{Action: "clock"}).Clocks) {
+		t.Fatal("replay reapplied the batch")
+	}
+}
+
+func TestWriteThreePairedPeersPreserveOriginalOperation(t *testing.T) {
+	a, b, peerA, _, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+	own := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	source := own.Sources[own.Version.Device]
+	root := t.TempDir()
+	if err := database.Open(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(stop)
+	c := startPreviewFixture(t, ctx, root)
+	_, peerCB := connectWriteFixtures(t, ctx, b, c)
+	preview = c.ask(t, fixtureRequest{Action: "preview", ID: peerCB}).Preview
+	c.ask(t, fixtureRequest{Action: "confirm", ID: peerCB, Token: preview.Confirmation})
+	forwarded := c.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	if !reflect.DeepEqual(forwarded.Sources[own.Version.Device], source) {
+		t.Fatalf("forwarding lost the original operation or source position: %+v", forwarded.Sources[own.Version.Device])
+	}
+	peerCA, _ := connectWriteFixtures(t, ctx, c, a)
+	direct := c.ask(t, fixtureRequest{Action: "preview", ID: peerCA}).Preview
+	if direct.Local.ByType["notes"] != (Counts{}) || direct.Remote.ByType["notes"] != (Counts{}) {
+		t.Fatalf("direct connection reapplied a forwarded note: %+v", direct)
+	}
+	c.ask(t, fixtureRequest{Action: "confirm", ID: peerCA, Token: direct.Confirmation})
+	if checked := c.ask(t, fixtureRequest{Action: "clock"}).Clocks; checked.Version != forwarded.Version ||
+		!reflect.DeepEqual(checked.Sources[own.Version.Device], source) {
+		t.Fatal("direct confirmation changed the previously forwarded record")
 	}
 }

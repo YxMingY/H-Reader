@@ -102,6 +102,10 @@ func SelectSyncChanges(ctx context.Context, local, peer, scope string, upper Ver
 			return SyncSelection{}, err
 		}
 		cursor := baseline.Acknowledged[change.Device]
+		if coversSyncPosition(baseline.Received[change.Device], change.OriginSeq) ||
+			change.Sequence <= baseline.LocalSeq && observedSyncPosition(cursor, change.OriginSeq) {
+			continue
+		}
 		if change.OriginSeq > cursor.Continuous {
 			if change.OriginSeq != next[change.Device]+1 {
 				return SyncSelection{}, ErrSyncOriginGap
@@ -121,7 +125,7 @@ func SelectSyncChanges(ctx context.Context, local, peer, scope string, upper Ver
 	}
 	for source, cursor := range baseline.Acknowledged {
 		for _, gap := range cursor.Gaps {
-			if gap.Reason != "configuration" && next[source] < gap.Through {
+			if gap.Reason != "configuration" && gap.Reason != "observed" && next[source] < gap.Through {
 				return SyncSelection{}, ErrSyncOriginGap
 			}
 		}
@@ -136,6 +140,22 @@ func pendingConfiguration(cursor SyncCursor, index int64) bool {
 		}
 		if gap.Through >= index {
 			return gap.Reason == "configuration"
+		}
+	}
+	return false
+}
+
+func coversSyncPosition(cursor SyncCursor, sequence int64) bool {
+	return sequence <= cursor.Continuous || observedSyncPosition(cursor, sequence)
+}
+
+func observedSyncPosition(cursor SyncCursor, sequence int64) bool {
+	for _, gap := range cursor.Gaps {
+		if gap.From > sequence {
+			break
+		}
+		if sequence <= gap.Through && gap.Reason == "observed" {
+			return true
 		}
 	}
 	return false

@@ -61,22 +61,32 @@ func readProfileVersion(ctx context.Context, s *Store, conn querier) (Version, m
 		return Version{}, nil, nil, err
 	}
 	files := map[string][]byte{}
-	hash := hmac.New(sha256.New, secret)
 	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), name))
 		if os.IsNotExist(err) {
-			_, _ = hash.Write([]byte(name + "\x00missing\x00"))
 			continue
 		}
 		if err != nil {
 			return Version{}, nil, nil, err
 		}
 		files[name] = data
+	}
+	version.Config = configVersion(files, secret)
+	return version, files, secret, nil
+}
+
+func configVersion(files map[string][]byte, secret []byte) string {
+	hash := hmac.New(sha256.New, secret)
+	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
+		data, ok := files[name]
+		if !ok {
+			_, _ = hash.Write([]byte(name + "\x00missing\x00"))
+			continue
+		}
 		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
 		_, _ = hash.Write(data)
 	}
-	version.Config = hex.EncodeToString(hash.Sum(nil))
-	return version, files, secret, nil
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // SnapshotTo populates an empty file. nil hashes means the entire profile.

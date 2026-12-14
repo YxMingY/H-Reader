@@ -95,24 +95,23 @@ func recoverImport(db querier, dir string) error {
 // CommitImport holds the profile's sole writer through the stale check,
 // database changes, JSON publication and journal cleanup.
 func CommitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
-	return commitImport(snap, files, apply, false)
+	return commitImport(context.Background(), snap, "", files, apply, false)
 }
 
 // CommitRestore invalidates synchronization metadata in the same transaction
 // that publishes restored business data. Restore never imports peer metadata.
 func CommitRestore(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
-	return commitImport(snap, files, apply, true)
+	return commitImport(context.Background(), snap, "", files, apply, true)
 }
 
-func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error, restore bool) error {
+func commitImport(ctx context.Context, snap Snapshot, expected string, files map[string][]byte, apply func(*sql.Tx) error, restore bool) error {
 	s, err := Current()
 	if err != nil {
 		return err
 	}
-	if snap.Dir != s.dir {
+	if expected == "" && snap.Dir != s.dir {
 		return ErrPreviewStale
 	}
-	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -129,13 +128,24 @@ func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) er
 		return err
 	}
 	defer tx.Rollback()
-	var seq int64
-	var device string
-	if err = tx.QueryRow("SELECT id,(SELECT coalesce(max(seq),0) FROM change_log) FROM devices WHERE local=1").Scan(&device, &seq); err != nil {
-		return err
-	}
-	if seq != snap.Sequence || device != snap.Device {
-		return ErrPreviewStale
+	if expected != "" {
+		version, actual, _, err := readProfileVersion(ctx, s, tx)
+		if err != nil {
+			return err
+		}
+		if expected != version.String() {
+			return ErrPreviewStale
+		}
+		snap.Files = actual
+	} else {
+		var seq int64
+		var device string
+		if err = tx.QueryRow("SELECT id,(SELECT coalesce(max(seq),0) FROM change_log) FROM devices WHERE local=1").Scan(&device, &seq); err != nil {
+			return err
+		}
+		if seq != snap.Sequence || device != snap.Device {
+			return ErrPreviewStale
+		}
 	}
 	j := journal{Token: uuid.NewString(), Previous: map[string][]byte{}}
 	for name := range files {
@@ -190,16 +200,10 @@ func commitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) er
 // CommitSyncPlan verifies the exact business and configuration version in the
 // same local writer transaction as the plan. Batch receipts belong in apply.
 func CommitSyncPlan(ctx context.Context, expected string, apply func(*sql.Tx) error) error {
-	return run(func(store *Store, tx *sql.Tx) error {
-		version, _, _, err := readProfileVersion(ctx, store, tx)
-		if err != nil {
-			return err
-		}
-		if expected != version.String() {
-			return ErrPreviewStale
-		}
-		return applyPlan(tx, apply)
-	})
+	if expected == "" {
+		return ErrPreviewStale
+	}
+	return commitImport(ctx, Snapshot{}, expected, nil, apply, false)
 }
 
 func applyPlan(tx *sql.Tx, apply func(*sql.Tx) error) error {

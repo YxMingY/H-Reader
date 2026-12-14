@@ -235,6 +235,13 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "write.stage", "write.status", "write.ready", "write.commit", "write.confirm", "write.recompare":
+		var req roundCommand
+		if json.Unmarshal(data, &req) != nil {
+			return nil, errInvalidConfirmation
+		}
+		status, err := s.handleRound(ctx, network.ChannelFromContext(ctx), method, req)
+		return status, safeWriteError(err)
 	case "write.asset", "write.credentials":
 		ch := network.ChannelFromContext(ctx)
 		if ch == nil || ch.WriteVersion() == 0 {

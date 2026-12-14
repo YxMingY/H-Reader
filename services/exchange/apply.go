@@ -23,7 +23,7 @@ type writer struct {
 
 // Incoming versions keep their identity. A materialized branch, explicit
 // choice or restore gets a new local operation instead.
-func (w *writer) version(k Key, v database.Change, derived bool) error {
+func (w *writer) version(k Key, v database.Change, derived bool, route string) error {
 	if !derived && v.ID != "" && v.Device != "" && v.OriginSeq > 0 {
 		var entity, id string
 		var current bool
@@ -60,8 +60,8 @@ func (w *writer) version(k Key, v database.Change, derived bool) error {
 	if _, err := w.tx.Exec("INSERT OR IGNORE INTO devices VALUES(?,0)", v.Device); err != nil {
 		return err
 	}
-	_, err := w.tx.Exec(`INSERT INTO change_log(change_id,device_id,origin_seq,entity,record_id,operation,changed_ms,revision)
- VALUES(?,?,?,?,?,?,?,1+coalesce((SELECT max(revision) FROM change_log WHERE entity=? AND record_id=?),0))`, v.ID, v.Device, v.OriginSeq, k.Entity, k.ID, v.Operation, v.ChangedMS, k.Entity, k.ID)
+	_, err := w.tx.Exec(`INSERT INTO change_log(change_id,device_id,origin_seq,entity,record_id,operation,changed_ms,revision,route_key)
+ VALUES(?,?,?,?,?,?,?,1+coalesce((SELECT max(revision) FROM change_log WHERE entity=? AND record_id=?),0),?)`, v.ID, v.Device, v.OriginSeq, k.Entity, k.ID, v.Operation, v.ChangedMS, k.Entity, k.ID, route)
 	return err
 }
 
@@ -104,7 +104,7 @@ func (w *writer) record(k Key) error {
 	if err != nil {
 		return err
 	}
-	return w.version(k, r.Version, w.plan.Derived[k])
+	return w.version(k, r.Version, w.plan.Derived[k], "")
 }
 
 func (w *writer) chat(k Key, r Record) error {
@@ -129,7 +129,7 @@ func (w *writer) chat(k Key, r Record) error {
 		if _, err = w.tx.Exec("INSERT INTO chat_messages VALUES(?,?,?,?)", msg.ID, k.ID, i, msg.Data); err != nil {
 			return err
 		}
-		if err = w.version(Key{Entity: "chat_messages", ID: msg.ID}, msg.Version, derived); err != nil {
+		if err = w.version(Key{Entity: "chat_messages", ID: msg.ID}, msg.Version, derived, k.ID); err != nil {
 			return err
 		}
 	}
@@ -138,7 +138,7 @@ func (w *writer) chat(k Key, r Record) error {
 		if _, err = w.tx.Exec("INSERT INTO chat_rollbacks VALUES(?,?,?,?)", id, k.ID, rb.Cutoff, rb.Tip); err != nil {
 			return err
 		}
-		if err = w.version(Key{Entity: "chat_rollbacks", ID: id}, rb.Version, derived); err != nil {
+		if err = w.version(Key{Entity: "chat_rollbacks", ID: id}, rb.Version, derived, k.ID); err != nil {
 			return err
 		}
 	}

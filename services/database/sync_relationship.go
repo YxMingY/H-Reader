@@ -42,7 +42,7 @@ func upgradeSync(tx *sql.Tx) error {
 }
 
 func resetSync(tx *sql.Tx) error {
-	_, err := tx.Exec(`DELETE FROM sync_relationships; DELETE FROM sync_batches;
+	_, err := tx.Exec(`DELETE FROM sync_relationships; DELETE FROM sync_batches; DELETE FROM sync_manual_rounds;
 		UPDATE sync_profile SET epoch=lower(hex(randomblob(16))),config_secret=randomblob(32) WHERE id=1`)
 	return err
 }
@@ -50,6 +50,9 @@ func resetSync(tx *sql.Tx) error {
 func RevokeSyncPeer(local, peer string) error {
 	return run(func(_ *Store, tx *sql.Tx) error {
 		if _, err := tx.Exec("DELETE FROM sync_relationships WHERE local_id=? AND peer_id=?", local, peer); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM sync_manual_rounds WHERE local_id=? AND peer_id=?", local, peer); err != nil {
 			return err
 		}
 		_, err := tx.Exec("DELETE FROM sync_batches WHERE local_id=? AND peer_id=?", local, peer)
