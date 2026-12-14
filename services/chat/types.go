@@ -36,6 +36,7 @@ const (
 //   - 快速展示所有会话列表，避免加载完整的消息历史
 //   - 在 UI 中显示会话卡片（标题、时间、预览）
 type ChatSessionSummary struct {
+	BranchNumber       int    `json:"branchNumber,omitempty"`
 	SessionID          string `json:"session_id"`           // 唯一标识，格式: s_<nanoseconds>
 	ScopeType          string `json:"scope_type"`           // "library" 或 "book"
 	BookHash           string `json:"book_hash,omitempty"`  // 书籍内容 SHA1（仅 book 作用域）

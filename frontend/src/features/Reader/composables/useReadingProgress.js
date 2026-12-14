@@ -33,15 +33,25 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    */
   let saveProgressTimer = null;
   let imported = false;
+  let token = '';
+  let disposed = false;
+  let closing;
+  let tracking = Promise.resolve();
+  function track(page) {
+    const id = token;
+    if (!id || closing) return;
+    tracking = tracking.then(() => BookService.TrackReadingPage(id, page))
+      .catch(error => console.warn('记录当前页失败', error));
+  }
   let readingState = null;
-  function preserveImportedProgress() {
+  function preserveImportedProgress(fromImport) {
     clearTimeout(saveProgressTimer);
     saveProgressTimer = null;
-    imported = true;
+    if (fromImport) { imported = true; track(0); }
   }
-  async function refreshSynchronizedProgress() {
+  async function refreshSynchronizedProgress(fromImport = false) {
     const path = bookPath.value;
-    preserveImportedProgress();
+    preserveImportedProgress(fromImport);
     const state = await BookService.ReadingState(path);
     if (bookPath.value === path) {
       readingState = state;
@@ -70,8 +80,12 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     try {
       const path = bookPath.value;
       readingState = null;
-      const state = await BookService.ReadingState(path);
-      if (path !== bookPath.value) return 1;
+      const { Token: id, State: state } = await BookService.BeginReading(path);
+      if (disposed || path !== bookPath.value || closing) {
+        await BookService.EndReading(id, 0);
+        return 1;
+      }
+      token = id;
       readingState = state;
       const savedPage = state.Page;
       console.log(`[阅读进度] 恢复: ${bookPath.value} - 第 ${savedPage} 页`);
@@ -178,6 +192,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
         imported = false;
         // 只在 PDF 加载完成后才自动保存
         if (isPdfLoaded.value && newPage > 0) {
+          track(newPage);
           debouncedSaveProgress(newPage);
         }
       }
@@ -187,41 +202,31 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   };
 
   // ========================================
-  // 生命周期清理
-  // ========================================
-
-  /**
-   * 组件卸载时立即保存当前页码并清理定时器
-   * 
-   * 执行流程：
-   * 1. 清除防抖定时器（避免重复保存）
-   * 2. 如果 PDF 已加载且页码 > 1，立即保存当前进度
-   * 3. 确保用户离开时的页码被持久化
-   * 
-   * 注意：
-   * - 使用同步保存而非异步，确保数据写入完成
-   * - 只在有效状态下保存（已加载 + 页码 > 1）
-   */
+  // Returning to the shelf must finish the write before a new preview starts.
+  function finishReading() {
+    if (closing) return closing;
+    clearTimeout(saveProgressTimer);
+    const page = imported || !isPdfLoaded.value ? 0 : currentPage.value;
+    closing = tracking.then(async () => {
+      if (token) await BookService.EndReading(token, page);
+      token = '';
+    }).catch(error => {
+      closing = null;
+      throw error;
+    });
+    return closing;
+  }
   onBeforeUnmount(() => {
-    // 步骤 1: 清除防抖定时器
-    if (saveProgressTimer) {
-      clearTimeout(saveProgressTimer);
-      saveProgressTimer = null;
-    }
-    
-    // 步骤 2: 立即保存当前页码
-    if (!imported && isPdfLoaded.value && currentPage.value > 0 && bookPath.value) {
-      void saveProgress(currentPage.value);
-    }
+    disposed = true;
+    void finishReading().catch(error => console.error('保存退出进度失败', error));
   });
 
-  // ========================================
   // 公开 API
   // ========================================
 
   return {
     isPdfLoaded,
-    preserveImportedProgress,
+    finishReading,
     readingBookHash,
     refreshSynchronizedProgress,
     restoreProgress,

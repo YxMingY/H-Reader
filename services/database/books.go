@@ -1,12 +1,15 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func ensureBook(tx *sql.Tx, hash string) error {
@@ -255,4 +258,75 @@ func RecordsAtRevisions(c Collection, hash string) ([]VersionedRecord, error) {
 		result = append(result, r)
 	}
 	return result, rows.Err()
+}
+
+// The desktop has one active reader. Its token fences late callbacks from a
+// previous view of the same book. Only the book hash enters sync metadata.
+type readingView struct {
+	token, hash, path string
+	page              int
+}
+
+type ReadingSession struct {
+	Token string
+	State ReadingState
+}
+
+func BeginReading(hash, path string) (ReadingSession, error) {
+	view := ReadingSession{Token: uuid.NewString(), State: ReadingState{BookHash: hash}}
+	err := run(func(s *Store, tx *sql.Tx) error {
+		if err := tx.QueryRow(readingStateSQL, hash, hash).Scan(&view.State.Page, &view.State.Revision); err != nil {
+			return err
+		}
+		s.reading = readingView{view.Token, hash, path, view.State.Page}
+		return nil
+	})
+	return view, err
+}
+
+// Track the visible page even during the debounce interval, for native quit.
+func TrackReadingPage(token string, page int) error {
+	return run(func(s *Store, _ *sql.Tx) error {
+		if token != "" && s.reading.token == token && page >= 0 {
+			s.reading.page = page
+		}
+		return nil
+	})
+}
+
+// EndReading explicitly records the exit time even if the page did not
+// change. A zero page preserves an imported position. Native quit passes -1.
+func EndReading(token string, page int) error {
+	s, err := Current()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	v := s.reading
+	if v.token == "" || token != v.token && !(token == "" && page == -1) {
+		return nil
+	}
+	if page == -1 {
+		page = v.page
+	}
+	if page > 0 {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = saveProgress(tx, v.hash, v.path, page); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	s.reading = readingView{}
+	return nil
 }

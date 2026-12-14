@@ -108,6 +108,45 @@ export class MigrationProgress {
     }
 }
 
+export class ReadingSession {
+    /**
+     * Creates a new ReadingSession instance.
+     * @param {Partial<ReadingSession>} [$$source = {}] - The source object to create the ReadingSession.
+     */
+    constructor($$source = {}) {
+        if (!("Token" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Token"] = "";
+        }
+        if (!("State" in $$source)) {
+            /**
+             * @member
+             * @type {ReadingState}
+             */
+            this["State"] = (new ReadingState());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ReadingSession instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ReadingSession}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("State" in $$parsedSource) {
+            $$parsedSource["State"] = $$createField1_0($$parsedSource["State"]);
+        }
+        return new ReadingSession(/** @type {Partial<ReadingSession>} */($$parsedSource));
+    }
+}
+
 export class ReadingState {
     /**
      * Creates a new ReadingState instance.
@@ -149,3 +188,6 @@ export class ReadingState {
         return new ReadingState(/** @type {Partial<ReadingState>} */($$parsedSource));
     }
 }
+
+// Private type creation functions
+const $$createType0 = ReadingState.createFrom;

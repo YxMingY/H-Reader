@@ -459,6 +459,12 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		return db.QueryRow("SELECT count(*) FROM chat_sessions").Scan(&res.Notes)
 	case "pos":
 		return db.QueryRow("SELECT origin_seq FROM change_log WHERE record_id=? ORDER BY seq DESC LIMIT 1", req.Token).Scan(&res.Notes)
+	case "begin-read":
+		view, err := database.BeginReading(peerTestBook, "Test.pdf")
+		res.Write.ID = view.Token
+		return err
+	case "end-read":
+		return database.EndReading(req.Token, req.Port)
 	case "progress-review":
 		return database.SaveProgress(peerTestBook, "Test.pdf", req.Port)
 	case "read-review":
@@ -1423,4 +1429,46 @@ func restartWriteFixtures(t *testing.T, a, b fixtureDevice, peerA, peerB string)
 		}
 	}
 	return a, b
+}
+
+func TestSharedReadingDefersOnlyProgress(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprint("restart=", restart), func(t *testing.T) {
+			a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+			a.ask(t, fixtureRequest{Action: "progress-review", Port: 5})
+			time.Sleep(10 * time.Millisecond)
+			b.ask(t, fixtureRequest{Action: "progress-review", Port: 20})
+			ta := a.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+			tb := b.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+			a.ask(t, fixtureRequest{Action: "edit"})
+			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			if p.Local.ByType["reading_progress"] != (Counts{}) || p.Remote.ByType["reading_progress"] != (Counts{}) || p.Remote.ByType["notes"].Added != 1 {
+				t.Fatal("wrong preview during shared reading", p.Local, p.Remote)
+			}
+			a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation})
+			if a.ask(t, fixtureRequest{Action: "read-review"}).Notes != 5 || b.ask(t, fixtureRequest{Action: "read-review"}).Notes != 20 || b.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 {
+				t.Fatal("progress overwritten or notes missing")
+			}
+			want := 5
+			if restart {
+				// No EndReading calls. Recover pending work solely from the receipt.
+				a, b = restartWriteFixtures(t, a, b, pa, pb)
+				want = 20
+			} else {
+				b.ask(t, fixtureRequest{Action: "end-read", Token: tb, Port: 20})
+				time.Sleep(10 * time.Millisecond)
+				a.ask(t, fixtureRequest{Action: "end-read", Token: ta, Port: 5})
+			}
+			p = b.ask(t, fixtureRequest{Action: "preview", ID: pb}).Preview
+			b.ask(t, fixtureRequest{Action: "confirm", ID: pb, Token: p.Confirmation})
+			for _, d := range []fixtureDevice{a, b} {
+				if got := d.ask(t, fixtureRequest{Action: "read-review"}).Notes; got != want {
+					t.Fatalf("progress %d want %d", got, want)
+				}
+			}
+			if q := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview; q.Diagnostics.BodyRecords != 0 {
+				t.Fatal("progress remained pending")
+			}
+		})
+	}
 }

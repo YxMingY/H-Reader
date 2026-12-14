@@ -194,3 +194,63 @@ func TestOnlyAffectedSessionsBlockManualSync(t *testing.T) {
 		t.Fatalf("a reply could start while its session was reserved for commit: %v", err)
 	}
 }
+
+func TestBranchNumbersAreListOnly(t *testing.T) {
+	openTest(t, t.TempDir(), true)
+	for _, id := range []string{"original", "b", "a"} {
+		if err := (Session{ID: id}).Save(map[string]any{"session_id": id, "title": "same"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run(func(_ *Store, tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO chat_branches VALUES('chat::original','first','chat::a'),('chat::original','second','chat::b')")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := Headers[map[string]any]("", false)
+	if err != nil || len(rows) != 3 {
+		t.Fatal(err, len(rows))
+	}
+	for _, row := range rows {
+		id := row["session_id"].(string)
+		if row["title"] != "same" || row["branchNumber"] != map[string]any{"a": float64(1), "b": float64(2)}[id] {
+			t.Fatal(row)
+		}
+		var saved map[string]any
+		if err := (Session{ID: id}).Load(&saved); err != nil || saved["branchNumber"] != nil {
+			t.Fatal("display metadata persisted", err)
+		}
+	}
+}
+
+func TestReadingQuitAndStaleView(t *testing.T) {
+	openTest(t, t.TempDir(), true)
+	hash := strings.Repeat("a", 40)
+	old, err := BeginReading(hash, "test.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := BeginReading(hash, "test.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State.BookHash != hash || current.State.Page != 1 || current.Token == old.Token {
+		t.Fatal(current)
+	}
+	if err := TrackReadingPage(current.Token, 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndReading(old.Token, 25); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndReading("", -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndReading(current.Token, 1); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := Progress(hash); err != nil || page != 12 {
+		t.Fatal(page, err)
+	}
+}

@@ -76,9 +76,6 @@
               </svg>
             </button>
 
-            <button v-if="readerRef?.synchronizedPage" class="nav-btn" type="button"
-              @click="readerRef.goToSynchronizedPage()">跳转至同步的第 {{ readerRef.synchronizedPage }} 页</button>
-
             <div class="page-navigation">
               <button @click="goToPrevPage" title="上一页" class="nav-btn">←</button>
               <div class="page-display">
@@ -515,24 +512,16 @@ const openBook = async (book) => {
   }
 };
 
-/**
- * goBack - 返回书架页面
- * 
- * 执行操作：
- * 1. 切换视图到书架（view = 'library'）
- * 2. 清空当前书籍路径（触发 Reader 组件卸载）
- *    - Reader 组件卸载时，useReadingProgress 会清理定时器
- *    - 最后一次翻页的进度已经通过防抖保存
- * 3. 清空 PDF 数据源
- * 
- * 注意：
- * - 不需要手动保存进度，因为 useReadingProgress 已经设置了自动保存
- * - 用户离开时的页码已经被异步保存到后端
- */
 const goBack = async () => {
   if (chatPanelRef.value?.canLeaveSession?.() === false) return;
   if (readerRef.value && !await readerRef.value.flushNote()) return;
   if (chatPanelRef.value?.canLeaveSession?.() === false) return;
+  try {
+    await readerRef.value?.finishReading();
+  } catch {
+    alert('保存阅读进度失败，请重试。');
+    return;
+  }
   view.value = 'library';
   currentBookPath.value = '';  // 清空路径，触发 Reader 卸载
   pdfSource.value = null;

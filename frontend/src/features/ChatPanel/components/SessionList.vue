@@ -39,7 +39,8 @@
             v-if="editingSessionId !== session.session_id"
             class="chat-session-title"
           >
-            {{ session.title }}
+            <span class="session-name">{{ session.title }}</span>
+            <span v-if="session.branchNumber" class="branch-label">（分支{{ session.branchNumber > 1 ? " " + session.branchNumber : "" }}）</span>
           </div>
           <input
             v-else
@@ -313,12 +314,22 @@ onBeforeUnmount(() => {
 }
 
 .chat-session-title {
+  display: flex;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.session-name {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.branch-label {
+  flex: none;
+  color: var(--text-secondary);
 }
 
 .chat-session-title-input {

@@ -138,3 +138,20 @@ func (a *BookService) GetReadingProgress(bookPath string) int {
 	}
 	return page
 }
+
+func (a *BookService) BeginReading(path string) (database.ReadingSession, error) {
+	hash, err := CalculateFileHash(path)
+	if err != nil {
+		return database.ReadingSession{}, err
+	}
+	return database.BeginReading(hash, path)
+}
+func (a *BookService) TrackReadingPage(token string, page int) error {
+	return database.TrackReadingPage(token, page)
+}
+func (a *BookService) EndReading(token string, page int) error {
+	if token == "" || page < 0 {
+		return database.ErrRecordChanged
+	}
+	return database.EndReading(token, page)
+}

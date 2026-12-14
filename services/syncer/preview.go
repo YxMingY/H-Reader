@@ -527,7 +527,8 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			if err != nil {
 				return Preview{}, err
 			}
-			other, err = compareWith(remote, local, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}, remoteAssets)
+			options.DeferProgress = sharedReading(localResult.version, peer.Version)
+			other, err = compareWith(remote, local, exchange.Options{DeferProgress: options.DeferProgress, LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}, remoteAssets)
 		} else {
 			var res comparison
 			if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {

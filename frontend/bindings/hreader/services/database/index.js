@@ -4,5 +4,6 @@
 
 export {
     MigrationProgress,
+    ReadingSession,
     ReadingState
 } from "./models.js";

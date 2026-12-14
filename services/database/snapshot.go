@@ -27,6 +27,7 @@ type Snapshot struct {
 // It deliberately includes the local device identity, so a restored database
 // with a reused sequence cannot validate a snapshot from the old database.
 type Version struct {
+	Reading  string `json:",omitempty"`
 	Device   string
 	Sequence int64
 	Config   string
@@ -36,7 +37,11 @@ type Version struct {
 func (v Version) String() string {
 	// Keep the V2 peer's version-token encoding. The configuration HMAC
 	// changes when a restore rotates the profile epoch and secret.
-	return v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config
+	token := v.Device + ":" + fmt.Sprint(v.Sequence) + ":" + v.Config
+	if v.Reading != "" {
+		token += ":" + v.Reading
+	}
+	return token
 }
 
 func CurrentVersion(ctx context.Context) (Version, error) {
@@ -71,6 +76,7 @@ func readProfileVersion(ctx context.Context, s *Store, conn querier) (Version, m
 		}
 		files[name] = data
 	}
+	version.Reading = s.reading.hash
 	version.Config = configVersion(files, secret)
 	return version, files, secret, nil
 }

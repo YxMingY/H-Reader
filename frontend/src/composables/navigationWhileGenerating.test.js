@@ -14,7 +14,7 @@ function setup() {
     chatPanelRef: ref({ canLeaveSession: () => !sending.value }),
     currentBookTitle: ref('Original'), currentBookPath: ref('/original.pdf'),
     view: ref('reader'), currentPage: ref(3), totalPages: ref(10), pdfSource: ref('original-url'),
-    readerRef: ref({ flushNote: async () => { calls.push('save note'); return true; } }),
+    readerRef: ref({ finishReading: async () => calls.push('finish reading'), flushNote: async () => { calls.push('save note'); return true; } }),
     BookService: { LoadPDF: async path => { calls.push(path); return 'cGRm'; } },
     atob, Blob, URL: { createObjectURL: () => 'new-url' },
     alert: message => { throw new Error(message); },
@@ -92,4 +92,24 @@ test('the sidebar can still be hidden and shown while an answer is generating', 
   const chatSource = readFileSync(new URL('../features/ChatPanel/ChatPanel.vue', import.meta.url), 'utf8');
   assert.match(chatSource, /clearInput, sending\)/);
   assert.match(chatSource, /defineExpose\(\{\s*canLeaveSession,/);
+});
+
+test('return waits for the exit page, and a failed write keeps the book open', async () => {
+  const view = setup();
+  view.sending.value = false;
+  let resolveExit;
+  view.readerRef.value.finishReading = () => new Promise(resolve => { resolveExit = resolve; });
+  const leaving = view.goBack();
+  await Promise.resolve();
+  assert.equal(view.view.value, 'reader');
+  resolveExit();
+  await leaving;
+  assert.equal(view.view.value, 'library');
+
+  const failed = setup();
+  failed.sending.value = false;
+  failed.readerRef.value.finishReading = async () => { throw new Error('disk'); };
+  await assert.rejects(failed.goBack(), /保存阅读进度失败/);
+  assert.equal(failed.view.value, 'reader');
+  assert.equal(failed.currentBookPath.value, '/original.pdf');
 });

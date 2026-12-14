@@ -17,6 +17,7 @@ const (
 )
 
 type Options struct {
+	DeferProgress string
 	Baseline      *State
 	LocalSettings map[string]bool
 	OtherSettings map[string]bool
@@ -58,6 +59,9 @@ func Merge(local, other State, opt Options) (Plan, error) {
 	for _, k := range keys {
 		r := other.Records[k]
 		old, exists := local.Records[k]
+		if k.Entity == "reading_progress" && k.ID == opt.DeferProgress {
+			continue
+		}
 		if opt.OnlyNew && (exists || r.deleted()) {
 			continue
 		}

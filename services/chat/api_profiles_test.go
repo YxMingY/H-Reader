@@ -207,6 +207,30 @@ func TestAPIProfileRoutingSurvivesRestartAndRestoresConversations(t *testing.T) 
 		len(req.Messages) != 6 || req.Messages[3].Content != "inline follow-up" {
 		t.Fatalf("custom endpoint did not receive the restored conversation; path=%s model=%s", req.path, req.Model)
 	}
+	// Simulate publication by a sync batch, bypassing the settings editor.
+	incoming := service.config.ReadAPISettings()
+	incoming.Sidebar, incoming.Inline = incoming.Inline, incoming.Sidebar
+	for i := range incoming.Profiles {
+		incoming.Profiles[i].APIKey = "replacement-test-key"
+	}
+	if err := storage.WriteJSON(providerPath, incoming); err != nil {
+		t.Fatal(err)
+	}
+	before, err := database.CurrentVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplySyncedAPI(service); err != nil {
+		t.Fatal(err)
+	}
+	after, err := database.CurrentVersion(t.Context())
+	if err != nil || before != after {
+		t.Fatal("reload wrote another change", err)
+	}
+	if got := service.GetAPISettings().Selections; got.Sidebar != incoming.Sidebar || got.Inline != incoming.Inline {
+		t.Fatal("stale settings view")
+	}
+	sendBoth(service, "after sync", incoming.Sidebar.Model, "replacement-test-key", incoming.Inline.Model, "replacement-test-key", false)
 }
 
 func TestLegacySingleAPIKeyMigratesToBothEntrances(t *testing.T) {

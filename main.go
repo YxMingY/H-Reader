@@ -37,7 +37,14 @@ func main() {
 	defer imports.Cancel()
 
 	wailApp := application.New(application.Options{
-		Name:        "hreader",
+		Name: "hreader",
+		OnShutdown: func() {
+			if _, err := database.Current(); err == nil {
+				if err := database.EndReading("", -1); err != nil {
+					log.Print("退出时保存阅读进度失败")
+				}
+			}
+		},
 		Description: "A H File Reader",
 		Services: []application.Service{
 			application.NewService(&GreetService{}),

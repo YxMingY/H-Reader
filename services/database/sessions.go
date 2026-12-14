@@ -199,7 +199,13 @@ func Headers[T any](hash string, inline bool) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT payload FROM chat_sessions WHERE book_hash IS ? AND inline=0 ORDER BY updated_at DESC,rowid`
+	query := `WITH branches AS (
+ SELECT branch_key, row_number() OVER (PARTITION BY session_key ORDER BY branch_key) AS number
+ FROM chat_branches
+ )
+ SELECT CASE WHEN b.number IS NULL THEN s.payload ELSE json_set(s.payload,'$.branchNumber',b.number) END
+ FROM chat_sessions s LEFT JOIN branches b ON b.branch_key=s.key
+ WHERE s.book_hash IS ? AND s.inline=0 ORDER BY s.updated_at DESC,s.rowid`
 	if inline {
 		query = `SELECT json_object('id',s.id,'anchor',json(a.payload)) FROM chat_sessions s JOIN inline_anchors a ON s.key=a.session_key WHERE s.book_hash IS ? AND inline=1 ORDER BY s.id`
 	}

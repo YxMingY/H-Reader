@@ -240,3 +240,15 @@ func trackAPI(api *APISettings, publish func() error) error {
 	}
 	return database.TrackSettings("api", entries, publish)
 }
+
+// ReloadSyncedAPI reads a committed file without publishing another settings change.
+func (c *Config) ReloadSyncedAPI() error {
+	dataMutex.Lock()
+	defer dataMutex.Unlock()
+	var next *APISettings
+	if err := readOptional(&next, "data", "providers.json"); err != nil {
+		return err
+	}
+	c.API = next
+	return nil
+}

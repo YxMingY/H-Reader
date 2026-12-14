@@ -7,15 +7,19 @@ export function useAppSettings({ chatService }) {
   const settingsSaving = ref(false);
   const settingsError = ref('');
 
+  let loadGeneration = 0;
   const loadApiSettings = async () => {
+    const generation = ++loadGeneration;
     settingsLoading.value = true;
     settingsError.value = '';
     try {
-      apiSettings.value = await chatService.GetAPISettings();
+      const next = await chatService.GetAPISettings();
+      if (generation === loadGeneration) apiSettings.value = next;
     } catch (err) {
+      if (generation !== loadGeneration) return;
       settingsError.value = '读取 API 配置失败：' + (err?.message || String(err));
     } finally {
-      settingsLoading.value = false;
+      if (generation === loadGeneration) settingsLoading.value = false;
     }
   };
 

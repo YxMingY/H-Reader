@@ -113,7 +113,8 @@ const refreshSessions = async () => {
  */
 const upsertSessionSummary = (summary) => {
   const next = sessions.value.filter((item) => item.session_id !== summary.session_id);
-  next.unshift(summary);
+  const previous = sessions.value.find(item => item.session_id === summary.session_id);
+  next.unshift(previous?.branchNumber ? { ...summary, branchNumber: previous.branchNumber } : summary);
   sessions.value = next;
 };
 

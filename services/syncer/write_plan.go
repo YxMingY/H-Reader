@@ -301,6 +301,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 }
 
 func makeWritePlan(ctx context.Context, ch *network.Channel, request writeRequest, local, remote groups, options exchange.Options, reverse bool) (preparedWrite, error) {
+	options.DeferProgress = sharedReading(request.Offer.SourceVersion, request.Offer.TargetVersion)
 	a, have, err := local.unpack()
 	if err != nil || validateWriteRecords(a, have) != nil {
 		return preparedWrite{}, errInvalidWriteRecords
@@ -337,7 +338,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 		settings exchange.Options
 	}{
 		{a, b, options},
-		{b, a, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}},
+		{b, a, exchange.Options{DeferProgress: options.DeferProgress, LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}},
 	} {
 		preview, err := exchange.Merge(dir.from, dir.to, dir.settings)
 		if err != nil {
@@ -375,7 +376,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	if err != nil {
 		return preparedWrite{}, err
 	}
-	otherOptions := exchange.Options{
+	otherOptions := exchange.Options{DeferProgress: options.DeferProgress,
 		LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings,
 		Choices: directionalChoices(request.Choices, aliases, !reverse),
 	}
@@ -551,4 +552,13 @@ func describeChoices(local, peer exchange.State, aliases map[string]string, ids 
 			RemoteName: remote.Name, RemoteEndpoint: publicEndpoint(remote.BaseURL)}
 	}
 	return result
+}
+
+// Only the same active book on both devices suspends progress merging.
+func sharedReading(a, b string) string {
+	left, right := strings.Split(a, ":"), strings.Split(b, ":")
+	if len(left) == 4 && len(right) == 4 && left[3] == right[3] && validDigest(left[3], 20) {
+		return left[3]
+	}
+	return ""
 }

@@ -9,6 +9,7 @@ import (
 	"hreader/services/network"
 	"hreader/services/storage"
 	"hreader/services/syncer"
+	"log"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -27,7 +28,9 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 		s.sync.OnWrite(func(change syncer.WriteNotice) {
 			for _, record := range change.Records {
 				if record.Entity == "settings" && strings.HasPrefix(record.ID, "api:") {
-					chat.MarkSyncedAPISettings(chats)
+					if err := chat.ApplySyncedAPI(chats); err != nil {
+						log.Print("同步后重新加载供应商配置失败")
+					}
 					break
 				}
 			}

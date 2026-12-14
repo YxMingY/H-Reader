@@ -242,7 +242,6 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		return InlineConversation{}, err
 	}
 	c.mu.Lock()
-	c.refreshSyncedRoutesLocked()
 	client := c.inline.client
 	c.mu.Unlock()
 	if client == nil {

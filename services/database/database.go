@@ -15,8 +15,9 @@ import (
 )
 
 type Store struct {
-	db  *sql.DB
-	dir string
+	reading readingView // accessed only while holding the single profile connection
+	db      *sql.DB
+	dir     string
 }
 
 var active struct {

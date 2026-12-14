@@ -423,6 +423,13 @@ export class ChatSessionSummary {
      * @param {Partial<ChatSessionSummary>} [$$source = {}] - The source object to create the ChatSessionSummary.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["branchNumber"] = undefined;
+        }
         if (!("session_id" in $$source)) {
             /**
              * 唯一标识，格式: s_<nanoseconds>

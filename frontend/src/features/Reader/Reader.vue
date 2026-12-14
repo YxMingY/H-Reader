@@ -135,7 +135,6 @@ const bookPathRef = ref(props.bookPath || '');
 const importRevision = ref(0);
 const noteSyncRevision = ref(0);
 const highlightSyncRevision = ref(0);
-const synchronizedPage = ref(0);
 const { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks } = useNotes(bookPathRef, computed(() => importRevision.value + noteSyncRevision.value));
 const noteMenu = ref(null);
 const deletingInlineIds = new Set();
@@ -505,6 +504,7 @@ const {
   markPdfLoaded,
   setupAutoSave,
   readingBookHash,
+  finishReading,
   refreshSynchronizedProgress,
 } = useReadingProgress(bookPathRef, currentPage, { value: null });
 
@@ -751,22 +751,17 @@ defineExpose({
     if (!await flushNote()) throw new Error('笔记尚未保存，请先保存笔记。');
   },
   async refreshImported() {
-    await refreshSynchronizedProgress();
+    await refreshSynchronizedProgress(true);
     importRevision.value++;
     await loadAnnotations();
   },
   readingBookHash,
-  synchronizedPage,
-  goToSynchronizedPage() {
-    if (synchronizedPage.value) GoToPage(synchronizedPage.value);
-    synchronizedPage.value = 0;
-  },
+  finishReading,
   async refreshSynchronized(records) {
     const hash = readingBookHash();
     if (!hash) return;
     if (records.some(k => k.Entity === 'reading_progress' && k.ID === hash)) {
-      const page = await refreshSynchronizedProgress();
-      if (page && page !== currentPage.value) synchronizedPage.value = page;
+      await refreshSynchronizedProgress();
     }
     const bookRecords = records.filter(k => k.ID.startsWith(hash + ':'));
     if (bookRecords.some(k => k.Entity === 'notes')) noteSyncRevision.value++;

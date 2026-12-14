@@ -72,6 +72,7 @@ type SyncCursor struct {
 }
 
 type SyncBaseline struct {
+	DeferredReading         string
 	Common                  string
 	LocalEpoch, PeerEpoch   string
 	LocalSeq, PeerSeq       int64
@@ -101,9 +102,12 @@ func ReadSyncBaseline(ctx context.Context, local, peer, scope string, version Ve
 
 func readSyncBaseline(ctx context.Context, tx *sql.Tx, local, peer, scope string, version Version) (SyncBaseline, error) {
 	var b SyncBaseline
-	err := tx.QueryRowContext(ctx, `SELECT common,local_epoch,peer_epoch,local_seq,peer_seq,local_config,peer_config
-		FROM sync_relationships WHERE local_id=? AND peer_id=? AND scope=?`, local, peer, scope).Scan(
-		&b.Common, &b.LocalEpoch, &b.PeerEpoch, &b.LocalSeq, &b.PeerSeq, &b.LocalConfig, &b.PeerConfig)
+	err := tx.QueryRowContext(ctx, `SELECT common,local_epoch,peer_epoch,local_seq,peer_seq,local_config,peer_config,
+        coalesce((SELECT json_extract(r.receipt,'$.Before.Reading') FROM sync_manual_rounds r
+        WHERE r.local_id=b.local_id AND r.peer_id=b.peer_id AND r.scope=b.scope AND r.manifest=b.common AND r.state='confirmed'
+        AND json_extract(r.receipt,'$.Before.Reading')=json_extract(r.peer_receipt,'$.Before.Reading') LIMIT 1),'')
+		FROM sync_relationships b WHERE local_id=? AND peer_id=? AND scope=?`, local, peer, scope).Scan(
+		&b.Common, &b.LocalEpoch, &b.PeerEpoch, &b.LocalSeq, &b.PeerSeq, &b.LocalConfig, &b.PeerConfig, &b.DeferredReading)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SyncBaseline{}, ErrSyncBaselineUnavailable
 	}
