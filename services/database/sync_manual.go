@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -46,7 +47,8 @@ type SyncRound struct {
 	PeerReceipt SyncRoundReceipt
 }
 
-const manualTable = `CREATE TABLE sync_manual_rounds (
+const manualTable = `CREATE TABLE IF NOT EXISTS ignored_histories (session_key TEXT PRIMARY KEY, local_hash TEXT, other_hash TEXT);
+CREATE TABLE sync_manual_rounds (
 	local_id TEXT NOT NULL, peer_id TEXT NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
 	id TEXT NOT NULL, manifest TEXT NOT NULL, initiator TEXT NOT NULL, expected TEXT NOT NULL,
 	state TEXT NOT NULL CHECK(state IN ('prepared','committed','confirmed','abandoned')),
@@ -492,4 +494,123 @@ func VerifySyncOrigins(ctx context.Context, expected string, changes []Change) e
 		}
 	}
 	return nil
+}
+
+func SyncDataDirectory() (string, error) {
+	s, err := Current()
+	if err != nil {
+		return "", err
+	}
+	return s.dir, nil
+}
+
+// removeUnreferencedSyncStages runs before a profile accepts new transfers.
+func removeUnreferencedSyncStages(db *sql.DB, dir string) error {
+	dir = filepath.Join(dir, ".sync-pending")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := db.Query("SELECT stage FROM sync_manual_rounds WHERE stage<>''")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	used := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		used[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && !used[entry.Name()] {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+	return nil
+}
+
+// ReadSyncIgnored returns local inline-history decisions only for the compared
+// sessions. Decisions are private and are excluded from portable snapshots.
+func ReadSyncIgnored(ctx context.Context, expected string, sessions map[string]bool) (map[string][2]string, error) {
+	result := map[string][2]string{}
+	if len(sessions) == 0 {
+		return result, nil
+	}
+	store, err := Current()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := store.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	version, _, _, err := readProfileVersion(ctx, store, conn)
+	if err != nil {
+		return nil, err
+	}
+	if version.String() != expected {
+		return nil, ErrPreviewStale
+	}
+	rows, err := conn.QueryContext(ctx, "SELECT session_key,local_hash,other_hash FROM ignored_histories")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var pair [2]string
+		if err := rows.Scan(&key, &pair[0], &pair[1]); err != nil {
+			return nil, err
+		}
+		if sessions[key] {
+			result[key] = pair
+		}
+	}
+	return result, rows.Err()
+}
+
+// NewSyncChoiceVersions reserves the next positions in the proposed plan, not
+// in the live log. The commit's version check detects intervening local edits.
+func NewSyncChoiceVersions(ctx context.Context, expected string, records []string) (map[string]Change, error) {
+	result := make(map[string]Change, len(records))
+	if len(records) == 0 {
+		return result, nil
+	}
+	s, err := Current()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	version, _, _, err := readProfileVersion(ctx, s, conn)
+	if err != nil {
+		return nil, err
+	}
+	if version.String() != expected {
+		return nil, ErrPreviewStale
+	}
+	var next int64
+	if err := conn.QueryRowContext(ctx, "SELECT coalesce(max(origin_seq),0) FROM change_log WHERE device_id=?", version.Device).Scan(&next); err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	for _, record := range records {
+		next++
+		result[record] = Change{ID: uuid.NewString(), Device: version.Device, Entity: "settings",
+			Record: record, Operation: "update", OriginSeq: next, ChangedMS: now}
+	}
+	return result, nil
 }

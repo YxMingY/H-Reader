@@ -84,6 +84,14 @@ func (s *Service) rememberPrepared(p preparedWrite) error {
 	return nil
 }
 
+func (s *Service) forgetPrepared(ref writeRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.preparedWrites[ref.ID]; ok && p.manifest == ref.Manifest {
+		delete(s.preparedWrites, ref.ID)
+	}
+}
+
 func (s *Service) findPrepared(ch *network.Channel, ref writeRef) (preparedWrite, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,10 +153,7 @@ func checkWriteAsset(dir, hash string, size int64) bool {
 func (s *Service) serveAsset(ctx context.Context, ch *network.Channel, req assetBlock) ([]byte, error) {
 	p, err := s.findPrepared(ch, req.Ref)
 	allowed := p.outgoingAssets
-	expected := ""
-	if err == nil {
-		expected = p.expectedVersion()
-	} else {
+	if err != nil {
 		// A restarted participant can still serve verified content named in
 		// its original durable stage, even if it already applied its plan.
 		r, err := database.LookupSyncRound(ctx, roundKey(ch, req.Ref))
@@ -166,14 +171,7 @@ func (s *Service) serveAsset(ctx context.Context, ch *network.Channel, req asset
 		req.Count < 1 || req.Count > assetBlockBytes || int64(req.Count) > total-req.Offset {
 		return nil, errWriteAsset
 	}
-	if expected == "" {
-		v, err := database.CurrentVersion(ctx)
-		if err != nil {
-			return nil, err
-		}
-		expected = v.String()
-	}
-	dir, _, err := database.ReadSyncFiles(ctx, expected)
+	dir, err := database.SyncDataDirectory()
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +180,11 @@ func (s *Service) serveAsset(ctx context.Context, ch *network.Channel, req asset
 		return nil, errWriteAsset
 	}
 	defer f.Close()
+	var prefix [1024]byte
+	n, err := f.ReadAt(prefix[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) || strings.Contains(string(prefix[:n]), "%PDF-") {
+		return nil, errWriteAsset
+	}
 	b := make([]byte, req.Count)
 	if _, err := f.ReadAt(b, req.Offset); err != nil {
 		return nil, errWriteAsset

@@ -31,17 +31,19 @@ type writeOffer struct {
 }
 
 type writeRequest struct {
-	Offer   writeOffer
-	Choices map[string]exchange.Choice
+	Offer         writeOffer
+	Choices       map[string]exchange.Choice
+	ChoiceChanges map[string]database.Change
 }
 
 type writePreview struct {
-	channel *network.Channel
-	created time.Time
-	offer   writeOffer
-	a, b    groups
-	options exchange.Options
-	allowed map[string]bool
+	channel   *network.Channel
+	created   time.Time
+	offer     writeOffer
+	a, b      groups
+	options   exchange.Options
+	allowed   map[string]bool
+	confirmed *writeRequest
 }
 
 type preparedWrite struct {
@@ -150,6 +152,30 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 		return preparedWrite{}, err
 	}
 	request := writeRequest{Offer: preview.offer, Choices: choices}
+	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) {
+		request = *preview.confirmed
+	} else {
+
+		a, _, err := preview.a.unpack()
+		if err != nil {
+			return preparedWrite{}, err
+		}
+		b, _, err := preview.b.unpack()
+		if err != nil {
+			return preparedWrite{}, err
+		}
+		request.ChoiceChanges, err = database.NewSyncChoiceVersions(ctx, preview.offer.SourceVersion, sharedChoiceKeys(a, b, choices))
+		if err != nil {
+			return preparedWrite{}, err
+		}
+		s.mu.Lock()
+		if current, ok := s.writePreviews[id]; ok && current.channel == ch {
+			request.Choices = maps.Clone(choices)
+			current.confirmed = &request
+			s.writePreviews[id] = current
+		}
+		s.mu.Unlock()
+	}
 	p, err := makeWritePlan(ctx, ch, request, preview.a, preview.b, preview.options, false)
 	if err != nil {
 		return preparedWrite{}, err
@@ -283,6 +309,16 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	if err := database.VerifySyncOrigins(ctx, expected, stateVersions(b)); err != nil {
 		return preparedWrite{}, err
 	}
+	inline := map[string]bool{}
+	for id := range a.Chats {
+		if strings.HasPrefix(id, "inline:") {
+			inline[id] = true
+		}
+	}
+	a.Ignored, err = database.ReadSyncIgnored(ctx, expected, inline)
+	if err != nil {
+		return preparedWrite{}, err
+	}
 	first, second := a, b
 	if reverse {
 		first, second = b, a
@@ -318,6 +354,9 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	}
 	if len(plan.Conflicts) != 0 {
 		return preparedWrite{}, errInvalidConfirmation
+	}
+	if err := applySharedChoices(&plan, request, sharedChoiceKeys(first, second, request.Choices)); err != nil {
+		return preparedWrite{}, err
 	}
 	for hash, size := range incoming {
 		if known, found := have[hash]; found && known != size {
@@ -433,4 +472,38 @@ func stateVersions(state exchange.State) []database.Change {
 		}
 	}
 	return versions
+}
+
+func sharedChoiceKeys(a, b exchange.State, selected map[string]exchange.Choice) []string {
+	var keys []string
+	for id := range selected {
+		key := exchange.Key{Entity: "settings", ID: keyRecord + id}
+		if a.Records[key].Data != "" && b.Records[key].Data != "" {
+			keys = append(keys, key.ID)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func applySharedChoices(plan *exchange.Plan, request writeRequest, keys []string) error {
+	if len(request.ChoiceChanges) != len(keys) {
+		return errInvalidConfirmation
+	}
+	source, _, _ := strings.Cut(request.Offer.SourceVersion, ":")
+	ids, positions := map[string]bool{}, map[int64]bool{}
+	for _, id := range keys {
+		v, ok := request.ChoiceChanges[id]
+		k := exchange.Key{Entity: "settings", ID: id}
+		if !ok || !plan.Derived[k] || v.Record != id || v.Device != source || v.Entity != "settings" ||
+			v.Operation != "update" || v.OriginSeq < 1 || !validWriteID(v.ID) || v.ChangedMS <= 0 || ids[v.ID] || positions[v.OriginSeq] {
+			return errInvalidConfirmation
+		}
+		ids[v.ID], positions[v.OriginSeq] = true, true
+		r := plan.Result.Records[k]
+		r.Version = v
+		plan.Result.Records[k] = r
+		delete(plan.Derived, k)
+	}
+	return nil
 }

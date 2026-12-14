@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,9 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 				f, openErr := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 				if openErr == nil {
 					_ = f.Close()
+					if os.Getenv("HREADER_SYNC_QA_CUT_COMMIT") == "1" {
+						os.Exit(77)
+					}
 					return nil, errors.New("synthetic lost commit receipt")
 				}
 			}
@@ -389,6 +393,16 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		}
 		res.CredentialMatches = len(settings.Profiles) == 1 && settings.Profiles[0].APIKey == req.Token
 		return nil
+	case "block-asset-disk", "unblock-asset-disk":
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte{0xff, 0xd8, 0xff, 0xd9}))
+		dir := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "assets")
+		if req.Action == "unblock-asset-disk" {
+			return os.Remove(filepath.Join(dir, hash[:2]))
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, hash[:2]), nil, 0600)
 	case "damage-image":
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte{0xff, 0xd8, 0xff, 0xd9}))
 		dir := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data")
@@ -490,7 +504,9 @@ func startPreviewFixture(t *testing.T, ctx context.Context, root string, env ...
 		stopped = true
 		_ = in.Close()
 		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			t.Error(err)
+			if !slices.Contains(env, "HREADER_SYNC_QA_CUT_COMMIT=1") || cmd.ProcessState.ExitCode() != 77 {
+				t.Error(err)
+			}
 		}
 	}
 	t.Cleanup(stop)
@@ -1102,4 +1118,56 @@ func TestWriteThreePairedPeersPreserveOriginalOperation(t *testing.T) {
 		!reflect.DeepEqual(checked.Sources[own.Version.Device], source) {
 		t.Fatal("direct confirmation changed the previously forwarded record")
 	}
+}
+
+func TestWriteAssetDiskFailureDoesNotCommit(t *testing.T) {
+	a, b, peer, _, _ := pairedPreviewFixtures(t, false)
+	b.ask(t, fixtureRequest{Action: "reuse"})
+	a.ask(t, fixtureRequest{Action: "block-asset-disk"})
+	before := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
+	request := fixtureRequest{Action: "confirm", ID: peer, Token: preview.Confirmation}
+	if got := a.try(t, request).Error; got != errWriteAsset.Error() {
+		t.Fatalf("blocked filesystem returned %q", got)
+	}
+	if after := a.ask(t, fixtureRequest{Action: "clock"}).Clocks; !reflect.DeepEqual(before, after) {
+		t.Fatal("disk failure applied a record before its assets were ready")
+	}
+	a.ask(t, fixtureRequest{Action: "unblock-asset-disk"})
+	if after := a.ask(t, request).Write; after.Local != database.RoundConfirmed || after.Peer != database.RoundConfirmed {
+		t.Fatalf("disk failure blocked a later valid retry: %+v", after)
+	}
+}
+
+func TestWriteResumesAfterResponderDiesDuringCommit(t *testing.T) {
+	start := time.Now()
+	signal := filepath.Join(t.TempDir(), "first-commit")
+	a, b, peerA, peerB, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_LOST_COMMIT="+signal, "HREADER_SYNC_QA_CUT_COMMIT=1")
+	a.ask(t, fixtureRequest{Action: "edit"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
+	first := a.try(t, fixtureRequest{Action: "confirm", ID: peerA, Token: preview.Confirmation})
+	if first.Error == "" || first.Write.Peer != "" {
+		t.Fatalf("the initiating device obtained a receipt despite the disconnect: %+v", first)
+	}
+	b.stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	b = startPreviewFixture(t, ctx, b.root)
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	for !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerA] || !b.ask(t, fixtureRequest{Action: "status"}).Status.Online[peerB] {
+		select {
+		case <-ctx.Done():
+			t.Fatal("paired processes did not reconnect")
+		case <-tick.C:
+		}
+	}
+	if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != 2 {
+		t.Fatalf("killed process did not persist the committed note: %d", got)
+	}
+	resume := a.ask(t, fixtureRequest{Action: "resume", ID: peerA}).Write
+	if resume.ID != first.Write.ID || resume.Local != database.RoundConfirmed || resume.Peer != database.RoundConfirmed {
+		t.Fatalf("did not recover the authorized round after process death: %+v", resume)
+	}
+	t.Logf("compare, disconnect, reconnect and finish in %s", time.Since(start))
 }

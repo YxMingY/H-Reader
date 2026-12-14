@@ -123,6 +123,10 @@ func OpenWithProgress(root string, upgrade bool, report Reporter) error {
 		db.Close()
 		return fmt.Errorf("恢复导入配置失败: %w", err)
 	}
+	if err = removeUnreferencedSyncStages(db, dir); err != nil {
+		db.Close()
+		return fmt.Errorf("读取同步暂存失败: %w", err)
+	}
 	active.store = &Store{db: db, dir: dir}
 	return nil
 }

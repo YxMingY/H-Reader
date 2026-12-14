@@ -267,6 +267,9 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 	case "write.status":
 	case "write.recompare":
 		r, err = retireRound(ctx, ch, r)
+		if err == nil {
+			s.forgetPrepared(req.Ref)
+		}
 	case "write.ready":
 		if r.State == database.RoundPrepared {
 			err = requireWriteVersion(ctx, r.Expected)
@@ -279,6 +282,7 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 		err = confirmLocal(ctx, ch, r, req.Receipt)
 		if err == nil {
 			r.State = database.RoundConfirmed
+			s.forgetPrepared(req.Ref)
 		}
 	default:
 		err = errInvalidConfirmation
@@ -330,7 +334,11 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 		return WriteResult{ID: p.offer.ID, Local: local.State}, err
 	}
 	s.CancelWritePreview(ch, confirmation)
-	return finishWriteRound(ctx, ch, local, peer)
+	result, err = finishWriteRound(ctx, ch, local, peer)
+	if err == nil || errors.Is(err, database.ErrPreviewStale) {
+		s.forgetPrepared(request.Ref)
+	}
+	return result, err
 }
 
 // ResumeWrite continues a previously authorized round without comparing or
@@ -361,7 +369,11 @@ func (s *Service) ResumeWrite(ctx context.Context, ch *network.Channel) (result 
 		}
 		return WriteResult{ID: local.Key.ID, Local: local.State}, err
 	}
-	return finishWriteRound(ctx, ch, local, peer)
+	result, err = finishWriteRound(ctx, ch, local, peer)
+	if err == nil || errors.Is(err, database.ErrPreviewStale) {
+		s.forgetPrepared(readableRound(local).Ref)
+	}
+	return result, err
 }
 
 func finishWriteRound(ctx context.Context, ch *network.Channel, local database.SyncRound, peer roundStatus) (WriteResult, error) {

@@ -128,6 +128,7 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 		return err
 	}
 	defer tx.Rollback()
+	var expectedConfig string
 	if expected != "" {
 		version, actual, _, err := readProfileVersion(ctx, s, tx)
 		if err != nil {
@@ -136,7 +137,7 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 		if expected != version.String() {
 			return ErrPreviewStale
 		}
-		snap.Files = actual
+		expectedConfig, snap.Files = version.Config, actual
 	} else {
 		var seq int64
 		var device string
@@ -165,6 +166,17 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 	if err = applyPlan(tx, apply); err != nil {
 		return err
 	}
+	if expectedConfig != "" {
+		// Local publishers serialize via this connection. Recheck independent
+		// file updates before publishing even if this plan has no config writes.
+		version, _, _, err := readProfileVersion(ctx, s, tx)
+		if err != nil {
+			return err
+		}
+		if version.Config != expectedConfig {
+			return ErrPreviewStale
+		}
+	}
 	if restore {
 		if err = resetSync(tx); err != nil {
 			return err
@@ -183,6 +195,7 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 	if err = atomicFile(filepath.Join(s.dir, journalName), b); err != nil {
 		return err
 	}
+	onSyncCommitPhase(ctx, "before-config")
 	for name, b := range files {
 		path, _ := portablePath(s.dir, name)
 		if err = atomicFile(path, b); err != nil {
@@ -190,7 +203,11 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 		}
 	}
 	if err == nil {
+		onSyncCommitPhase(ctx, "after-config")
 		err = tx.Commit()
+		if err == nil {
+			onSyncCommitPhase(ctx, "after-receipt")
+		}
 	} else {
 		tx.Rollback()
 	}
@@ -215,4 +232,12 @@ func applyPlan(tx *sql.Tx, apply func(*sql.Tx) error) error {
 	}
 	_, err := tx.Exec("DELETE FROM applying_remote")
 	return err
+}
+
+type syncCommitPhaseKey struct{}
+
+func onSyncCommitPhase(ctx context.Context, phase string) {
+	if pause, ok := ctx.Value(syncCommitPhaseKey{}).(func(string)); ok {
+		pause(phase)
+	}
 }

@@ -15,10 +15,11 @@ import (
 )
 
 type writer struct {
-	tx       *sql.Tx
-	device   string
-	now, seq int64
-	plan     Plan
+	tx         *sql.Tx
+	device     string
+	now, seq   int64
+	plan       Plan
+	allowLocal bool
 }
 
 // Incoming versions keep their identity. A materialized branch, explicit
@@ -41,7 +42,7 @@ func (w *writer) version(k Key, v database.Change, derived bool, route string) e
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		if v.Device == w.device {
+		if v.Device == w.device && !w.allowLocal {
 			derived = true
 		}
 	}
@@ -171,7 +172,7 @@ func WriteScopedPlan(tx *sql.Tx, device string, p Plan, assets map[string]int64,
 }
 
 func writePlan(tx *sql.Tx, device string, p Plan, assets map[string]int64, sessions []string, reset bool) error {
-	w := writer{tx: tx, device: device, now: time.Now().UnixMilli(), plan: p}
+	w := writer{tx: tx, device: device, now: time.Now().UnixMilli(), plan: p, allowLocal: !reset}
 	if err := tx.QueryRow("SELECT coalesce(max(origin_seq),0) FROM change_log WHERE device_id=?", device).Scan(&w.seq); err != nil {
 		return err
 	}
@@ -180,8 +181,18 @@ func writePlan(tx *sql.Tx, device string, p Plan, assets map[string]int64, sessi
 			return err
 		}
 	}
-	// Insert parents first and remove them last.
+	// Explicit Key choices can share one allocated operation across peers.
+	// Reserve its sequence before materializing any other derived records.
 	keys := slices.Concat(p.Added, p.Updated, p.Deleted)
+	if w.allowLocal {
+		for _, key := range keys {
+			v := p.Result.Records[key].Version
+			if v.Device == device && !p.Derived[key] {
+				w.seq = max(w.seq, v.OriginSeq)
+			}
+		}
+	}
+	// Insert parents first and remove them last.
 	for _, group := range []int{0, 1, 2} {
 		for _, k := range keys {
 			phase := 1
