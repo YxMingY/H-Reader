@@ -576,11 +576,11 @@ func testPreviewStream(t *testing.T, slow bool) {
 }
 
 func TestPreviewNegotiation(t *testing.T) {
-	modern := hello{Preview: 1, PreviewMax: 2}
+	modern := hello{Preview: 1, PreviewMax: previewProtocolMax}
 	for _, tc := range []struct {
 		peer hello
 		want int
-	}{{hello{}, 0}, {hello{Preview: 1}, 1}, {modern, 2}} {
+	}{{hello{}, 0}, {hello{Preview: 1}, 1}, {hello{Preview: 1, PreviewMax: 2}, 2}, {modern, 3}} {
 		if negotiatedPreview(modern, tc.peer) != tc.want || negotiatedPreview(tc.peer, modern) != tc.want {
 			t.Fatalf("unexpected negotiation with %+v", tc.peer)
 		}

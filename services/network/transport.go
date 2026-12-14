@@ -33,6 +33,8 @@ type frame struct {
 	Body   json.RawMessage `json:",omitempty"`
 	Bytes  int             `json:",omitempty"`
 	Error  string          `json:",omitempty"`
+	Stream int             `json:",omitempty"`
+	Part   uint32          `json:",omitempty"`
 }
 
 type TransferStats struct {
@@ -44,25 +46,31 @@ type TransferStats struct {
 // Each direction has one outstanding request. The read loop stays free to
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
-	ctx            context.Context
-	conn           *websocket.Conn
-	secret         []byte
-	mu             sync.Mutex
-	writeMu        sync.Mutex
-	next           uint64
-	wait           chan frame
-	preview        chan struct{}
-	preferred      bool
-	claiming       bool
-	reservedUntil  time.Time
-	previewVersion int
-	remoteReserved bool
-	sentBytes      atomic.Uint64
-	receivedBytes  atomic.Uint64
-	roundSeq       atomic.Uint64
-	roundMu        sync.Mutex
-	activeRound    string
-	roundStats     map[string]TransferStats
+	ctx             context.Context
+	conn            *websocket.Conn
+	secret          []byte
+	mu              sync.Mutex
+	writeMu         sync.Mutex
+	next            uint64
+	wait            chan frame
+	waitRound       string
+	cancelAck       chan struct{}
+	chunkWriters    [3]*chunkWriter
+	previewContext  context.Context
+	previewDone     chan struct{}
+	preview         chan struct{}
+	preferred       bool
+	claiming        bool
+	reservedUntil   time.Time
+	previewVersion  int
+	localID, peerID string
+	remoteReserved  bool
+	sentBytes       atomic.Uint64
+	receivedBytes   atomic.Uint64
+	roundSeq        atomic.Uint64
+	roundMu         sync.Mutex
+	activeRound     string
+	roundStats      map[string]TransferStats
 }
 
 func newChannel(ctx context.Context, c *websocket.Conn, secret []byte, preferred bool, previewVersion int) *Channel {
@@ -99,7 +107,7 @@ func (c *Channel) BeginPreview() (func(), error) {
 // BeginComparison reserves a preview on both ends. When both devices
 // request it at once, the same device wins on both sides.
 func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
-	finish, err := c.BeginPreview()
+	finish, err := c.BeginPreviewContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +133,11 @@ func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
 	}
 	end := func() {
 		defer release()
-		cleanup, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+		deadline := 2 * time.Second
+		if c.previewVersion >= 3 {
+			deadline = transferIdleTimeout
+		}
+		cleanup, cancel := context.WithTimeout(c.ctx, deadline)
 		defer cancel()
 		var released bool
 		_ = c.Call(cleanup, "preview.end", nil, &released)
@@ -135,6 +147,38 @@ func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	return end, nil
+}
+
+func (c *Channel) BeginPreviewContext(ctx context.Context) (func(), error) {
+	if c.previewVersion < 3 {
+		return c.BeginPreview()
+	}
+	for {
+		c.mu.Lock()
+		previous, done := c.previewContext, c.previewDone
+		if previous == nil {
+			done := make(chan struct{})
+			c.previewContext, c.previewDone = ctx, done
+			c.mu.Unlock()
+			return func() {
+				c.mu.Lock()
+				c.previewContext, c.previewDone = nil, nil
+				close(done)
+				c.mu.Unlock()
+			}, nil
+		}
+		c.mu.Unlock()
+		if previous.Err() == nil {
+			return nil, errors.New("正在预览此设备")
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-c.ctx.Done():
+			return nil, c.ctx.Err()
+		}
+	}
 }
 
 func (c *Channel) reservation(method string) bool {
@@ -167,6 +211,9 @@ func (c *Channel) KeyDigestSecret() []byte {
 }
 
 func (c *Channel) PreviewVersion() int { return c.previewVersion }
+
+// PeerIdentities returns the TLS identity fingerprints of the authenticated pair.
+func (c *Channel) PeerIdentities() (local, peer string) { return c.localID, c.peerID }
 
 func (c *Channel) TransferStats() TransferStats {
 	return TransferStats{SentBytes: c.sentBytes.Load(), ReceivedBytes: c.receivedBytes.Load()}
@@ -232,6 +279,10 @@ func (c *Channel) addRoundSent(id string, n uint64) {
 		return
 	}
 	c.roundMu.Lock()
+	if !c.ensureRound(id) {
+		c.roundMu.Unlock()
+		return
+	}
 	stats := c.roundStats[id]
 	stats.SentBytes += n
 	c.roundStats[id] = stats
@@ -243,10 +294,34 @@ func (c *Channel) addRoundReceived(id string, n uint64) {
 		return
 	}
 	c.roundMu.Lock()
+	if !c.ensureRound(id) {
+		c.roundMu.Unlock()
+		return
+	}
 	stats := c.roundStats[id]
 	stats.ReceivedBytes += n
 	c.roundStats[id] = stats
 	c.roundMu.Unlock()
+}
+
+// ensureRound is called with roundMu held. Peer-controlled round labels cannot
+// indefinitely retain diagnostic state on an otherwise idle connection.
+func (c *Channel) ensureRound(id string) bool {
+	if _, ok := c.roundStats[id]; ok {
+		return true
+	}
+	if len(id) > 64 {
+		return false
+	}
+	if len(c.roundStats) >= 16 {
+		for old := range c.roundStats {
+			if old != c.activeRound {
+				delete(c.roundStats, old)
+				break
+			}
+		}
+	}
+	return true
 }
 
 func (c *Channel) write(f frame) error {
@@ -374,6 +449,9 @@ func (c *Channel) Call(ctx context.Context, method string, input, output any) er
 	if err != nil {
 		return err
 	}
+	if c.previewVersion >= 3 {
+		return c.callModern(ctx, method, body, output)
+	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -413,6 +491,9 @@ func (c *Channel) Call(ctx context.Context, method string, input, output any) er
 }
 
 func (c *Channel) serve(handler Handler) error {
+	if c.previewVersion >= 3 {
+		return c.serveModern(handler)
+	}
 	var active uint64
 	var stop context.CancelFunc
 	var done <-chan struct{}

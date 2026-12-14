@@ -55,6 +55,7 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		suppliers[ep] = id
 	}
 	aliases := map[string]string{}
+	unresolved := map[string]bool{}
 	for _, k := range sorted(other.Records) {
 		if k.Entity != "settings" || !strings.HasPrefix(k.ID, prefix) {
 			continue
@@ -132,6 +133,20 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		if a == b && same(localKey, remoteKey) {
 			continue
 		}
+		localSame, localKnown := opt.LocalSettings[key.ID]
+		otherSame, otherKnown := opt.OtherSettings["api:key:"+src]
+		if localKnown && otherKnown && localSame != otherSame {
+			if localSame {
+				if a != b {
+					p.Result.Records[k] = in
+				}
+				p.Result.Records[key] = remoteKey
+				if src != id {
+					p.Derived[key] = true
+				}
+			}
+			continue
+		}
 		if a == b && opt.Baseline != nil {
 			if base, ok := opt.Baseline.Records[key]; ok {
 				if same(localKey, base) {
@@ -155,6 +170,7 @@ func (p *Plan) settings(local, other State, opt Options) error {
 			p.Result.Records[key] = remoteKey
 		case "":
 			p.Conflicts = append(p.Conflicts, Conflict{id, hint(localKey), hint(remoteKey)})
+			unresolved[id] = true
 			continue
 		default:
 			return fmt.Errorf("无效的 API Key 选择")
@@ -180,7 +196,12 @@ func (p *Plan) settings(local, other State, opt Options) error {
 				return err
 			}
 		}
-		if prior.ProfileID != "" && (opt.Baseline == nil || !same(old, opt.Baseline.Records[k])) {
+		localSame, localKnown := opt.LocalSettings[k.ID]
+		if localKnown {
+			if !localSame && exists {
+				in = old
+			}
+		} else if prior.ProfileID != "" && (opt.Baseline == nil || !same(old, opt.Baseline.Records[k])) {
 			in = old
 		}
 		if !in.deleted() {
@@ -190,6 +211,9 @@ func (p *Plan) settings(local, other State, opt Options) error {
 			}
 			if mapped := aliases[sel.ProfileID]; mapped != "" && in != old {
 				sel.ProfileID = mapped
+			}
+			if unresolved[sel.ProfileID] && in != old {
+				continue
 			}
 			if sel.ProfileID != "" {
 				r := p.Result.Records[Key{"settings", prefix + sel.ProfileID}]

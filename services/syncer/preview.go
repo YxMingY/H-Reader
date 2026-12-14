@@ -49,6 +49,12 @@ type Diagnostics struct {
 	PeerSentBytes     uint64
 	PeerReceivedBytes uint64
 	CacheHit          bool
+	Mode              string
+	Fallback          string
+	ManifestPages     int
+	BodyPages         int
+	BodyRecords       int
+	Pending           int64
 }
 
 type transfer struct {
@@ -58,9 +64,10 @@ type transfer struct {
 }
 
 type snapshotSummary struct {
-	Summary summary
-	Version string
-	Metrics SnapshotMetrics
+	Summary       summary
+	Version       string
+	Metrics       SnapshotMetrics
+	Configuration map[string]bool `json:",omitempty"`
 }
 
 func (m *SnapshotMetrics) add(other SnapshotMetrics) {
@@ -116,6 +123,12 @@ func combine(local groups, expected summary, received groups) (groups, error) {
 }
 
 func compare(local, remote groups) (Direction, error) {
+	return compareWith(local, remote, exchange.Options{}, nil)
+}
+
+type assetCounter func(map[string]int64) (int64, error)
+
+func compareWith(local, remote groups, options exchange.Options, countMissing assetCounter) (Direction, error) {
 	a, have, err := local.unpack()
 	if err != nil {
 		return Direction{}, err
@@ -124,7 +137,7 @@ func compare(local, remote groups) (Direction, error) {
 	if err != nil {
 		return Direction{}, err
 	}
-	p, err := exchange.Merge(a, b, exchange.Options{})
+	p, err := exchange.Merge(a, b, options)
 	if err != nil {
 		return Direction{}, err
 	}
@@ -138,18 +151,28 @@ func compare(local, remote groups) (Direction, error) {
 			c.OtherHint = "••••"
 		}
 	}
-	seen := map[string]bool{}
+	candidates := make(map[string]int64)
 	for _, keys := range [][]exchange.Key{p.Added, p.Updated} {
 		for _, key := range keys {
 			if key.Entity != "chat_sessions" {
 				continue
 			}
 			for _, hash := range p.Result.Chats[key.ID].Assets {
-				if _, exists := have[hash]; !exists && !seen[hash] {
-					result.AttachmentBytes += incoming[hash]
-					seen[hash] = true
+				if _, exists := have[hash]; !exists {
+					candidates[hash] = incoming[hash]
 				}
 			}
+		}
+	}
+	if countMissing != nil && len(candidates) > 0 {
+		// A different book outside the incremental scope may already own a candidate.
+		result.AttachmentBytes, err = countMissing(candidates)
+		if err != nil {
+			return Direction{}, err
+		}
+	} else {
+		for _, size := range candidates {
+			result.AttachmentBytes += size
 		}
 	}
 	for i, keys := range [][]exchange.Key{p.Added, p.Updated, p.Deleted} {
@@ -178,13 +201,16 @@ type Service struct {
 }
 
 type cachedSnapshot struct {
+	assets  map[string]int64
 	groups  groups
 	version string
 	metrics SnapshotMetrics
 	created time.Time
+	indexes map[string]*recordIndex
 }
 
 type snapshotBuild struct {
+	assets  map[string]int64
 	done    chan struct{}
 	groups  groups
 	metrics SnapshotMetrics
@@ -206,6 +232,20 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "preview.assetPresence":
+		var req assetQuery
+		if err := json.Unmarshal(data, &req); err != nil {
+			return nil, err
+		}
+		return s.assetPresence(secret, req)
+	case "preview.incremental":
+		return s.serveIncremental(ctx, data)
+	case "preview.scopeSummary":
+		return s.serveScopedSummary(ctx, secret, data)
+	case "preview.manifest":
+		return s.serveManifest(ctx, secret, data)
+	case "preview.bodies":
+		return s.serveBodies(ctx, secret, data)
 	case "version":
 		if s.caches == nil {
 			return nil, errors.New("对方无法读取同步版本")
@@ -218,7 +258,7 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 		}
 		// V1 sends null and expects the bare summary. V2 requests metadata.
 		if string(data) == "true" {
-			return snapshotSummary{g.summary(), v, metrics}, nil
+			return snapshotSummary{Summary: g.summary(), Version: v, Metrics: metrics}, nil
 		}
 		return g.summary(), nil
 	case "compare":
@@ -284,7 +324,7 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 	build := &snapshotBuild{done: make(chan struct{})}
 	s.builds[key] = build
 	s.mu.Unlock()
-	build.groups, build.metrics, build.err = captureMeasured(ctx, secret)
+	build.groups, build.assets, build.metrics, build.err = captureMeasured(ctx, secret)
 	if build.err == nil {
 		after, versionErr := database.CurrentVersion(ctx)
 		if versionErr != nil {
@@ -299,7 +339,7 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 		build.err = ctx.Err()
 	}
 	if build.err == nil {
-		s.caches[key] = cachedSnapshot{groups: build.groups, version: version.String(), metrics: build.metrics, created: time.Now()}
+		s.caches[key] = cachedSnapshot{groups: build.groups, assets: build.assets, version: version.String(), metrics: build.metrics, created: time.Now(), indexes: map[string]*recordIndex{}}
 		pruneCaches(s.caches, maxCachedSnapshots)
 	}
 	close(build.done)
@@ -320,9 +360,43 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 	roundID := ch.NewTransferRoundID()
 	endRound := ch.BeginTransferRound(roundID)
 	defer endRound()
-	diagnostics := Diagnostics{RoundID: roundID}
+	diagnostics := Diagnostics{RoundID: roundID, Mode: "分页核对"}
+	if ch.PreviewVersion() < 3 {
+		diagnostics.Mode = "分组核对"
+		diagnostics.Fallback = "对方版本不支持分页"
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		diagnostics.Attempts = attempt + 1
+		var incremental *incrementalPlan
+		if ch.PreviewVersion() >= 3 {
+			var fallback string
+			incremental, fallback, err = s.incremental(ctx, ch)
+			if errors.Is(err, errPagedStale) {
+				continue
+			}
+			if err != nil {
+				return Preview{}, err
+			}
+			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
+			if incremental != nil {
+				diagnostics.Pending = incremental.pending
+			}
+			if incremental != nil && !incremental.full {
+				diagnostics.Mode = "增量核对"
+				if len(incremental.groups) == 0 {
+					fresh, currentErr := s.current(ctx, ch, "", "", incremental.local.String(), incremental.remote.String())
+					if currentErr != nil {
+						return Preview{}, currentErr
+					}
+					if !fresh {
+						continue
+					}
+					empty := Direction{ByType: map[string]Counts{}}
+					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
+					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
+				}
+			}
+		}
 		type snapshotResult struct {
 			version string
 			elapsed int64
@@ -339,7 +413,11 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		remoteStart := time.Now()
 		var peer snapshotSummary
 		var err error
-		if ch.PreviewVersion() >= 2 {
+		if incremental != nil {
+			err = ch.Call(ctx, "preview.scopeSummary", scopedSummaryRequest{
+				Version: incremental.remote.String(), Common: incremental.common, Groups: incremental.groups, Full: incremental.full,
+			}, &peer)
+		} else if ch.PreviewVersion() >= 2 {
 			err = ch.Call(ctx, "summary", true, &peer)
 		} else {
 			err = ch.Call(ctx, "summary", nil, &peer.Summary)
@@ -360,21 +438,74 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			return Preview{}, localResult.err
 		}
 		local := localResult.groups
+		var options exchange.Options
+		if incremental != nil {
+			if localResult.version != incremental.local.String() || peer.Version != incremental.remote.String() {
+				continue
+			}
+			if !incremental.full {
+				local = filterGroups(local, incremental.groups)
+			}
+			if local["settings"] != nil {
+				self, other := ch.PeerIdentities()
+				options.LocalSettings, err = configurationMatch(ctx, network.AuthenticatedPair{Local: self, Peer: other}, incremental.common, localResult.version)
+				if errors.Is(err, database.ErrPreviewStale) || errors.Is(err, database.ErrSyncBaselineUnavailable) {
+					continue
+				}
+				if err != nil {
+					return Preview{}, err
+				}
+				options.OtherSettings = peer.Configuration
+			}
+		}
 		a := local.summary()
 		compareStart := time.Now()
-		var res comparison
-		if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
-			return Preview{}, err
+		var remote groups
+		var other Direction
+		var localAssets, remoteAssets assetCounter
+		if incremental != nil && !incremental.full {
+			localAssets = countSnapshotAssets(ctx, localResult.version, func(q assetQuery) (assetReply, error) {
+				return s.assetPresence(secret, q)
+			})
+			remoteAssets = countSnapshotAssets(ctx, peer.Version, func(q assetQuery) (assetReply, error) {
+				var reply assetReply
+				err := ch.Call(ctx, "preview.assetPresence", q, &reply)
+				return reply, err
+			})
 		}
-		diagnostics.RemoteMetrics.add(res.Metrics)
-		if res.Groups == nil {
+		if ch.PreviewVersion() >= 3 {
+			var stats pageStats
+			remote, stats, err = pagedGroups(ctx, ch.Call, local, a, peer)
+			diagnostics.ManifestPages += stats.ManifestPages
+			diagnostics.BodyPages += stats.BodyPages
+			diagnostics.BodyRecords += stats.BodyRecords
+			diagnostics.RemoteMetrics.add(stats.Metrics)
+			if errors.Is(err, errPagedStale) {
+				continue
+			}
+			if err != nil {
+				return Preview{}, err
+			}
+			other, err = compareWith(remote, local, exchange.Options{LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}, remoteAssets)
+		} else {
+			var res comparison
+			if err = ch.Call(ctx, "compare", transfer{a, b, differences(local, b)}, &res); err != nil {
+				return Preview{}, err
+			}
+			diagnostics.RemoteMetrics.add(res.Metrics)
+			if res.Groups == nil {
+				continue
+			}
+			remote, err = combine(local, b, res.Groups)
+			other = res.Changes
+		}
+		var d Direction
+		if err == nil {
+			d, err = compareWith(local, remote, options, localAssets)
+		}
+		if errors.Is(err, errPagedStale) {
 			continue
 		}
-		remote, err := combine(local, b, res.Groups)
-		if err != nil {
-			return Preview{}, err
-		}
-		d, err := compare(local, remote)
 		if err != nil {
 			return Preview{}, err
 		}
@@ -386,21 +517,25 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			return Preview{}, err
 		}
 		if fresh {
-			diagnostics.ElapsedMS = time.Since(started).Milliseconds()
-			stats := ch.RoundTransferStats(roundID)
-			diagnostics.SentBytes = stats.SentBytes
-			diagnostics.ReceivedBytes = stats.ReceivedBytes
-			endRound()
-			if ch.PreviewVersion() >= 2 {
-				if peer, peerErr := ch.PeerRoundTransferStats(ctx, roundID); peerErr == nil {
-					diagnostics.PeerSentBytes = peer.SentBytes
-					diagnostics.PeerReceivedBytes = peer.ReceivedBytes
-				}
-			}
-			return Preview{Local: d, Remote: res.Changes, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version, Diagnostics: diagnostics}, nil
+			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
+			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}
 	return Preview{}, errors.New("两端数据仍在变化，请稍后重试")
+}
+
+func finishPreview(ctx context.Context, ch *network.Channel, result Preview, diagnostics Diagnostics, started time.Time, endRound func()) Preview {
+	diagnostics.ElapsedMS = time.Since(started).Milliseconds()
+	stats := ch.RoundTransferStats(diagnostics.RoundID)
+	diagnostics.SentBytes, diagnostics.ReceivedBytes = stats.SentBytes, stats.ReceivedBytes
+	endRound()
+	if ch.PreviewVersion() >= 2 {
+		if peer, err := ch.PeerRoundTransferStats(ctx, diagnostics.RoundID); err == nil {
+			diagnostics.PeerSentBytes, diagnostics.PeerReceivedBytes = peer.SentBytes, peer.ReceivedBytes
+		}
+	}
+	result.Diagnostics = diagnostics
+	return result
 }
 
 func pruneCaches(caches map[string]cachedSnapshot, capacity int) {
@@ -417,13 +552,13 @@ func pruneCaches(caches map[string]cachedSnapshot, capacity int) {
 }
 
 func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
-	finish, err := ch.BeginPreview()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	finish, err := ch.BeginPreviewContext(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer finish()
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
 	return s.current(ctx, ch, local, remote, localVersion, remoteVersion)
 }
 

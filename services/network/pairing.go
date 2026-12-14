@@ -68,7 +68,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	saved, known := m.cfg.Peers[id]
 	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
-		me.Preview, me.PreviewMax = 1, 2
+		me.Preview, me.PreviewMax = 1, m.previewMax
 		if existing := m.online[id]; existing != nil {
 			me.Existing = existing.token
 		}
@@ -180,6 +180,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		l.token = fmt.Sprintf("%x", token)
 		version := negotiatedPreview(me, other)
 		l.rpc = newChannel(ctx, c, secret, m.id < id, version)
+		l.rpc.localID, l.rpc.peerID = m.id, id
 	}
 	if old := m.online[id]; old != nil {
 		if old.rank >= l.rank {
@@ -311,6 +312,11 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 	if m.pending != p || ctx.Err() != nil || m.owner(a, id) != "" {
 		return false
 	}
+	if err = m.revokeSync(id); err != nil {
+		m.pending = nil
+		m.notify(err.Error())
+		return false
+	}
 	peer := m.cfg.Peers[id]
 	peer.Name = name
 	peer.Address = a
@@ -325,10 +331,12 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 
 var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")
 
+const previewProtocolMax = 3
+
 // Older peers only enable RPC for Preview == 1. Advertise extensions separately.
 func negotiatedPreview(a, b hello) int {
 	if a.Preview == 0 || b.Preview == 0 {
 		return 0
 	}
-	return max(1, min(a.PreviewMax, b.PreviewMax))
+	return max(1, min(a.PreviewMax, b.PreviewMax, previewProtocolMax))
 }

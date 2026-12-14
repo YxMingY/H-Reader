@@ -292,3 +292,110 @@ func TestSupplierSelectionAndChoices(t *testing.T) {
 		t.Fatal("new profiles", p.Added)
 	}
 }
+
+func TestConfirmedConfigurationMatrix(t *testing.T) {
+	const (
+		k1         = "synthetic-key-one"
+		k2         = "synthetic-key-two"
+		k3         = "synthetic-key-three"
+		url        = "https://example.invalid"
+		changedURL = "https://replacement.invalid"
+	)
+	for _, tc := range []struct {
+		name, localKey, otherKey, localURL, otherURL, wantKey, wantURL string
+		localSame, otherSame, trusted, conflict                        bool
+	}{
+		{"unchanged", k1, k1, url, url, k1, url, true, true, true, false},
+		{"local", k2, k1, url, url, k2, url, false, true, true, false},
+		{"other", k1, k2, url, url, k2, url, true, false, true, false},
+		{"same-concurrent", k2, k2, url, url, k2, url, false, false, true, false},
+		{"different-concurrent", k2, k3, url, url, k2, url, false, false, true, true},
+		{"untrusted", k1, k2, url, url, k1, url, false, false, false, true},
+		{"other-interface", k1, k2, url, changedURL, k2, changedURL, true, false, true, false},
+		{"local-interface", k2, k1, changedURL, url, k2, changedURL, false, true, true, false},
+		{"both-interface", k2, k3, url, changedURL, k2, url, false, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := NewState(), NewState()
+			profile(a, "qa", tc.localURL, tc.localKey, 1)
+			profile(b, "qa", tc.otherURL, tc.otherKey, 2)
+			// Ordinary operations on either side of an unresolved setting still merge.
+			first, last := Key{"notes", book + ":first"}, Key{"notes", book + ":last"}
+			put(b, first, 0, `{"text":"before"}`)
+			put(b, last, 3, `{"text":"after"}`)
+			key := Key{"settings", "api:key:qa"}
+			supplier := Key{"settings", "api:profile:qa"}
+			opt := Options{}
+			if tc.trusted {
+				opt.LocalSettings = map[string]bool{key.ID: tc.localSame}
+				opt.OtherSettings = map[string]bool{key.ID: tc.otherSame}
+			}
+			check := func(p Plan, wantKey, wantURL string) {
+				t.Helper()
+				var value string
+				var cfg config.APIProfile
+				must(t, json.Unmarshal([]byte(p.Result.Records[key].Data), &value))
+				must(t, json.Unmarshal([]byte(p.Result.Records[supplier].Data), &cfg))
+				if value != wantKey || cfg.BaseURL != wantURL || cfg.APIKey != "" ||
+					p.Result.Records[first] != b.Records[first] || p.Result.Records[last] != b.Records[last] {
+					t.Fatal("incorrect configuration or masked dependent changes")
+				}
+			}
+			p := merge(t, a, b, opt)
+			if (len(p.Conflicts) > 0) != tc.conflict {
+				t.Fatal("conflict", p.Conflicts)
+			}
+			check(p, tc.wantKey, tc.wantURL)
+			if tc.conflict {
+				opt.Choices = map[string]Choice{"qa": Other}
+				chosen := merge(t, a, b, opt)
+				check(chosen, tc.otherKey, tc.otherURL)
+				if !chosen.Derived[key] || len(chosen.Conflicts) != 0 {
+					t.Fatal("choice did not create a resolved operation")
+				}
+			}
+			raw, err := json.Marshal(p)
+			must(t, err)
+			if bytes.Contains(raw, []byte("synthetic-key")) {
+				t.Fatal("plaintext Key in merge diagnostics")
+			}
+		})
+	}
+}
+
+func TestConfirmedModelSelectionPreservesConcurrentLocalChange(t *testing.T) {
+	a, b := NewState(), NewState()
+	profile(a, "qa", "https://example.invalid", "synthetic-key", 1)
+	profile(b, "qa", "https://example.invalid", "synthetic-key", 1)
+	key := Key{"settings", "api:sidebar"}
+	put(a, key, 2, `{"profileId":"","model":""}`)
+	put(b, key, 3, `{"profileId":"qa","model":"model"}`)
+	opt := Options{LocalSettings: map[string]bool{key.ID: false}, OtherSettings: map[string]bool{key.ID: false}}
+	p := merge(t, a, b, opt)
+	if p.Result.Records[key].Data != a.Records[key].Data {
+		t.Fatal("concurrent cleared model was overridden")
+	}
+	opt.LocalSettings[key.ID] = true
+	p = merge(t, a, b, opt)
+	if p.Result.Records[key].Data != b.Records[key].Data {
+		t.Fatal("single-side model change did not propagate")
+	}
+}
+
+func TestPendingCredentialDefersDependentModelChange(t *testing.T) {
+	a, b := NewState(), NewState()
+	profile(a, "qa", "https://example.invalid", "synthetic-local", 1)
+	profile(b, "qa", "https://example.invalid", "synthetic-other", 2)
+	selection := Key{"settings", "api:sidebar"}
+	put(a, selection, 1, `{"profileId":"","model":""}`)
+	opt := Options{LocalSettings: map[string]bool{selection.ID: true}}
+	unresolved := merge(t, a, b, opt)
+	if len(unresolved.Conflicts) != 1 || unresolved.Result.Records[selection] != a.Records[selection] {
+		t.Fatal("pending credential applied a dependent model choice")
+	}
+	opt.Choices = map[string]Choice{"qa": Other}
+	resolved := merge(t, a, b, opt)
+	if len(resolved.Conflicts) != 0 || resolved.Result.Records[selection].Data != b.Records[selection].Data {
+		t.Fatal("resolved credential did not release its dependent choice")
+	}
+}

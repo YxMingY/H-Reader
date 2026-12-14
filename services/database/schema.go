@@ -49,5 +49,5 @@ func createSchema(tx *sql.Tx) error {
 			return err
 		}
 	}
-	return createChangeTriggers(tx, false)
+	return createChangeTriggers(tx, false, false)
 }

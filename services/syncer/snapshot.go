@@ -186,31 +186,31 @@ func (g groups) unpack() (exchange.State, map[string]int64, error) {
 }
 
 func capture(ctx context.Context, secret []byte) (groups, error) {
-	g, _, err := captureMeasured(ctx, secret)
+	g, _, _, err := captureMeasured(ctx, secret)
 	return g, err
 }
 
-func captureMeasured(ctx context.Context, secret []byte) (groups, SnapshotMetrics, error) {
+func captureMeasured(ctx context.Context, secret []byte) (groups, map[string]int64, SnapshotMetrics, error) {
 	var metrics SnapshotMetrics
 	dir, err := os.MkdirTemp("", "hreader-sync-preview-*")
 	if err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	defer os.RemoveAll(dir)
 	file, err := os.CreateTemp(dir, "snapshot-*.db")
 	if err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	path := file.Name()
 	if err := file.Close(); err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	started := time.Now()
 	meta, err := database.SnapshotTo(ctx, path, nil, true, false)
 	metrics.Snapshots = 1
 	metrics.SnapshotMS = time.Since(started).Milliseconds()
 	if err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	p := filepath.ToSlash(path)
 	if !strings.HasPrefix(p, "/") {
@@ -219,17 +219,17 @@ func captureMeasured(ctx context.Context, secret []byte) (groups, SnapshotMetric
 	u := url.URL{Scheme: "file", Path: p, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	defer db.Close()
 	started = time.Now()
 	state, err := exchange.ReadSnapshot(ctx, db, meta.Files)
 	metrics.ReadMS = time.Since(started).Milliseconds()
 	if err != nil {
-		return nil, metrics, err
+		return nil, nil, metrics, err
 	}
 	started = time.Now()
 	g, err := pack(state, meta.Assets, secret)
 	metrics.SerializeMS = time.Since(started).Milliseconds()
-	return g, metrics, err
+	return g, meta.Assets, metrics, err
 }

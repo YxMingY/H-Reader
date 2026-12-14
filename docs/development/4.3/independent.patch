@@ -1,0 +1,136 @@
+--- a/services/syncer/integration_test.go
++++ b/services/syncer/integration_test.go
+@@ -77 +77,20 @@
+-	manager, err := network.Start(identityPath, svc.Handle, database.RevokeSyncPeer)
++	manager, err := network.Start(identityPath, func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
++		if method == "version" && os.Getenv("QA_SIGNAL") != "" {
++			signal := os.Getenv("QA_SIGNAL")
++			if _, err := os.Stat(signal); os.IsNotExist(err) {
++				if err := os.WriteFile(signal, []byte{1}, 0600); err != nil {
++					return nil, err
++				}
++				for n := 0; n < 2000; n++ {
++					if _, err := os.Stat(signal + ".committed"); err == nil {
++						break
++					}
++					time.Sleep(time.Millisecond)
++				}
++				if _, err := os.Stat(signal + ".committed"); err != nil {
++					return nil, err
++				}
++			}
++		}
++		return svc.Handle(ctx, secret, method, raw)
++	}, database.RevokeSyncPeer)
+@@ -159,0 +179,16 @@
++		return nil
++	case "arm":
++		go func() {
++			for i := 0; i < 4000; i++ {
++				if _, err := os.Stat(req.Token); err == nil {
++					if e := database.ChangeRecord(database.Notes, peerTestBook, "late", func([]byte) (any, error) { return map[string]string{"text": "late synthetic edit"}, nil }); e != nil {
++						panic(e)
++					}
++					if e := os.WriteFile(req.Token+".committed", []byte{1}, 0600); e != nil {
++						panic(e)
++					}
++					return
++				}
++				time.Sleep(2 * time.Millisecond)
++			}
++		}()
+@@ -160,0 +196,2 @@
++	case "reuse":
++		return qaAddChat(peerTestBook, "reuse")
+@@ -261,0 +299,5 @@
++	if os.Getenv("QA_IMAGE") != "" {
++		if err := qaAddChat(fmt.Sprintf("%040x", 1), "source"); err != nil {
++			t.Fatal(err)
++		}
++	}
+@@ -354,0 +397,85 @@
++
++func qaAddChat(book, id string) error {
++	return (database.Session{Book: book, ID: id}).Save(map[string]any{"session_id": id, "messages": []any{map[string]any{"role": "user", "content": "QA", "attachments": []string{"data:image/jpeg;base64,/9j/2Q=="}}}})
++}
++func independentPeers(t *testing.T) (fixtureDevice, fixtureDevice, string, func()) {
++	t.Helper()
++	aRoot, bRoot := makePreviewFixtureProfiles(t)
++	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
++	t.Cleanup(stop)
++	a, b := startPreviewFixture(t, ctx, aRoot), startPreviewFixture(t, ctx, bRoot)
++	port := b.ask(t, fixtureRequest{Action: "status"}).Status.Port
++	a.ask(t, fixtureRequest{Action: "connect", Port: port})
++	waitStatus := func(d fixtureDevice, match func(fixtureStatus) bool) fixtureStatus {
++		t.Helper()
++		tick := time.NewTicker(20 * time.Millisecond)
++		defer tick.Stop()
++		for {
++			status := d.ask(t, fixtureRequest{Action: "status"}).Status
++			if match(status) {
++				return status
++			}
++			select {
++			case <-ctx.Done():
++				t.Fatal(ctx.Err())
++			case <-tick.C:
++			}
++		}
++	}
++	pending := func(s fixtureStatus) bool { return s.Pending != nil }
++	onA, onB := waitStatus(a, pending).Pending, waitStatus(b, pending).Pending
++	a.ask(t, fixtureRequest{Action: "decide", Token: onA.Token})
++	b.ask(t, fixtureRequest{Action: "decide", Token: onB.Token})
++	waitStatus(a, func(s fixtureStatus) bool { return s.Online[onA.ID] })
++	waitStatus(b, func(s fixtureStatus) bool { return s.Online[onB.ID] })
++	ac := a.ask(t, fixtureRequest{Action: "clock"}).Clocks
++	bc := b.ask(t, fixtureRequest{Action: "clock"}).Clocks
++	if len(ac.Sources) == 0 || !reflect.DeepEqual(ac.Sources, bc.Sources) {
++		t.Fatal("backup did not preserve the same source checkpoints")
++	}
++	seed := func() {
++		a.ask(t, fixtureRequest{Action: "seed", Token: onB.ID, ID: onA.ID, Local: ac, Peer: bc})
++		b.ask(t, fixtureRequest{Action: "seed", Token: onA.ID, ID: onB.ID, Local: bc, Peer: ac})
++	}
++	return a, b, onA.ID, seed
++}
++func TestIndependentSharedAsset(t *testing.T) {
++	t.Setenv("QA_IMAGE", "1")
++	a, b, peer, seed := independentPeers(t)
++	seed()
++	b.ask(t, fixtureRequest{Action: "reuse"})
++	delta := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
++	a.ask(t, fixtureRequest{Action: "clear"})
++	b.ask(t, fixtureRequest{Action: "clear"})
++	full := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
++	t.Logf("delta=%s/%d full=%s/%d, chats=%v/%v", delta.Diagnostics.Mode, delta.Local.AttachmentBytes, full.Diagnostics.Mode, full.Local.AttachmentBytes, delta.Local.ByType["chat_sessions"], full.Local.ByType["chat_sessions"])
++	if delta.Diagnostics.Mode != "增量核对" || full.Diagnostics.Mode != "分页核对" || full.Local.AttachmentBytes != 0 || delta.Local.AttachmentBytes != full.Local.AttachmentBytes {
++		t.Fatal("attachment totals disagree")
++	}
++}
++func TestIndependentLateEdit(t *testing.T) {
++	for _, mode := range []string{"first", "incremental", "empty"} {
++		t.Run(mode, func(t *testing.T) {
++
++			signal := filepath.Join(t.TempDir(), "version")
++			t.Setenv("QA_SIGNAL", signal)
++			a, b, peer, seed := independentPeers(t)
++			if mode != "first" {
++				seed()
++			}
++			if mode != "empty" {
++				b.ask(t, fixtureRequest{Action: "edit"})
++			}
++			a.ask(t, fixtureRequest{Action: "arm", Token: signal})
++			first := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
++			second := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
++			t.Logf("first local=%v remote=%v second local=%v remote=%v", first.Local.ByType["notes"], first.Remote.ByType["notes"], second.Local.ByType["notes"], second.Remote.ByType["notes"])
++			if _, err := os.Stat(signal + ".committed"); err != nil {
++				t.Fatal(err)
++			}
++			if first.Remote.ByType["notes"] != second.Remote.ByType["notes"] {
++				t.Fatal("late edit missed")
++			}
++		})
++	}
++}
