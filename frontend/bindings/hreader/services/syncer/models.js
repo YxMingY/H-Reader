@@ -37,6 +37,13 @@ export class DefaultSyncStatus {
              */
             this["Pending"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["PendingUnknown"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -141,6 +148,13 @@ export class WriteResult {
              * @type {number | undefined}
              */
             this["Pending"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["PendingUnknown"] = undefined;
         }
 
         Object.assign(this, $$source);

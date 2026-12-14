@@ -6,28 +6,44 @@ const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
 const defaults = ref(null), updatingDefault = ref(false)
 const defaultLabel = { on: '开启', off: '关闭', pending: '待核对', unknown: '状态未知', unsupported: '版本不支持' }
+// Device discovery polls every 800 ms. Reuse the displayed status between
+// checks, and refresh immediately after a connection or preview changes.
+let nextCheck = 0
 let checkingDefault = false
+let revision = 0
 async function checkDefault(id) {
-  if (!id || checkingDefault || updatingDefault.value) return
+  if (!id || checkingDefault || updatingDefault.value || syncDevice.value === id || Date.now() < nextCheck) return
+  const request = revision
   checkingDefault = true
   try {
     const status = await api.DefaultSyncStatus(id)
-    if (editing.value === id && !updatingDefault.value) defaults.value = status
+    if (request === revision) {
+      defaults.value = status
+      nextCheck = Date.now() + (status.PendingUnknown || status.Peer === 'unknown' ? 1500 : 5000)
+    }
   } catch {
-    if (editing.value === id) defaults.value = null
+    if (request === revision) defaults.value = null
   } finally {
     checkingDefault = false
+    if (request !== revision) void checkDefault(editing.value)
   }
 }
-watch([editing, state], ([id], [previous]) => {
+function invalidateDefault() {
+  revision++
+  nextCheck = 0
+}
+watch([editing, () => state.value.online?.[editing.value], syncDevice], ([id], [previous]) => {
+  invalidateDefault()
   if (id !== previous) defaults.value = null
   void checkDefault(id)
 })
+watch(state, () => { void checkDefault(editing.value) })
 async function disableDefault(id) {
   updatingDefault.value = true
+  invalidateDefault()
   await run(() => api.DisableDefaultSync(id), '已关闭本机默认同步')
   updatingDefault.value = false
-  await checkDefault(id)
+  await checkDefault(editing.value)
 }
 watch(() => state.value.name, () => {
   name.value = state.value.name
@@ -88,7 +104,8 @@ async function remove(id) {
         </div>
         <template v-if="editing===id">
           <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
-          <p v-if="defaults?.Pending">
+          <p v-if="defaults?.PendingUnknown">暂时无法核对待处理配置，稍后自动重试。</p>
+          <p v-else-if="defaults?.Pending">
             {{ defaults.Pending }} 项配置待处理
             <button :disabled="!state.preview?.[id]" @click="syncDevice = id">处理配置冲突</button>
           </p>

@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import { createRenderer, nextTick, ref, shallowRef } from 'vue'
+
+// Render the actual panel and dialog with isolated device state and no Wails calls.
+async function mount(t, name, api) {
+  const { descriptor } = parse(readFileSync(new URL(name, import.meta.url), 'utf8'))
+  const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
+    .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
+    .replace(/import (\{[^}]+\}) from '.\/devices'/, 'const $1 = globalThis.testDevices')
+  const state = shallowRef({ name: 'A', peers: { b: { Name: 'B' } }, online: { b: true } })
+  const syncDevice = ref('')
+  globalThis.testDevices = { api, state, syncDevice, error: ref('') }
+  const component = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+  delete globalThis.testDevices
+  const node = (text = '') => ({ text, children: [], focus() {}, addEventListener() {} })
+  const body = node()
+  const renderer = createRenderer({
+    querySelector: () => body,
+    createElement: () => node(), createText: node, createComment: () => node(),
+    insert(el, parent, anchor) {
+      parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, el)
+      el.parent = parent
+    },
+    remove(el) { el.parent.children.splice(el.parent.children.indexOf(el), 1) },
+    parentNode: el => el.parent,
+    nextSibling: el => el.parent.children[el.parent.children.indexOf(el) + 1],
+    patchProp(el, key, _, value) { el[key] = value },
+    setElementText(el, text) { el.text = text },
+    setText(el, text) { el.text = text },
+  })
+  const app = renderer.createApp(component.default)
+  const previous = globalThis.document
+  globalThis.document = { activeElement: null }
+  t.after(() => { app.unmount(); globalThis.document = previous })
+  app.mount(body)
+  const all = el => [el, ...el.children.flatMap(all)]
+  return { state, syncDevice, click: text => all(body).find(el => el.text === text).onClick(),
+    text: () => all(body).map(el => el.text).join('') }
+}
+
+test('状态读取失败时保留确认结果，重查只读取待处理项', async t => {
+  let reads = 0
+  const view = await mount(t, 'SyncPreview.vue', {
+    PendingSync: async () => ({ ID: 'round', Local: 'confirmed', Peer: 'confirmed', PendingUnknown: true }),
+    DefaultSyncStatus: async () => {
+      if (++reads === 1) throw new Error('offline')
+      return { Pending: 1 }
+    },
+  })
+  view.syncDevice.value = 'b'
+  await nextTick()
+  await nextTick()
+  assert.match(view.text(), /暂时无法核对/)
+  assert.doesNotMatch(view.text(), /两台设备已完成同步|继续未完成/)
+  await view.click('重新核对')
+  assert.match(view.text(), /暂时无法核对/)
+  await view.click('重新核对')
+  await nextTick()
+  assert.match(view.text(), /部分完成，还有 1 项配置待处理/)
+  assert.equal(reads, 2)
+})
+
+test('管理面板复用状态，预览期间暂停查询，关闭后重新读取', async t => {
+  let reads = 0
+  const view = await mount(t, 'DevicePanel.vue', {
+    DefaultSyncStatus: async () => { reads++; return { Local: 'on', Peer: 'on' } },
+  })
+  view.click('管理')
+  await nextTick()
+  for (const [id, expected] of [['', 1], ['b', 1], ['b', 1], ['', 2]]) {
+    view.syncDevice.value = id
+    view.state.value = { ...view.state.value }
+    await nextTick()
+    assert.equal(reads, expected)
+  }
+})

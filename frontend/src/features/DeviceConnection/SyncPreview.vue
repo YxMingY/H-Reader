@@ -207,6 +207,24 @@ async function write(resume = false) {
   }
 }
 
+async function refreshPending() {
+  const current = receipt.value
+  const request = generation
+  const id = syncDevice.value
+  if (!current?.PendingUnknown || updating.value) return
+  updating.value = true
+  try {
+    const status = await api.DefaultSyncStatus(id)
+    if (receipt.value === current && !status.PendingUnknown) {
+      receipt.value = { ...current, PendingUnknown: false, Pending: status.Pending ?? 0 }
+    }
+  } catch {
+    // Keep the confirmed receipt and offer a read-only retry.
+  } finally {
+    if (request === generation) updating.value = false
+  }
+}
+
 function close() {
   if (committing.value) return
   syncDevice.value = ''
@@ -221,9 +239,13 @@ function close() {
         <h3>与 {{ state.peers?.[syncDevice]?.Name || '设备' }} 同步预览</h3>
         <p v-if="committing" role="status">正在准备并核对两台设备的写入结果…</p>
         <p v-else-if="busy" role="status">正在比较两台设备…</p>
-        <p v-else-if="updating" role="status">正在检查预览是否有更新…</p>
+        <p v-else-if="updating && !receipt" role="status">正在检查预览是否有更新…</p>
         <p v-if="failure" role="alert">{{ failure }}</p>
-        <p v-if="complete && receipt.Pending" role="status">本轮部分完成，还有 {{ receipt.Pending }} 项配置待处理。</p>
+        <p v-if="complete && receipt.PendingUnknown" role="status">
+          本轮已确认，暂时无法核对待处理配置。
+          <button :disabled="updating" @click="refreshPending">重新核对</button>
+        </p>
+        <p v-else-if="complete && receipt.Pending" role="status">本轮部分完成，还有 {{ receipt.Pending }} 项配置待处理。</p>
         <p v-else-if="complete" role="status">两台设备已完成同步。</p>
         <template v-if="receipt">
           <dl class="receipt">

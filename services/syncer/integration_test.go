@@ -257,6 +257,23 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 			return v, nil
 		}
 	}
+	if sig := os.Getenv("HREADER_SYNC_PAUSE_REPLY"); sig != "" {
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			v, err := next(ctx, secret, method, raw)
+			if err == nil && method == os.Getenv("HREADER_SYNC_PAUSE_METHOD") {
+				if _, armed := os.Stat(sig + ".arm"); armed == nil {
+					if err := os.WriteFile(sig+".waiting", nil, 0600); err != nil {
+						return nil, err
+					}
+					if err := waitFixtureFile(ctx, sig+".done"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return v, err
+		}
+	}
 	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer, svc.CoordinateConnection)
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +330,60 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		}
 		res.DefaultSync = svc.DefaultSyncStatus(ctx, ch)
 		return nil
+	case "overlap-close", "overlap-preview":
+		// Hold the remote reply until the local operation has started.
+		closing := req.Action == "overlap-close"
+		action := "default-sync"
+		if closing {
+			action = "auto"
+		}
+		done := make(chan error, 1)
+		var first fixtureResponse
+		go func() {
+			done <- handlePreviewFixture(ctx, manager, svc, chats, db, fixtureRequest{Action: action, ID: req.ID}, &first)
+		}()
+		if err := waitFixtureFile(ctx, req.Token+".waiting"); err != nil {
+			return err
+		}
+		release := func() error { return os.WriteFile(req.Token+".done", nil, 0600) }
+		if closing {
+			err := handlePreviewFixture(ctx, manager, svc, chats, db, fixtureRequest{Action: "default-close", ID: req.ID}, res)
+			if e := release(); e != nil {
+				return e
+			}
+			if err != nil {
+				return err
+			}
+			if err := <-done; !errors.Is(err, database.ErrPreviewStale) {
+				return fmt.Errorf("expected retired preparation, got %v", err)
+			}
+			return nil
+		}
+		// Release independently: preview should queue behind the in-flight query.
+		released := make(chan error, 1)
+		time.AfterFunc(75*time.Millisecond, func() { released <- release() })
+		err := handlePreviewFixture(ctx, manager, svc, chats, db, fixtureRequest{Action: "preview", ID: req.ID}, res)
+		if e := <-released; e != nil {
+			return e
+		}
+		if e := <-done; e != nil {
+			return e
+		}
+		if first.DefaultSync.Local != "on" {
+			return errors.New("failed concurrent state check")
+		}
+		return err
+	case "read-pending-canceled":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		res.Write = WriteResult{ID: req.Token, Local: database.RoundConfirmed, Peer: database.RoundConfirmed}
+		res.Write.readPending(canceled, ch)
+		res.DefaultSync = svc.DefaultSyncStatus(canceled, ch)
+		return nil
 	case "default-close":
 		err := manager.WithPairedPeer(req.ID, func(local, generation string) error {
 			_, err := database.CoordinateSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: req.ID, Generation: generation}, 0, true)
@@ -320,7 +391,7 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		})
 		if err == nil {
 			if ch, err := manager.PreviewChannel(req.ID); err == nil {
-				svc.CoordinateConnection(ctx, ch)
+				svc.NotifyDefaultSyncClosed(ch)
 			}
 		}
 		return err
@@ -1857,6 +1928,16 @@ func TestAutomaticSyncDefersOnlyConflictingConfiguration(t *testing.T) {
 	if partial.Local != database.RoundConfirmed || partial.Peer != database.RoundConfirmed || partial.Pending != 1 {
 		t.Fatalf("partial result did not complete both confirmations: %+v", partial)
 	}
+	unavailable := a.ask(t, fixtureRequest{Action: "read-pending-canceled", ID: pa, Token: partial.ID})
+	if unavailable.DefaultSync.Local != "unknown" || !unavailable.DefaultSync.PendingUnknown {
+		t.Fatal("failed status read reported a known setting or pending count")
+	}
+	if !unavailable.Write.PendingUnknown || unavailable.Write.ID != partial.ID || unavailable.Write.Local != database.RoundConfirmed || unavailable.Write.Peer != database.RoundConfirmed {
+		t.Fatal("failed count must retain confirmation and mark pending unknown")
+	}
+	if retry := a.ask(t, fixtureRequest{Action: "default-sync", ID: pa}).DefaultSync; retry.PendingUnknown || retry.Pending != 1 {
+		t.Fatalf("read-only retry lost pending conflict: %+v", retry)
+	}
 	for _, operation := range []int{100, 102} {
 		if b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: operation}).Notes != 1 {
 			t.Fatalf("source operation %d missing", operation)
@@ -2066,5 +2147,68 @@ func TestAutomaticPendingChoiceReloadsModelRoute(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("mock endpoint did not receive the model request")
+	}
+}
+
+func TestDefaultSyncConcurrentRequests(t *testing.T) {
+	for _, tc := range []struct {
+		action, method string
+		reverse        bool
+	}{
+		{"overlap-close", "write.ready", false}, {"overlap-close", "write.ready", true},
+		{"overlap-preview", "defaultSync.state", false},
+	} {
+		t.Run(fmt.Sprintf("%s/reverse=%t", tc.action, tc.reverse), func(t *testing.T) {
+			sig := filepath.Join(t.TempDir(), "reply")
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			t.Cleanup(cancel)
+			rootA, rootB := makePreviewFixtureProfiles(t, false)
+			a := startPreviewFixture(t, ctx, rootA)
+			b := startPreviewFixture(t, ctx, rootB, "HREADER_SYNC_PAUSE_REPLY="+sig, "HREADER_SYNC_PAUSE_METHOD="+tc.method)
+			var pa, pb string
+			if tc.reverse {
+				pb, pa = connectWriteFixtures(t, ctx, b, a)
+			} else {
+				pa, pb = connectWriteFixtures(t, ctx, a, b)
+			}
+			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true})
+			a.ask(t, fixtureRequest{Action: "edit"})
+			before := b.ask(t, fixtureRequest{Action: "notes"}).Notes
+			if err := os.WriteFile(sig+".arm", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := a.ask(t, fixtureRequest{Action: tc.action, ID: pa, Token: sig})
+			if got := b.ask(t, fixtureRequest{Action: "notes"}).Notes; got != before {
+				t.Fatal("unexpected commit", got)
+			}
+			if tc.action == "overlap-preview" {
+				if result.Preview.Confirmation == "" || result.Preview.Remote.ByType["notes"].Added != 1 {
+					t.Fatal("manual preview lost change")
+				}
+				return
+			}
+			// Check propagation without an extra status RPC that could hide a lost close.
+			deadline := time.Now().Add(3 * time.Second)
+			for b.ask(t, fixtureRequest{Action: "default-stored-round", ID: pb}).Write.ID != "" {
+				if time.Now().After(deadline) {
+					t.Fatal("queued close notification not delivered")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			for _, pair := range []struct {
+				d  fixtureDevice
+				id string
+			}{{a, pa}, {b, pb}} {
+				testDefaultStatus(t, pair.d, pair.id, "off", "off")
+				if pair.d.try(t, fixtureRequest{Action: "resume", ID: pair.id}).Error == "" {
+					t.Fatal("retired preparation resumed")
+				}
+			}
+			again := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			if again.Diagnostics.Mode != "增量核对" || again.Remote.ByType["notes"].Added != 1 {
+				t.Fatal("close advanced cursor or invalidated baseline")
+			}
+		})
 	}
 }

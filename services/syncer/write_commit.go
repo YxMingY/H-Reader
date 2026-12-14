@@ -19,7 +19,8 @@ type WriteResult struct {
 	ID, Local, Peer     string
 	AttachmentBytes     int64
 	PeerAttachmentBytes int64
-	Pending             int `json:",omitempty"`
+	Pending             int  `json:",omitempty"`
+	PendingUnknown      bool `json:",omitempty"`
 }
 
 type roundCommand struct {
@@ -363,8 +364,12 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 }
 
 func callWriteRound(ctx context.Context, ch *network.Channel, method string, request roundCommand) (roundStatus, error) {
+	return callCheckedRound(ctx, ch, method, request, nil)
+}
+
+func callCheckedRound(ctx context.Context, ch *network.Channel, method string, request roundCommand, check func() error) (roundStatus, error) {
 	var remote roundStatus
-	if err := ch.Call(ctx, method, request, &remote); err != nil {
+	if err := ch.CallChecked(ctx, method, request, &remote, check); err != nil {
 		return roundStatus{}, err
 	}
 	if remote.Ref != request.Ref || remote.State != database.RoundPrepared && remote.State != database.RoundCommitted && remote.State != database.RoundConfirmed && remote.State != database.RoundAbandoned {
@@ -469,6 +474,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		return result, err
 	}
 	originFirst := false
+	var authorizeFirstCommit func() error
 	if local.State == database.RoundPrepared {
 		d, err := readDiskWrite(local)
 		if err != nil {
@@ -485,6 +491,15 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 			permission, err := defaultSyncPermission(ctx, ch)
 			if err != nil || permission != d.Offer.Automatic {
 				return result, needsFreshPreview(ctx, ch, local, peer.Ref)
+			}
+			// A close can win while write.ready or another RPC is in flight.
+			// Order the first commit decision against close under the pairing
+			// lock, after acquiring the outbound slot. Never hold it over I/O.
+			// Once either side has committed, recovery must finish that round.
+			authorizeFirstCommit = func() error {
+				return ch.WithWriteAuthorization(func() error {
+					return requireDefaultSyncPermission(ctx, ch, d.Offer.Automatic)
+				})
 			}
 		}
 		if err := requireWriteVersion(ctx, local.Expected); err != nil {
@@ -522,7 +537,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		request.Receipt = local.Receipt
 	}
 	if peer.State == database.RoundPrepared {
-		next, err := callWriteRound(ctx, ch, "write.commit", request)
+		next, err := callCheckedRound(ctx, ch, "write.commit", request, authorizeFirstCommit)
 		if err != nil {
 			result.Peer = ""
 			if local.State == database.RoundPrepared && err.Error() == errDefaultSyncUnavailable.Error() {
@@ -549,7 +564,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		return result, err
 	}
 	result.Local = database.RoundConfirmed
-	result.Pending = s.pendingConfigs(ctx, ch)
+	result.readPending(ctx, ch)
 	return result, nil
 }
 

@@ -83,7 +83,9 @@ func (s *Service) automaticWrite(ctx context.Context, ch *network.Channel) (Writ
 		defer s.CancelWritePreview(ch, preview.Confirmation)
 	}
 	if preview.Diagnostics.Mode == "增量核对" && preview.LocalSummary == "" && preview.RemoteSummary == "" {
-		return WriteResult{Pending: s.pendingConfigs(ctx, ch)}, nil
+		result := WriteResult{}
+		result.readPending(ctx, ch)
+		return result, nil
 	}
 	if preview.Confirmation == "" {
 		return WriteResult{}, database.ErrSyncRoundBusy
@@ -91,10 +93,9 @@ func (s *Service) automaticWrite(ctx context.Context, ch *network.Channel) (Writ
 	return s.confirmWrite(ctx, ch, preview.Confirmation, nil, false, permission)
 }
 
-func (s *Service) pendingConfigs(ctx context.Context, ch *network.Channel) int {
+// An unavailable count must not turn an already confirmed partial result
+// into a success, or cause the caller to replay a committed write.
+func (result *WriteResult) readPending(ctx context.Context, ch *network.Channel) {
 	n, err := database.ReadSyncPendingCount(ctx, roundKey(ch, writeRef{}))
-	if err != nil {
-		return 0
-	}
-	return n
+	result.Pending, result.PendingUnknown = n, err != nil
 }

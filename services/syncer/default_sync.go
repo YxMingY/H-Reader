@@ -13,8 +13,9 @@ import (
 const defaultSyncWriteVersion = 2
 
 type DefaultSyncStatus struct {
-	Local, Peer string
-	Pending     int `json:",omitempty"`
+	Local, Peer    string
+	Pending        int  `json:",omitempty"`
+	PendingUnknown bool `json:",omitempty"`
 }
 
 var errDefaultSyncUnavailable = errors.New("当前设备连接无法核对默认同步设置")
@@ -87,18 +88,29 @@ func DefaultSyncSetting(local database.SyncDefault) string {
 }
 
 func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) DefaultSyncStatus {
+	status := DefaultSyncStatus{Local: "unknown", Peer: "unknown"}
+	if ch == nil {
+		status.PendingUnknown = true
+		return status
+	}
+	count, countErr := database.ReadSyncPendingCount(ctx, roundKey(ch, writeRef{}))
+	status.Pending, status.PendingUnknown = count, countErr != nil
 	if !defaultSyncCapable(ch) {
-		status := DefaultSyncStatus{Local: "off", Peer: "unsupported"}
-		if ch != nil {
-			status.Pending = s.pendingConfigs(ctx, ch)
+		status.Peer = "unsupported"
+		if local, err := database.ReadSyncDefault(ctx, roundKey(ch, writeRef{})); err == nil {
+			status.Local = DefaultSyncSetting(local)
 		}
 		return status
 	}
 	local, peer, err := coordinateDefaultSync(ctx, ch)
-	status := DefaultSyncStatus{Local: DefaultSyncSetting(local), Peer: "unknown", Pending: s.pendingConfigs(ctx, ch)}
 	if err != nil {
+		// A failed read must not be presented as a confirmed local close.
+		if current, readErr := readDefaultSync(ctx, ch); readErr == nil {
+			status.Local = DefaultSyncSetting(current)
+		}
 		return status
 	}
+	status.Local = DefaultSyncSetting(local)
 	status.Peer = DefaultSyncSetting(peer)
 	if defaultSyncAgreed(local, peer) {
 		status.Local, status.Peer = "on", "on"
@@ -107,7 +119,31 @@ func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) De
 }
 
 func (s *Service) CoordinateConnection(ctx context.Context, ch *network.Channel) {
-	_, _, _ = coordinateDefaultSync(ctx, ch)
+	if !defaultSyncCapable(ch) {
+		return
+	}
+	for _, delay := range []time.Duration{0, 200 * time.Millisecond, time.Second} {
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		if _, _, err := coordinateDefaultSync(ctx, ch); err == nil {
+			return
+		}
+	}
+}
+
+// The local close is already durable. Its notification may be queued behind
+// the very preparation it invalidates. Reconnection also exchanges counters.
+func (s *Service) NotifyDefaultSyncClosed(ch *network.Channel) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+		defer cancel()
+		s.CoordinateConnection(ctx, ch)
+	}()
 }
 
 // defaultSyncPermission fixes the user consent version for an automatic

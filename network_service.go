@@ -163,7 +163,8 @@ func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (sync
 		value, err := database.ReadSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
 		if err == nil {
 			status.Local = syncer.DefaultSyncSetting(value)
-			status.Pending, err = database.ReadSyncPendingCount(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
+			count, countErr := database.ReadSyncPendingCount(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
+			status.Pending, status.PendingUnknown = count, countErr != nil
 		}
 		return err
 	})
@@ -181,7 +182,7 @@ func (s *NetworkService) DisableDefaultSync(ctx context.Context, id string) erro
 		return err
 	}
 	if ch, err := s.manager.PreviewChannel(id); err == nil {
-		s.sync.CoordinateConnection(ctx, ch)
+		s.sync.NotifyDefaultSyncClosed(ch)
 	}
 	return nil
 }

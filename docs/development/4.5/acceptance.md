@@ -1,6 +1,6 @@
 # 4.5 验收标准与记录
 
-**待开发，以下用例均未执行。** 按[任务书](task.md)分批复验。每次记录基线、实现提交、平台、测试命令、结果和限制。使用独立身份和隔离目录、合成 PDF 与测试凭据。日志只保留脱敏计数与判定。桌面操作遵循 [AGENTS.md](../../../AGENTS.md)。
+**2026-12-14 D1、D2 技术复验通过，R01～R03 已修复，可进入 D3。** 本次仅核对 T01～T06 及相关回归，T07～T12 和用户验收尚未完成。按[任务书](task.md)分批复验。每次记录基线、实现提交、平台、测试命令、结果和限制。使用独立身份和隔离目录、合成 PDF 与测试凭据。日志只保留脱敏计数与判定。桌面操作遵循 [AGENTS.md](../../../AGENTS.md)。
 
 ## 技术验收
 
@@ -43,3 +43,65 @@ git diff --check
 ## 放行记录
 
 D1、D2 通过后开放 D3 事件接入。交付报告与独立复验分别记录，不以进程测试代替用户桌面结果。跳过项记录决定人、理由与剩余风险。数据丢失、越权传输、错误凭据绑定、重复写入或冲突被越过均阻止放行。最终决定由用户与验收方共同记录。
+
+## 2026-12-14 D1、D2 独立复核
+
+审查范围为 `62403df..9ea418f`，实现提交 `5c28f61`、`8b1cd93`。在 macOS 上用隔离目录、合成数据与环回配对进程验证。自动轮次仅由测试夹具触发。未运行桌面或真实双机，Windows amd64 仅交叉编译。复现时通过 Go overlay 扩展 integration_test.go 的测试夹具，不替换生产实现。
+
+| 项目 | 复核结果 |
+| --- | --- |
+| T01、T02 | 升级、设备隔离、取消及过期、丢回执恢复、离线关闭、旧许可失效和重新开启的专项各通过两轮 |
+| T03 | 未通过。原有接收端关闭、首端已提交后恢复、解绑重配及协议协商用例通过，发起端关闭见 R01。旧版实机未测 |
+| T04 | 两轮均观察到连续位置 100、未决 101 和 103、已处理 102 和 104～105。一轮重启后首次自动检查失败，另一轮通过。后续单独复跑三次通过，重连并发问题见 R02 |
+| T05 | 接口改动导致旧选择失效、反向选择、最终回执恢复和下一次模拟模型请求通过。仅核对测试所覆盖的脱敏路径 |
+| T06 | 成功复跑中，重启后仅剩冲突时无新批次，手动未选拒绝，解决后空轮通过。计数读取失败见 R03。通知合并留到 D3 |
+
+### R01 · P1 发起端关闭后仍能开始自动提交
+
+在 `services/syncer/write_commit.go` 的 finishWriteRound 中，许可核对早于 write.ready。若发起端在等待 ready 响应时关闭，关闭通知与当前请求竞争，接收端仍持有旧许可。发起端可直接发出 write.commit，随后又按对端已提交的恢复规则完成本地写入。
+
+复现 3/3。建立已开启的 A/B 关系，A 新增一条笔记。B 处理 write.ready 后先不返回，通知 A 的并发任务执行夹具 default-close，待关闭调用成功返回再放行 ready。B 的笔记从 1 条变为 2 条，双方均 confirmed，后续协调显示 off/off。关闭发生时两端均未提交。
+
+复验要求：对同一设备对将本地关闭与首笔提交授权按明确顺序处理。关闭先完成时应撤销准备，双方均不写入、不推进游标，关闭消息不能因通道忙静默丢失。双方互换角色复测。已有一端提交时仍允许仅恢复原批次。
+
+### R02 · P1 开关协调与预览争用同一连接
+
+`services/syncer/default_sync.go` 的 coordinateDefaultSync 直接调用 ch.Call。连接上线、管理面板刷新和自动许可核对都可能发出该请求。`services/network/transport_modern.go` 的 callModern 在已有等待者时立即返回错误。普通回归中三端直连预览 5 轮有 1 轮返回“正在等待对方设备响应”，T04 重连后 2 轮有 1 轮返回“当前设备连接无法核对默认同步设置”。后者隐藏底层原因，未单独证明与前者同源。两个用例之后各单独复跑 3 次通过。
+
+复现 3/3。已稳定连接时由 A 查询默认同步状态，B 处理 defaultSync.state 后暂停回包，A 同时发起手动预览。预览立即返回“正在等待对方设备响应”。放行状态回包后关系仍为 on/on。
+
+复验要求：同一设备对协调请求合并或串行执行，状态展示优先读缓存，手动操作不会被后台查询抢占。不可在持有配对锁时等待网络。协调未完成或失败不得放行自动写入，重连后能重试。覆盖双向同时连接、管理面板持续刷新、关闭和三端直连。
+
+### R03 · P2 待处理数读取失败被解释为零
+
+静态审查发现 `services/syncer/pending_config.go` 的 pendingConfigs 在查询失败时返回 0。finishWriteRound 已确认后使用该值，SyncPreview.vue 在计数为零时显示全部完成。未实测数据库故障。建议区分未知与零，保留已提交事实，重新查询状态，避免误报或重放业务写入。
+
+### 回归证据
+
+Go 全量单独运行、七包慢网竞态、153 项前端测试、生产前端构建、Windows amd64 交叉编译与提交差异空白检查通过。字节计数专项连续 20 次通过，同读用例 5 次未复现超时。沿用交付报告中的基础命令，另执行以下专项。普通复跑通过不能替代上述受控时序复验。
+
+```sh
+go test -count=2 -v ./services/syncer ./services/database ./services/network -run '^(TestDefaultSync|TestAutomatic|TestSyncRelationshipUpgradeAndRestore)'
+go test -count=20 ./services/network -run '^TestPreviewTransferRoundByteAccounting$'
+go test -count=5 ./services/syncer -run '^(TestSharedReadingDefersOnlyProgress|TestWriteThreePairedPeersPreserveOriginalOperation)$'
+go test -count=3 ./services/syncer -run '^(TestAutomaticSyncDefersOnlyConflictingConfiguration|TestWriteThreePairedPeersPreserveOriginalOperation)$'
+```
+
+## 2026-12-14 R01～R03 修复与复验
+
+在交付版本 `9ea418f` 上修正。以下结果覆盖前文首次复核的三个问题。生产调度仍未接入，用户验收表保持待测。
+
+| 编号 | 修正与验收结果 |
+| --- | --- |
+| R01 | 首次自动提交在取得发送位置后、发出请求前，与本机关闭在同一配对锁下确定顺序。网络等待不持有配对锁。暂停 ready 回包后关闭，双向建连分别验证。对端笔记数不变，未额外查询状态也收到关闭通知，双方均不能恢复已撤销的准备，下一次增量预览仍包含该笔记。已有一端写入时可核实原轮，不夹带新变更 |
+| R02 | 同一现代连接上的主动请求按序发送，排队可取消。管理面板复用最近状态，当前设备预览期间暂停轮询，关闭预览后刷新。连接协调和关闭通知失败时有限重试。暂停设置查询回包再发起预览，回包后预览正常完成。取消等待者未中断在途请求，原连接可继续比较 |
+| R03 | 查询失败用 PendingUnknown 表示，保留双方确认结果，未确认的预览读取失败则返回重试提示。用取消的查询上下文验证未知状态，重新读取仍有一项冲突。Vue 组件测试验证首次重查失败仍可重查，再次成功显示部分完成，无业务重放。后续 D3 通知也应区分未知和零 |
+
+复跑 Go 全量及七包慢网竞态通过。并发关闭与预览、未决缺口、三端转发和同读各连续 5 轮通过。排队取消、传输计数各 10 轮通过。补充本机开关读取失败显示未知后，再跑 Go 全量和 D1、D2 专项竞态通过。前端 155 项测试、前端生产构建、macOS 生产编译、Windows amd64 交叉编译及差异检查通过。仍有前端大分块及 macOS 链接目标版本警告。测试使用本机隔离进程和模拟 Vue 渲染，未操作真实桌面、未模拟物理磁盘损坏、未做真实双机测试。
+
+```sh
+go test -count=5 -v ./services/syncer -run '^(TestDefaultSyncConcurrentRequests|TestAutomaticSyncDefersOnlyConflictingConfiguration|TestWriteThreePairedPeersPreserveOriginalOperation|TestSharedReadingDefersOnlyProgress)$'
+go test -count=10 ./services/network -run 'TestQueuedCallCancellationDoesNotCancelOwner|TestPreviewTransferRoundByteAccounting'
+go test -race -count=1 ./services/syncer -run '^(TestAutomatic|TestDefaultSync)'
+node --test $(rg --files frontend/src -g '*.test.js')
+```

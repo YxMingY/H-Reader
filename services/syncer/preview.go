@@ -427,7 +427,11 @@ func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic bo
 			}
 			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
 			if incremental != nil {
-				diagnostics.Pending = int64(s.pendingConfigs(ctx, ch))
+				count, err := database.ReadSyncPendingCount(ctx, roundKey(ch, writeRef{}))
+				if err != nil {
+					return Preview{}, errors.New("无法核对待处理配置，请稍后重试")
+				}
+				diagnostics.Pending = int64(count)
 				if !automatic && (incremental.pending > 0 || diagnostics.Pending > 0) && !slices.Contains(incremental.groups, "settings") {
 					incremental.groups = append(incremental.groups, "settings")
 					slices.Sort(incremental.groups)

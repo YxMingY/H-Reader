@@ -367,3 +367,45 @@ func TestModernPreviewCancelRacesCompletion(t *testing.T) {
 	}
 	assertSamePair(t, a, b, left, right)
 }
+
+func TestQueuedCallCancellationDoesNotCancelOwner(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	handler := func(ctx context.Context, secret []byte, method string, input json.RawMessage) (any, error) {
+		if method == "held" {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return echoModern(ctx, secret, method, input)
+	}
+	a, b := instance(t, "", handler), instance(t, "", handler)
+	left, right := dialTestPair(t, a, b, b.port)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { var reply string; done <- left.Call(ctx, "held", "first", &reply) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	queued, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer stop()
+	var reply string
+	err := left.CallChecked(queued, "echo", "queued", &reply, func() error {
+		t.Error("canceled request reached dispatch")
+		return nil
+	})
+	close(release)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	retryPreviewCall(t, ctx, left)
+	assertSamePair(t, a, b, left, right)
+}

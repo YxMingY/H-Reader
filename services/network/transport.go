@@ -52,6 +52,7 @@ type Channel struct {
 	mu                sync.Mutex
 	writeMu           sync.Mutex
 	next              uint64
+	outbound          chan struct{}
 	wait              chan frame
 	waitRound         string
 	cancelAck         chan struct{}
@@ -81,6 +82,7 @@ func newChannel(ctx context.Context, c *websocket.Conn, secret []byte, preferred
 	c.SetReadLimit(chunkSize)
 	return &Channel{
 		ctx: ctx, conn: c, secret: secret, preferred: preferred,
+		outbound:       make(chan struct{}, 1),
 		previewVersion: previewVersion, preview: make(chan struct{}, 1),
 		roundStats: map[string]TransferStats{},
 	}
@@ -478,12 +480,41 @@ func (c *Channel) read() (frame, error) {
 }
 
 func (c *Channel) Call(ctx context.Context, method string, input, output any) error {
+	return c.CallChecked(ctx, method, input, output, nil)
+}
+
+// CallChecked serializes outbound RPCs on modern links. Incoming requests and
+// replies remain independent. Check runs after queueing, before dispatch, and
+// must not make network calls. Legacy links cannot issue guarded requests.
+func (c *Channel) CallChecked(ctx context.Context, method string, input, output any, check func() error) error {
 	body, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
 	if c.previewVersion >= 3 {
+		select {
+		case c.outbound <- struct{}{}:
+			defer func() { <-c.outbound }()
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.ctx.Done():
+			return c.ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
 		return c.callModern(ctx, method, body, output)
+	}
+	if check != nil {
+		return ErrSyncWriteUnavailable
 	}
 	if err = ctx.Err(); err != nil {
 		return err
