@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,16 +45,21 @@ type writePreview struct {
 }
 
 type preparedWrite struct {
-	offer       writeOffer
-	manifest    string
-	local, peer exchange.State
-	sizes       map[string]int64
-	options     exchange.Options
-	plan        exchange.Plan
-	reverse     bool
-	created     time.Time
-	channel     *network.Channel
+	offer          writeOffer
+	manifest       string
+	local, peer    exchange.State
+	sizes          map[string]int64
+	options        exchange.Options
+	plan           exchange.Plan
+	reverse        bool
+	created        time.Time
+	channel        *network.Channel
+	credentials    credentialSources
+	outgoingKeys   map[string]bool
+	outgoingAssets map[string]int64
 }
+
+func timeSinceExpired(p preparedWrite) bool { return time.Since(p.created) >= writePreviewTTL }
 
 func writeProof(request writeRequest) string {
 	b, _ := json.Marshal(request)
@@ -74,11 +80,18 @@ func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, lo
 	if incr != nil {
 		offer.Common, offer.Groups, offer.Full = incr.common, incr.groups, incr.full
 	}
+	a, _, aErr := local.unpack()
+	b, _, bErr := remote.unpack()
+	if aErr != nil || bErr != nil {
+		return
+	}
+	aliases := choiceAliases(a, b)
 	allowed := map[string]bool{}
-	for _, direction := range []Direction{preview.Local, preview.Remote} {
-		for _, conflict := range direction.KeyConflicts {
-			allowed[conflict.ProfileID] = true
-		}
+	for _, conflict := range preview.Local.KeyConflicts {
+		allowed[conflict.ProfileID] = true
+	}
+	for _, conflict := range preview.Remote.KeyConflicts {
+		allowed[choiceID(conflict.ProfileID, aliases)] = true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -154,7 +167,7 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 	if err = requireWriteVersion(ctx, request.Offer.SourceVersion); err != nil {
 		return preparedWrite{}, err
 	}
-	return p, nil
+	return p, s.rememberPrepared(p)
 }
 
 func requireWriteVersion(ctx context.Context, expected string) error {
@@ -251,24 +264,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	if err = requireWriteVersion(ctx, o.TargetVersion); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.preparedWrites == nil {
-		s.preparedWrites = make(map[string]preparedWrite)
-	}
-	for id, prior := range s.preparedWrites {
-		if time.Since(prior.created) >= writePreviewTTL {
-			delete(s.preparedWrites, id)
-		}
-	}
-	if prior, found := s.preparedWrites[o.ID]; found && (prior.manifest != p.manifest || prior.channel != ch) {
-		return "", errInvalidConfirmation
-	}
-	if _, found := s.preparedWrites[o.ID]; !found && len(s.preparedWrites) >= maxWritePreviews {
-		return "", errors.New("等待处理的同步过多")
-	}
-	s.preparedWrites[o.ID] = p
-	return p.manifest, nil
+	return p.manifest, s.rememberPrepared(p)
 }
 
 func makeWritePlan(ch *network.Channel, request writeRequest, local, remote groups, options exchange.Options, reverse bool) (preparedWrite, error) {
@@ -280,8 +276,13 @@ func makeWritePlan(ch *network.Channel, request writeRequest, local, remote grou
 	if err != nil || validateWriteRecords(b, incoming) != nil {
 		return preparedWrite{}, errInvalidWriteRecords
 	}
+	first, second := a, b
+	if reverse {
+		first, second = b, a
+	}
+	aliases := choiceAliases(first, second)
 	allowed := map[string]bool{}
-	for _, dir := range []struct {
+	for i, dir := range []struct {
 		from, to exchange.State
 		settings exchange.Options
 	}{
@@ -293,26 +294,17 @@ func makeWritePlan(ch *network.Channel, request writeRequest, local, remote grou
 			return preparedWrite{}, errInvalidWriteRecords
 		}
 		for _, c := range preview.Conflicts {
-			allowed[c.ProfileID] = true
+			id := c.ProfileID
+			if (i == 0) == reverse {
+				id = choiceID(id, aliases)
+			}
+			allowed[id] = true
 		}
 	}
 	if err := validateChoices(allowed, request.Choices); err != nil {
 		return preparedWrite{}, err
 	}
-	options.Choices = make(map[string]exchange.Choice, len(request.Choices))
-	for id, choice := range request.Choices {
-		if choice != exchange.Local && choice != exchange.Other {
-			return preparedWrite{}, errInvalidConfirmation
-		}
-		if reverse {
-			if choice == exchange.Local {
-				choice = exchange.Other
-			} else {
-				choice = exchange.Local
-			}
-		}
-		options.Choices[id] = choice
-	}
+	options.Choices = directionalChoices(request.Choices, aliases, reverse)
 	plan, err := exchange.Merge(a, b, options)
 	if err != nil {
 		return preparedWrite{}, errInvalidWriteRecords
@@ -326,8 +318,96 @@ func makeWritePlan(ch *network.Channel, request writeRequest, local, remote grou
 		}
 		have[hash] = size
 	}
+	credentials, err := findCredentialSources(plan, a, b)
+	if err != nil {
+		return preparedWrite{}, err
+	}
+	otherOptions := exchange.Options{
+		LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings,
+		Choices: directionalChoices(request.Choices, aliases, !reverse),
+	}
+	other, err := exchange.Merge(b, a, otherOptions)
+	if err != nil {
+		return preparedWrite{}, errInvalidWriteRecords
+	}
+	outgoing, err := findCredentialSources(other, b, a)
+	if err != nil {
+		return preparedWrite{}, err
+	}
+	outgoingKeys := map[string]bool{}
+	for _, id := range outgoing.peer {
+		outgoingKeys[id] = true
+	}
 	return preparedWrite{
 		offer: request.Offer, manifest: writeProof(request), local: a, peer: b, sizes: have,
 		options: options, plan: plan, reverse: reverse, created: time.Now(), channel: ch,
+		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have),
 	}, nil
+}
+
+func flipChoice(choice exchange.Choice) exchange.Choice {
+	if choice == exchange.Local {
+		return exchange.Other
+	}
+	return exchange.Local
+}
+
+// choiceAliases maps a responder's portable profile ID to the initiator's ID
+// when both IDs identify the same uniquely configured supplier and endpoint.
+func choiceAliases(initiator, responder exchange.State) map[string]string {
+	type endpoint struct{ provider, url string }
+	local := map[endpoint]string{}
+	for key := range initiator.Records {
+		if key.Entity != "settings" || !strings.HasPrefix(key.ID, profileRecord) {
+			continue
+		}
+		id := strings.TrimPrefix(key.ID, profileRecord)
+		if profile, found := getProfile(initiator.Records, id); found {
+			e := endpoint{profile.Provider, profile.BaseURL}
+			if _, duplicate := local[e]; duplicate {
+				local[e] = ""
+			} else {
+				local[e] = id
+			}
+		}
+	}
+	aliases := map[string]string{}
+	for key := range responder.Records {
+		if key.Entity != "settings" || !strings.HasPrefix(key.ID, profileRecord) {
+			continue
+		}
+		id := strings.TrimPrefix(key.ID, profileRecord)
+		if _, exact := initiator.Records[key]; exact {
+			continue
+		}
+		if profile, found := getProfile(responder.Records, id); found {
+			if other := local[endpoint{profile.Provider, profile.BaseURL}]; other != "" {
+				aliases[id] = other
+			}
+		}
+	}
+	return aliases
+}
+
+func choiceID(id string, aliases map[string]string) string {
+	if canonical := aliases[id]; canonical != "" {
+		return canonical
+	}
+	return id
+}
+
+func directionalChoices(chosen map[string]exchange.Choice, aliases map[string]string, reverse bool) map[string]exchange.Choice {
+	if !reverse {
+		return chosen
+	}
+	out := map[string]exchange.Choice{}
+	for id, choice := range chosen {
+		out[id] = flipChoice(choice)
+	}
+	for id, canonical := range aliases {
+		if choice, found := chosen[canonical]; found {
+			out[id] = flipChoice(choice)
+		}
+	}
+	return out
 }

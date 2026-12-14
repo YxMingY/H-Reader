@@ -252,3 +252,25 @@ func (s *Snapshot) readConfig(providers, prefs bool) error {
 	}
 	return nil
 }
+
+// ReadSyncFiles binds independent portable settings to the same version as
+// the record manifest. The returned bytes stay in the local commit service.
+func ReadSyncFiles(ctx context.Context, expected string) (string, map[string][]byte, error) {
+	s, err := Current()
+	if err != nil {
+		return "", nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	defer conn.Close()
+	version, files, _, err := readProfileVersion(ctx, s, conn)
+	if err != nil {
+		return "", nil, err
+	}
+	if version.String() != expected {
+		return "", nil, ErrPreviewStale
+	}
+	return s.dir, files, nil
+}

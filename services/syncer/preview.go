@@ -235,6 +235,23 @@ func New() *Service {
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
+	case "write.asset", "write.credentials":
+		ch := network.ChannelFromContext(ctx)
+		if ch == nil || ch.WriteVersion() == 0 {
+			return nil, network.ErrSyncWriteUnavailable
+		}
+		if method == "write.asset" {
+			var req assetBlock
+			if json.Unmarshal(data, &req) != nil {
+				return nil, errWriteAsset
+			}
+			return s.serveAsset(ctx, ch, req)
+		}
+		var req credentialRequest
+		if json.Unmarshal(data, &req) != nil {
+			return nil, errWriteCredential
+		}
+		return s.serveCredentials(ctx, ch, req)
 	case "write.plan":
 		ch := network.ChannelFromContext(ctx)
 		if ch == nil || ch.WriteVersion() == 0 {

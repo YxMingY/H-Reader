@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"hreader/services/backup"
+	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/exchange"
 	"hreader/services/network"
@@ -49,11 +51,13 @@ type fixtureRequest struct {
 }
 
 type fixtureResponse struct {
-	Error         string
-	Status        fixtureStatus
-	Clocks        fixtureClocks
-	Preview       Preview
-	LocalPlanSize int
+	Error             string
+	Status            fixtureStatus
+	Clocks            fixtureClocks
+	Preview           Preview
+	LocalPlanSize     int
+	AttachmentBytes   int64
+	CredentialMatches bool
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -143,7 +147,7 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		}
 		res.Preview, err = svc.Preview(ctx, ch)
 		return err
-	case "prepare", "stale-before-commit":
+	case "prepare", "prepare-material", "stale-before-commit":
 		ch, err := manager.PreviewChannel(req.ID)
 		if err != nil {
 			return err
@@ -158,6 +162,20 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			return err
 		}
 		res.LocalPlanSize = len(p.plan.Added) + len(p.plan.Updated) + len(p.plan.Deleted)
+		if req.Action == "prepare-material" {
+			material, err := collectWriteMaterial(ctx, p)
+			if err != nil {
+				return err
+			}
+			res.AttachmentBytes = material.Bytes
+			if data := material.Files[providersFile]; len(data) > 0 {
+				var settings config.APISettings
+				if err := json.Unmarshal(data, &settings); err != nil {
+					return err
+				}
+				res.CredentialMatches = len(settings.Profiles) == 1 && settings.Profiles[0].APIKey == "qa-key-other"
+			}
+		}
 		if req.Action == "stale-before-commit" {
 			if err := database.ChangeRecord(database.Notes, peerTestBook, "committed-after-prepare", func([]byte) (any, error) {
 				return map[string]string{"text": "write between prepare and commit"}, nil
@@ -207,6 +225,23 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "uncache":
 		svc.InvalidateAll()
 		return nil
+	case "save-api":
+		profile := config.APIProfile{ID: "qa", Provider: "openai", BaseURL: "https://example.test/v1", APIKey: req.Token}
+		data, err := json.Marshal(config.APISettings{Version: 2, Profiles: []config.APIProfile{profile}})
+		if err != nil {
+			return err
+		}
+		profile.APIKey = ""
+		return database.TrackSettings("api", map[string]any{
+			"profile:qa": profile, "key:qa": req.Token, "sidebar": config.APISelection{}, "inline": config.APISelection{},
+		}, func() error {
+			path := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json")
+			return os.WriteFile(path, data, 0600)
+		})
+	case "damage-image":
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte{0xff, 0xd8, 0xff, 0xd9}))
+		dir := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data")
+		return os.WriteFile(assetPath(dir, hash), []byte("damaged"), 0600)
 	case "reuse":
 		for _, id := range []string{"reuse-one", "reuse-two"} {
 			if err := saveFixtureImage(peerTestBook, id); err != nil {
@@ -606,5 +641,47 @@ func TestWritePlanTwoAuthenticatedProcesses(t *testing.T) {
 	current := a.ask(t, fixtureRequest{Action: "preview", ID: peerA}).Preview
 	if current.Remote.ByType["notes"].Added != 2 {
 		t.Fatalf("next preview omitted post-prepare write: %+v", current)
+	}
+}
+
+func TestWriteAssetsDeduplicatesAndRepairs(t *testing.T) {
+	a, b, peer, _, _ := pairedPreviewFixtures(t, true)
+	b.ask(t, fixtureRequest{Action: "reuse"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
+	res := a.ask(t, fixtureRequest{Action: "prepare-material", ID: peer, Token: preview.Confirmation})
+	if res.AttachmentBytes != 0 {
+		t.Fatalf("a cross-book attachment was retransmitted: %d bytes", res.AttachmentBytes)
+	}
+	a.ask(t, fixtureRequest{Action: "damage-image"})
+	res = a.ask(t, fixtureRequest{Action: "prepare-material", ID: peer, Token: preview.Confirmation})
+	if res.AttachmentBytes != 4 {
+		t.Fatalf("expected one repaired image, received %d bytes", res.AttachmentBytes)
+	}
+	res = a.ask(t, fixtureRequest{Action: "prepare-material", ID: peer, Token: preview.Confirmation})
+	if res.AttachmentBytes != 0 {
+		t.Fatalf("verified content was retransmitted: %d bytes", res.AttachmentBytes)
+	}
+}
+
+func TestWriteCredentialsAreSelectedAfterPreview(t *testing.T) {
+	a, b, peer, _, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-local"})
+	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-other"})
+	preview := a.ask(t, fixtureRequest{Action: "preview", ID: peer}).Preview
+	bits, err := json.Marshal(preview)
+	if err != nil || len(preview.Local.KeyConflicts) != 1 || strings.Contains(string(bits), "qa-key") {
+		t.Fatal("preview was invalid or contained a credential")
+	}
+	if got := a.try(t, fixtureRequest{Action: "prepare-material", ID: peer, Token: preview.Confirmation}).Error; got != errInvalidConfirmation.Error() {
+		t.Fatalf("missing choice returned %q", got)
+	}
+	req := fixtureRequest{Action: "prepare-material", ID: peer, Token: preview.Confirmation, Choices: map[string]exchange.Choice{"qa": exchange.Other}}
+	result := a.ask(t, req)
+	if !result.CredentialMatches {
+		t.Fatal("the selected remote credential did not match")
+	}
+	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-rotated"})
+	if got := a.try(t, req).Error; got != database.ErrPreviewStale.Error() {
+		t.Fatalf("changed peer credential did not expire the old choice: %q", got)
 	}
 }
