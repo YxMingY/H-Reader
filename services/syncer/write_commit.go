@@ -16,8 +16,9 @@ import (
 
 // WriteResult describes the two durable directions of one user-authorized round.
 type WriteResult struct {
-	ID, Local, Peer string
-	AttachmentBytes int64
+	ID, Local, Peer     string
+	AttachmentBytes     int64
+	PeerAttachmentBytes int64
 }
 
 type roundCommand struct {
@@ -120,7 +121,7 @@ func stageLocal(ctx context.Context, p preparedWrite) (database.SyncRound, error
 	var result database.SyncRound
 	err = p.channel.WithWriteAuthorization(func() error {
 		var err error
-		result, err = database.StageSyncRound(ctx, key, p.offer.Initiator, p.expectedVersion(), body)
+		result, err = database.StageSyncRound(ctx, key, p.offer.Initiator, p.expectedVersion(), body, material.Bytes)
 		return err
 	})
 	return result, err
@@ -419,7 +420,10 @@ func (s *Service) ResumeWrite(ctx context.Context, ch *network.Channel) (result 
 }
 
 func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, local database.SyncRound, peer roundStatus) (WriteResult, error) {
-	result := WriteResult{ID: local.Key.ID, Local: local.State, Peer: peer.State}
+	result := WriteResult{
+		ID: local.Key.ID, Local: local.State, Peer: peer.State,
+		AttachmentBytes: local.Receipt.AttachmentBytes, PeerAttachmentBytes: peer.Receipt.AttachmentBytes,
+	}
 	if peer.Initiator != local.Initiator {
 		return result, database.ErrSyncRoundConflict
 	}

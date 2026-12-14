@@ -32,8 +32,9 @@ type Preview struct {
 	LocalSummary, RemoteSummary string
 	LocalVersion, RemoteVersion string
 	Diagnostics                 Diagnostics
-	Confirmation                string   `json:",omitempty"`
-	ChoiceProfiles              []string `json:",omitempty"`
+	Confirmation                string                       `json:",omitempty"`
+	ChoiceProfiles              []string                     `json:",omitempty"`
+	ChoiceDetails               map[string]ChoiceDescription `json:",omitempty"`
 }
 
 type Diagnostics struct {

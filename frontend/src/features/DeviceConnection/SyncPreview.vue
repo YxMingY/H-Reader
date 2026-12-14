@@ -227,6 +227,7 @@ function close() {
             <dt>{{ sideName }}</dt><dd>{{ statusLabel(receipt.Peer) }}</dd>
             <template v-if="receipt.AttachmentBytes != null">
               <dt>本机接收的附件</dt><dd>{{ bytes(receipt.AttachmentBytes) }}</dd>
+              <dt>{{ sideName }}接收的附件</dt><dd>{{ bytes(receipt.PeerAttachmentBytes || 0) }}</dd>
             </template>
           </dl>
         </template>
@@ -269,9 +270,17 @@ function close() {
             </tbody>
           </table>
           <fieldset v-for="profile in result.ChoiceProfiles || []" :key="profile">
-            <legend>为配置 {{ profile }} 选择接口与 Key</legend>
-            <label><input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="local"> {{ state.name || '本机' }}（本机）</label>
-            <label><input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="other"> {{ sideName }}（另一台设备）</label>
+            <legend>为 {{ result.ChoiceDetails?.[profile]?.LocalName || result.ChoiceDetails?.[profile]?.RemoteName || profile }} 选择接口与 Key</legend>
+            <label>
+              <input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="local">
+              {{ state.name || '本机' }}（本机）
+              <small v-if="result.ChoiceDetails?.[profile]?.LocalEndpoint">{{ result.ChoiceDetails[profile].LocalEndpoint }}</small>
+            </label>
+            <label>
+              <input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="other">
+              {{ sideName }}（另一台设备）
+              <small v-if="result.ChoiceDetails?.[profile]?.RemoteEndpoint">{{ result.ChoiceDetails[profile].RemoteEndpoint }}</small>
+            </label>
           </fieldset>
           <p v-if="!result.Confirmation">此连接支持只读预览。</p>
           <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">

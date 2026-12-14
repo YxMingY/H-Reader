@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -117,6 +118,7 @@ func (s *Service) rememberWritePreview(ch *network.Channel, preview *Preview, lo
 	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed}
 	preview.Confirmation = id
 	preview.ChoiceProfiles = slices.Sorted(maps.Keys(allowed))
+	preview.ChoiceDetails = describeChoices(a, b, aliases, preview.ChoiceProfiles)
 }
 
 func (s *Service) CancelWritePreview(ch *network.Channel, id string) {
@@ -507,4 +509,42 @@ func applySharedChoices(plan *exchange.Plan, request writeRequest, keys []string
 		delete(plan.Derived, k)
 	}
 	return nil
+}
+
+type ChoiceDescription struct {
+	Provider, LocalName, LocalEndpoint, RemoteName, RemoteEndpoint string
+}
+
+func publicEndpoint(raw string) string {
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: endpoint.Path}).String()
+}
+
+func describeChoices(local, peer exchange.State, aliases map[string]string, ids []string) map[string]ChoiceDescription {
+	remoteIDs := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(aliases)) {
+		canonical := aliases[id]
+		if remoteIDs[canonical] == "" {
+			remoteIDs[canonical] = id
+		}
+	}
+	result := make(map[string]ChoiceDescription, len(ids))
+	for _, id := range ids {
+		own, _ := getProfile(local.Records, id)
+		remote, found := getProfile(peer.Records, id)
+		if !found && remoteIDs[id] != "" {
+			remote, _ = getProfile(peer.Records, remoteIDs[id])
+		}
+		name := own.Provider
+		if name == "" {
+			name = remote.Provider
+		}
+		result[id] = ChoiceDescription{Provider: name,
+			LocalName: own.Name, LocalEndpoint: publicEndpoint(own.BaseURL),
+			RemoteName: remote.Name, RemoteEndpoint: publicEndpoint(remote.BaseURL)}
+	}
+	return result
 }

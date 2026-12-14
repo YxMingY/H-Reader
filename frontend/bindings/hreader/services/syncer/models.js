@@ -86,6 +86,13 @@ export class WriteResult {
              */
             this["AttachmentBytes"] = 0;
         }
+        if (!("PeerAttachmentBytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["PeerAttachmentBytes"] = 0;
+        }
 
         Object.assign(this, $$source);
     }

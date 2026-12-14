@@ -84,7 +84,7 @@ func TestManualSyncCommitCrashFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StageSyncRound(t.Context(), syncCrashKey, syncCrashKey.Local, v.String(), []byte(`{"qa":"test-stage"}`)); err != nil {
+	if _, err := StageSyncRound(t.Context(), syncCrashKey, syncCrashKey.Local, v.String(), []byte(`{"qa":"test-stage"}`), 0); err != nil {
 		t.Fatal(err)
 	}
 	peer := SyncRoundReceipt{Before: Version{Device: "qa-other-device", Config: strings.Repeat("a", 64), Epoch: "qa-peer"}}

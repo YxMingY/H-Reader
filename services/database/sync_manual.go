@@ -32,8 +32,9 @@ type SyncRoundKey struct {
 }
 
 type SyncRoundReceipt struct {
-	Before, After Version
-	Sources       map[string]SyncCursor
+	Before, After   Version
+	Sources         map[string]SyncCursor
+	AttachmentBytes int64
 }
 
 type SyncRound struct {
@@ -112,8 +113,8 @@ func LookupSyncRound(ctx context.Context, key SyncRoundKey) (SyncRound, error) {
 
 // StageSyncRound writes a private, complete plan before making it available
 // for commit. A stage filename never comes from the transport.
-func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected string, payload []byte) (SyncRound, error) {
-	if _, err := uuid.Parse(key.ID); err != nil || key.Local == key.Peer || key.Local == "" || key.Peer == "" || key.Scope != FullSyncScope ||
+func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected string, payload []byte, attachmentBytes int64) (SyncRound, error) {
+	if _, err := uuid.Parse(key.ID); err != nil || attachmentBytes < 0 || key.Local == key.Peer || key.Local == "" || key.Peer == "" || key.Scope != FullSyncScope ||
 		len(key.Manifest) != 64 || expected == "" || initiator != key.Local && initiator != key.Peer {
 		return SyncRound{}, ErrSyncRoundConflict
 	}
@@ -168,7 +169,7 @@ func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected s
 		if err != nil {
 			return err
 		}
-		result = SyncRound{Key: key, Initiator: initiator, Expected: expected, State: RoundPrepared, Stage: name, StageHash: stageDigest(payload), Receipt: SyncRoundReceipt{Before: version, Sources: sources}}
+		result = SyncRound{Key: key, Initiator: initiator, Expected: expected, State: RoundPrepared, Stage: name, StageHash: stageDigest(payload), Receipt: SyncRoundReceipt{Before: version, Sources: sources, AttachmentBytes: attachmentBytes}}
 		r, err := json.Marshal(result.Receipt)
 		if err != nil {
 			return err
@@ -363,7 +364,7 @@ func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundRec
 
 func validSyncReceipt(r SyncRoundReceipt) bool {
 	if r.Before.Device == "" || r.Before.Device != r.After.Device || r.Before.Epoch != r.After.Epoch ||
-		len(r.Sources) > maxPlannedChanges || r.Before.Sequence < 0 || r.Before.Sequence > r.After.Sequence || r.After.Epoch == "" || r.Before.Config == "" || r.After.Config == "" {
+		len(r.Sources) > maxPlannedChanges || r.AttachmentBytes < 0 || r.Before.Sequence < 0 || r.Before.Sequence > r.After.Sequence || r.After.Epoch == "" || r.Before.Config == "" || r.After.Config == "" {
 		return false
 	}
 	for origin, cursor := range r.Sources {
@@ -381,6 +382,7 @@ func RecordSyncPeerReady(ctx context.Context, key SyncRoundKey, proof SyncRoundR
 		return ErrSyncRoundConflict
 	}
 	proof.After = Version{}
+	proof.AttachmentBytes = 0
 	body, err := json.Marshal(proof)
 	if err != nil {
 		return err
@@ -395,6 +397,7 @@ func RecordSyncPeerReady(ctx context.Context, key SyncRoundKey, proof SyncRoundR
 		}
 		if r.PeerReceipt.Before.Device != "" {
 			r.PeerReceipt.After = Version{}
+			r.PeerReceipt.AttachmentBytes = 0
 			saved, _ := json.Marshal(r.PeerReceipt)
 			if string(saved) != string(body) {
 				return ErrSyncRoundConflict
