@@ -212,6 +212,11 @@ func (p *Plan) links(local, other State, routes map[string]route, onlyNew bool) 
 				if err != nil {
 					return err
 				}
+				// Both peers keep their own IDs for mirrored branches. Once
+				// remapped, an identical pin already has the right local owner.
+				if ok && same(old, r) {
+					continue
+				}
 				p.Derived[k] = true
 			}
 		}

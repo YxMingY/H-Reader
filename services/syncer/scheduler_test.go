@@ -66,6 +66,12 @@ func TestSchedulerDebouncesWithMaximumDelayAndStops(t *testing.T) {
 		if len(runs) != 1 || (<-runs).reasons != (1<<readingClosed|1<<progressCommitted) {
 			t.Fatal("book exit did not release final progress immediately")
 		}
+		a.committed(database.CommittedChanges{FromPeer: "peer", Content: true, Derived: database.ChangeKinds{Content: true}})
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if len(runs) != 1 || (<-runs).reasons != 1<<contentCommitted {
+			t.Fatal("a new locally derived operation did not reach its relationship")
+		}
 		a.committed(database.CommittedChanges{Content: true})
 		stop()
 		time.Sleep(time.Minute)

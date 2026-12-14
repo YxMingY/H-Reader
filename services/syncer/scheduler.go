@@ -211,10 +211,17 @@ func (a *AutomaticScheduler) committed(change database.CommittedChanges) {
 			signalSchedule(pair)
 			continue
 		}
-		if !pair.enabled || id == change.FromPeer {
+		if !pair.enabled {
 			continue
 		}
-		for reason, present := range changes {
+		categories := changes
+		if id == change.FromPeer {
+			categories = [triggerCount]bool{
+				contentCommitted: change.Derived.Content, progressCommitted: change.Derived.Progress,
+				configurationCommitted: change.Derived.Configuration,
+			}
+		}
+		for reason, present := range categories {
 			if present {
 				pair.queue.offer(now, syncTrigger(reason), syncDebounce[reason])
 			}

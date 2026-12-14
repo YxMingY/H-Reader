@@ -75,6 +75,23 @@ func pullAutomatic(d fixtureDevice, t *testing.T) fixtureResponse {
 	return d.ask(t, fixtureRequest{Action: "scheduler-evidence"})
 }
 
+// Establish the baseline by observation, rather than a fixed sleep. A race
+// build can take longer to finish the independent work from a new pairing.
+func waitQuietScheduledPair(t *testing.T, d fixtureDevice, peer string) {
+	t.Helper()
+	d.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 150})
+	eventuallyFixture(t, "peer's completed cursor-only check", func() bool {
+		return slices.ContainsFunc(pullAutomatic(d, t).AutoTraces, func(trace fixtureAutoTrace) bool {
+			if trace.Peer != peer {
+				return false
+			}
+			t.Logf("cursor check reasons=%d mode=%q fallback=%q bodies=%d failed=%t completed=%t pending=%d", trace.Reasons, trace.Diagnostics.Mode, trace.Diagnostics.Fallback, trace.Diagnostics.BodyRecords, trace.Failed, trace.Result.ID != "", trace.Result.Pending)
+			return !trace.Failed && trace.Result.ID == "" && trace.Diagnostics.Mode == "增量核对" && trace.Diagnostics.BodyRecords == 0
+		})
+	})
+	d.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 0})
+}
+
 func TestScheduledSyncFromCommitsAndPeriodicCursorCheck(t *testing.T) {
 	a, b, pa, pb := openScheduledPair(t)
 	first := enableScheduledPair(t, a, pa)
@@ -189,7 +206,8 @@ func TestScheduledSyncForwardsOnceAcrossThreeRelationships(t *testing.T) {
 	enableScheduledPair(t, b, pc)
 	// The newly created C profile may contribute versions while establishing
 	// B/C. Drain those independent changes before measuring A's new origin.
-	time.Sleep(750 * time.Millisecond)
+	waitQuietScheduledPair(t, b, pc)
+	waitQuietScheduledPair(t, b, pb)
 	pullAutomatic(b, t)
 	a.ask(t, fixtureRequest{Action: "edit"})
 	waitScheduledNotes(t, c, 2)
@@ -200,12 +218,6 @@ func TestScheduledSyncForwardsOnceAcrossThreeRelationships(t *testing.T) {
 	}
 	eventuallyFixture(t, "B forwards A's source to C", func() bool {
 		traces := pullAutomatic(b, t).AutoTraces
-		for _, trace := range traces {
-			if trace.Peer == pb && trace.Reasons&(1<<contentCommitted) != 0 &&
-				!trace.Failed && trace.Diagnostics.BodyRecords != 0 {
-				t.Fatal("B requested record bodies after receiving A's change")
-			}
-		}
 		return slices.ContainsFunc(traces, func(trace fixtureAutoTrace) bool {
 			return trace.Peer == pc && trace.Reasons&(1<<contentCommitted) != 0 && trace.Result.Local == database.RoundConfirmed
 		})
@@ -403,12 +415,32 @@ func TestScheduledConflictMatchesManualAndFileChoice(t *testing.T) {
 	if len(notices) != 1 || notices[0].Pending != 1 || notices[0].PendingUnknown {
 		t.Fatalf("wrong partial notification: %+v", notices)
 	}
+	waitQuietScheduledPair(t, b, pb)
+	// Let the preceding partial batch's combined notification be delivered
+	// before checking that only-pending cursor checks stay silent.
+	time.Sleep(2100 * time.Millisecond)
+	pullAutomatic(b, t)
+	aBefore := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version
+	bBefore := b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version
 	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 150})
-	time.Sleep(850 * time.Millisecond)
-	if got := pullAutomatic(b, t); len(got.AutoNotices) > 1 {
-		t.Fatal("unresolved conflict repeatedly notified")
-	}
+	var quiet int
+	eventuallyFixture(t, "two silent pending-only probes", func() bool {
+		got := pullAutomatic(b, t)
+		if len(got.AutoNotices) > 0 {
+			t.Fatal("pending-only probe produced a new notification")
+		}
+		for _, trace := range got.AutoTraces {
+			if !trace.Failed && trace.Result.ID == "" && trace.Diagnostics.Mode == "增量核对" && trace.Result.Pending == 1 {
+				quiet++
+			}
+		}
+		return quiet >= 2
+	})
 	b.ask(t, fixtureRequest{Action: "scheduler-probe", Port: 0})
+	if a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version != aBefore ||
+		b.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version != bBefore {
+		t.Fatal("pending-only probes derived another operation")
+	}
 	p := scheduledPreview(t, a, pa)
 	if !slices.Equal(p.ChoiceProfiles, []string{"qa"}) {
 		t.Fatal("manual preview omitted the same conflict")
