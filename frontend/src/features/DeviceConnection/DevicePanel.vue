@@ -88,6 +88,10 @@ async function remove(id) {
         </div>
         <template v-if="editing===id">
           <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
+          <p v-if="defaults?.Pending">
+            {{ defaults.Pending }} 项配置待处理
+            <button :disabled="!state.preview?.[id]" @click="syncDevice = id">处理配置冲突</button>
+          </p>
           <button v-if="defaults && defaults.Local !== 'off'" :disabled="updatingDefault" @click="disableDefault(id)">关闭默认同步</button>
           <p v-if="peer.Public">已保存的公网入口　{{ peer.Public }}（{{ state.publicStatus?.[id] || '本次启动尚无连接结果' }}）</p>
           <p v-if="peer.Address">已保存的局域网地址　{{ peer.Address }}</p>

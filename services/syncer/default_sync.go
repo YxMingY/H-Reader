@@ -14,6 +14,7 @@ const defaultSyncWriteVersion = 2
 
 type DefaultSyncStatus struct {
 	Local, Peer string
+	Pending     int `json:",omitempty"`
 }
 
 var errDefaultSyncUnavailable = errors.New("当前设备连接无法核对默认同步设置")
@@ -87,16 +88,22 @@ func DefaultSyncSetting(local database.SyncDefault) string {
 
 func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) DefaultSyncStatus {
 	if !defaultSyncCapable(ch) {
-		return DefaultSyncStatus{"off", "unsupported"}
+		status := DefaultSyncStatus{Local: "off", Peer: "unsupported"}
+		if ch != nil {
+			status.Pending = s.pendingConfigs(ctx, ch)
+		}
+		return status
 	}
 	local, peer, err := coordinateDefaultSync(ctx, ch)
+	status := DefaultSyncStatus{Local: DefaultSyncSetting(local), Peer: "unknown", Pending: s.pendingConfigs(ctx, ch)}
 	if err != nil {
-		return DefaultSyncStatus{DefaultSyncSetting(local), "unknown"}
+		return status
 	}
+	status.Peer = DefaultSyncSetting(peer)
 	if defaultSyncAgreed(local, peer) {
-		return DefaultSyncStatus{"on", "on"}
+		status.Local, status.Peer = "on", "on"
 	}
-	return DefaultSyncStatus{DefaultSyncSetting(local), DefaultSyncSetting(peer)}
+	return status
 }
 
 func (s *Service) CoordinateConnection(ctx context.Context, ch *network.Channel) {

@@ -47,7 +47,7 @@ func TestUpgradeExchange(t *testing.T) {
 	}
 	for range 2 {
 		s := openTest(t, root, false)
-		if scalar(t, s, "PRAGMA user_version") != 8 || scalar(t, s, "SELECT count(*) FROM change_log") != 6 {
+		if scalar(t, s, "PRAGMA user_version") != 9 || scalar(t, s, "SELECT count(*) FROM change_log") != 6 {
 			t.Fatal("upgrade changed history")
 		}
 		versions, err := Versions("")

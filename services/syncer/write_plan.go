@@ -29,6 +29,7 @@ type writeOffer struct {
 	Groups                                      []string
 	Full                                        bool
 	SourceConfiguration                         map[string]bool
+	Automatic                                   string                      `json:",omitempty"`
 	DefaultSync                                 *database.SyncDefaultIntent `json:",omitempty"`
 }
 
@@ -47,6 +48,7 @@ type writePreview struct {
 	allowed     map[string]bool
 	confirmed   *writeRequest
 	defaultSync *database.SyncDefaultIntent
+	automatic   bool
 }
 
 type preparedWrite struct {
@@ -64,6 +66,7 @@ type preparedWrite struct {
 	credentials    credentialSources
 	outgoingKeys   map[string]bool
 	outgoingAssets map[string]int64
+	pendingConfigs *[]database.SyncPendingConfig
 }
 
 func timeSinceExpired(p preparedWrite) bool { return time.Since(p.created) >= writePreviewTTL }
@@ -73,7 +76,7 @@ func writeProof(request writeRequest) string {
 	return digest(b)
 }
 
-func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options) {
+func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options, automatic bool) {
 	if ch.WriteVersion() == 0 {
 		return
 	}
@@ -101,7 +104,7 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 		allowed[choiceID(conflict.ProfileID, aliases)] = true
 	}
 	var intent *database.SyncDefaultIntent
-	if defaultSyncCapable(ch) {
+	if !automatic && defaultSyncCapable(ch) {
 		if local, peer, err := coordinateDefaultSync(ctx, ch); err == nil && local.LocalClose == peer.PeerClose && local.PeerClose == peer.LocalClose && !defaultSyncAgreed(local, peer) {
 			intent = &database.SyncDefaultIntent{SourceClose: local.LocalClose, TargetClose: local.PeerClose}
 		}
@@ -112,6 +115,9 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 		s.writePreviews = make(map[string]writePreview)
 	}
 	for key, prior := range s.writePreviews {
+		if automatic && !prior.automatic && prior.offer.Responder == peer && time.Since(prior.created) < writePreviewTTL {
+			return
+		}
 		if prior.offer.Responder == peer || time.Since(prior.created) >= writePreviewTTL {
 			delete(s.writePreviews, key)
 		}
@@ -125,7 +131,7 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 		}
 		delete(s.writePreviews, oldest)
 	}
-	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed, defaultSync: intent}
+	s.writePreviews[id] = writePreview{channel: ch, created: time.Now(), offer: offer, a: local, b: remote, options: options, allowed: allowed, defaultSync: intent, automatic: automatic}
 	preview.Confirmation = id
 	preview.DefaultSyncAvailable = intent != nil
 	preview.ChoiceProfiles = slices.Sorted(maps.Keys(allowed))
@@ -152,7 +158,7 @@ func validateChoices(allowed map[string]bool, selected map[string]exchange.Choic
 	return nil
 }
 
-func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id string, choices map[string]exchange.Choice, enableDefault bool) (preparedWrite, error) {
+func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id string, choices map[string]exchange.Choice, enableDefault bool, permission ...string) (preparedWrite, error) {
 	if ch.WriteVersion() == 0 {
 		return preparedWrite{}, network.ErrSyncWriteUnavailable
 	}
@@ -162,10 +168,20 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 	if !found || preview.channel != ch || time.Since(preview.created) >= writePreviewTTL {
 		return preparedWrite{}, errInvalidConfirmation
 	}
-	if err := validateChoices(preview.allowed, choices); err != nil {
-		return preparedWrite{}, err
+	var automatic string
+	if len(permission) > 0 {
+		automatic = permission[0]
+	}
+	if preview.automatic != (automatic != "") {
+		return preparedWrite{}, errInvalidConfirmation
+	}
+	if !preview.automatic {
+		if err := validateChoices(preview.allowed, choices); err != nil {
+			return preparedWrite{}, err
+		}
 	}
 	request := writeRequest{Offer: preview.offer, Choices: choices}
+	request.Offer.Automatic = automatic
 	if enableDefault {
 		if preview.defaultSync == nil {
 			return preparedWrite{}, errDefaultSyncUnavailable
@@ -176,7 +192,7 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 		}
 		request.Offer.DefaultSync = preview.defaultSync
 	}
-	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) && preview.confirmed.Offer.DefaultSync == request.Offer.DefaultSync {
+	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) && preview.confirmed.Offer.DefaultSync == request.Offer.DefaultSync && preview.confirmed.Offer.Automatic == automatic {
 		request = *preview.confirmed
 	} else {
 
@@ -260,6 +276,14 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	reservation := ch.RemoteComparisonContext()
 	if !o.validFor(ch) || reservation == nil {
 		return "", errInvalidConfirmation
+	}
+	if o.Automatic != "" {
+		if o.DefaultSync != nil || !validDigest(o.Automatic, 32) || len(request.Choices) > 0 || len(request.ChoiceChanges) > 0 {
+			return "", errInvalidConfirmation
+		}
+		if err := ch.WithWriteAuthorization(func() error { return requireDefaultSyncPermission(ctx, ch, o.Automatic) }); err != nil {
+			return "", err
+		}
 	}
 	if o.DefaultSync != nil {
 		if !defaultSyncCapable(ch) {
@@ -360,35 +384,39 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 		first, second = b, a
 	}
 	aliases := choiceAliases(first, second)
-	allowed := map[string]bool{}
-	for i, dir := range []struct {
-		from, to exchange.State
-		settings exchange.Options
-	}{
-		{a, b, options},
-		{b, a, exchange.Options{DeferProgress: options.DeferProgress, LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}},
-	} {
-		preview, err := exchange.Merge(dir.from, dir.to, dir.settings)
-		if err != nil {
-			return preparedWrite{}, errInvalidWriteRecords
-		}
-		for _, c := range preview.Conflicts {
-			id := c.ProfileID
-			if (i == 0) == reverse {
-				id = choiceID(id, aliases)
+	automatic := request.Offer.Automatic != ""
+	if !automatic {
+		allowed := map[string]bool{}
+		for i, dir := range []struct {
+			from, to exchange.State
+			settings exchange.Options
+		}{
+			{a, b, options},
+			{b, a, exchange.Options{DeferProgress: options.DeferProgress, LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings}},
+		} {
+			preview, err := exchange.Merge(dir.from, dir.to, dir.settings)
+			if err != nil {
+				return preparedWrite{}, errInvalidWriteRecords
 			}
-			allowed[id] = true
+			for _, c := range preview.Conflicts {
+				id := c.ProfileID
+				if (i == 0) == reverse {
+					id = choiceID(id, aliases)
+				}
+				allowed[id] = true
+			}
+		}
+		if err := validateChoices(allowed, request.Choices); err != nil {
+			return preparedWrite{}, err
 		}
 	}
-	if err := validateChoices(allowed, request.Choices); err != nil {
-		return preparedWrite{}, err
-	}
+	options.DeferKeyConflicts = automatic
 	options.Choices = directionalChoices(request.Choices, aliases, reverse)
 	plan, err := exchange.Merge(a, b, options)
 	if err != nil {
 		return preparedWrite{}, errInvalidWriteRecords
 	}
-	if len(plan.Conflicts) != 0 {
+	if !automatic && len(plan.Conflicts) != 0 {
 		return preparedWrite{}, errInvalidConfirmation
 	}
 	if err := applySharedChoices(&plan, request, sharedChoiceKeys(first, second, request.Choices)); err != nil {
@@ -406,7 +434,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	}
 	otherOptions := exchange.Options{DeferProgress: options.DeferProgress,
 		LocalSettings: options.OtherSettings, OtherSettings: options.LocalSettings,
-		Choices: directionalChoices(request.Choices, aliases, !reverse),
+		Choices: directionalChoices(request.Choices, aliases, !reverse), DeferKeyConflicts: automatic,
 	}
 	other, err := exchange.Merge(b, a, otherOptions)
 	if err != nil {
@@ -416,6 +444,10 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	if err != nil {
 		return preparedWrite{}, err
 	}
+	var pending *[]database.SyncPendingConfig
+	if request.Offer.Full || slices.Contains(request.Offer.Groups, "settings") {
+		pending = pendingConfigurationUpdate(a, b, plan, other, aliases, reverse)
+	}
 	outgoingKeys := map[string]bool{}
 	for _, id := range outgoing.peer {
 		outgoingKeys[id] = true
@@ -423,7 +455,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	return preparedWrite{
 		offer: request.Offer, manifest: writeProof(request), local: a, peer: b, sizes: have,
 		options: options, plan: plan, reverse: reverse, sharedChoices: len(request.ChoiceChanges) > 0, created: time.Now(), channel: ch,
-		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have),
+		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have), pendingConfigs: pending,
 	}, nil
 }
 

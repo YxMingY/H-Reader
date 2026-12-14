@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"hreader/services/backup"
+	"hreader/services/chat"
 	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/exchange"
@@ -65,6 +68,8 @@ type fixtureResponse struct {
 	WriteTraffic      network.TransferStats
 	Notes             int
 	DefaultSync       DefaultSyncStatus
+	Cursor            database.SyncCursor
+	PendingRefs       int
 }
 
 func TestSyncPreviewFixtureDevice(t *testing.T) {
@@ -72,11 +77,39 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	if root == "" {
 		return
 	}
+	if os.Getenv("HREADER_SYNC_QA_RUNTIME") == "1" {
+		home := filepath.Join(root, "runtime-home")
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", home)
+		t.Setenv("APPDATA", home)
+		t.Setenv("USERPROFILE", home)
+		conf, err := os.UserConfigDir()
+		if err != nil || !strings.HasPrefix(conf, home) {
+			t.Fatal("test runtime path escaped temporary profile")
+		}
+		if err := os.MkdirAll(conf, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(root, filepath.Join(conf, "hreader")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := database.Open(root, false); err != nil {
 		t.Fatal(err)
 	}
 	defer database.Close()
 	svc := New()
+	chats := &chat.ChatService{}
+	svc.OnWrite(func(notice WriteNotice) {
+		for _, record := range notice.Records {
+			if record.Entity == "settings" && strings.HasPrefix(record.ID, "api:") {
+				if err := chat.ApplySyncedAPI(chats); err != nil {
+					t.Error("isolated runtime reload failed")
+				}
+				break
+			}
+		}
+	})
 	identityPath := filepath.Join(root, "identity.json")
 	if _, err := os.Stat(identityPath); os.IsNotExist(err) {
 		key := make([]byte, 32)
@@ -168,12 +201,60 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
 			v, err := next(ctx, secret, method, raw)
 			if err == nil && method == "write.confirm" {
+				if os.Getenv("HREADER_SYNC_QA_CONFIRM_ARMED") == "1" {
+					if _, err := os.Stat(signal + ".armed"); err != nil {
+						return v, nil
+					}
+				}
 				if f, err := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600); err == nil {
 					_ = f.Close()
 					return nil, errors.New("synthetic lost confirmation receipt")
 				}
 			}
 			return v, err
+		}
+	}
+	if fault := os.Getenv("HREADER_SYNC_QA_AUTO_CLOSE"); fault != "" {
+		next := handler
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			v, err := next(ctx, secret, method, raw)
+			point, signal, _ := strings.Cut(fault, "|")
+			if err != nil || method != point {
+				return v, err
+			}
+			ch := network.ChannelFromContext(ctx)
+			var req roundCommand
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			if point == "write.ready" {
+				round, err := database.LookupSyncRound(ctx, roundKey(ch, req.Ref))
+				if err != nil {
+					return nil, err
+				}
+				disk, err := readDiskWrite(round)
+				if err != nil || disk.Offer.Automatic == "" {
+					return v, err
+				}
+			} else if _, err := os.Stat(signal + ".armed"); err != nil {
+				return v, nil
+			}
+			f, err := os.OpenFile(signal, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+			if err != nil {
+				return v, nil
+			}
+			_ = f.Close()
+			err = ch.WithWriteAuthorization(func() error {
+				_, err := database.CoordinateSyncDefault(ctx, roundKey(ch, writeRef{}), 0, true)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if point == "write.commit" {
+				return nil, errors.New("synthetic lost automatic commit receipt")
+			}
+			return v, nil
 		}
 	}
 	manager, err := network.Start(identityPath, handler, database.RevokeSyncPeer, svc.CoordinateConnection)
@@ -193,7 +274,7 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 		var res fixtureResponse
 		err = json.Unmarshal(scanner.Bytes(), &req)
 		if err == nil {
-			err = handlePreviewFixture(t.Context(), manager, svc, db, req, &res)
+			err = handlePreviewFixture(t.Context(), manager, svc, chats, db, req, &res)
 		}
 		if err != nil {
 			res.Error = err.Error()
@@ -207,7 +288,7 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	}
 }
 
-func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Service, db *sql.DB, req fixtureRequest, res *fixtureResponse) error {
+func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Service, chats *chat.ChatService, db *sql.DB, req fixtureRequest, res *fixtureResponse) error {
 	switch req.Action {
 	case "default-permission", "default-queued":
 		ch, err := manager.PreviewChannel(req.ID)
@@ -243,6 +324,113 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}
 		return err
+	case "start-runtime":
+		return chat.InitializeAfterStorage(chats)
+	case "ask-runtime":
+		session, err := chats.CreateSession("library", "", "Synthetic sync runtime")
+		if err != nil {
+			return err
+		}
+		_, err = chats.SendMessageInSession("library", "", session.SessionID, "Synthetic sync question", nil)
+		return err
+	case "auto":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		res.Write, err = svc.automaticWrite(ctx, ch)
+		return err
+	case "cursor":
+		ch, err := manager.PreviewChannel(req.ID)
+		if err != nil {
+			return err
+		}
+		key := roundKey(ch, writeRef{})
+		v, err := database.CurrentVersion(ctx)
+		if err != nil {
+			return err
+		}
+		base, err := database.ReadSyncBaseline(ctx, key.Local, key.Peer, key.Scope, v)
+		if err != nil {
+			return err
+		}
+		if req.Signal == "received" {
+			res.Cursor = base.Received[req.Token]
+		} else {
+			res.Cursor = base.Acknowledged[req.Token]
+		}
+		return nil
+	case "pending-evidence":
+		var raw string
+		if err := db.QueryRowContext(ctx, `SELECT coalesce(group_concat(refs),'') FROM sync_pending_configs WHERE peer_id=?`, req.ID).Scan(&raw); err != nil {
+			return err
+		}
+		for _, secret := range []string{"qa-d2-secret-local", "qa-d2-secret-remote", "qa-d2-secret-independent"} {
+			if strings.Contains(raw, secret) {
+				return errors.New("plaintext in pending index")
+			}
+		}
+		if strings.Contains(raw, "api:key:qa") {
+			res.PendingRefs++
+		}
+		if strings.Contains(raw, "api:sidebar") {
+			res.PendingRefs++
+		}
+		return nil
+	case "note-origin":
+		return db.QueryRowContext(ctx, `SELECT count(*) FROM change_log WHERE device_id=? AND origin_seq=? AND entity='notes'`, req.Token, req.Port).Scan(&res.Notes)
+	case "api-edit":
+		path := filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var api config.APISettings
+		if err = json.Unmarshal(data, &api); err != nil {
+			return err
+		}
+		if len(api.Profiles) == 0 {
+			return errors.New("fixture lacks API profile")
+		}
+		switch req.Signal {
+		case "key":
+			api.Profiles[0].APIKey = req.Token
+		case "model":
+			api.Sidebar = config.APISelection{ProfileID: "qa", Model: "model2"}
+		case "independent":
+			profile := config.APIProfile{ID: "independent", Provider: "openai", BaseURL: "https://independent.example.test/v1"}
+			profile.APIKey = req.Token
+			api.Profiles = append(api.Profiles, profile)
+		}
+		data, err = json.Marshal(api)
+		if err != nil {
+			return err
+		}
+		records := map[string]any{"sidebar": api.Sidebar, "inline": api.Inline}
+		for _, profile := range api.Profiles {
+			records["key:"+profile.ID] = profile.APIKey
+			profile.APIKey = ""
+			records["profile:"+profile.ID] = profile
+		}
+		return database.TrackSettings("api", records, func() error { return os.WriteFile(path, data, 0600) })
+	case "api-value":
+		data, err := os.ReadFile(filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), "data", "providers.json"))
+		if err != nil {
+			return err
+		}
+		var api config.APISettings
+		if err = json.Unmarshal(data, &api); err != nil {
+			return err
+		}
+		res.CredentialMatches = api.Sidebar.Model == req.Signal
+		for _, profile := range api.Profiles {
+			if profile.ID == req.ID {
+				res.CredentialMatches = res.CredentialMatches && profile.APIKey == req.Token
+				return nil
+			}
+		}
+		res.CredentialMatches = false
+		return nil
 	case "default-stored-round":
 		return db.QueryRowContext(ctx, `SELECT confirmed_round FROM sync_defaults WHERE peer_id=?`, req.ID).Scan(&res.Write.ID)
 	case "default-stale-state":
@@ -454,6 +642,9 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		return nil
 	case "save-api", "move-api", "profile-api":
 		url := "https://example.test/v1"
+		if strings.HasPrefix(req.Signal, "http://127.0.0.1:") {
+			url = req.Signal
+		}
 		if req.Action == "move-api" {
 			url = "https://different.example.test/v1"
 		}
@@ -1644,7 +1835,236 @@ func testDefaultStatus(t *testing.T, d fixtureDevice, id, local, peer string) {
 		time.Sleep(20 * time.Millisecond)
 		got = d.ask(t, fixtureRequest{Action: "default-sync", ID: id}).DefaultSync
 	}
-	if got != (DefaultSyncStatus{local, peer}) {
+	if got != (DefaultSyncStatus{Local: local, Peer: peer}) {
 		t.Fatalf("default status %+v, want %s/%s", got, local, peer)
+	}
+}
+
+func TestAutomaticSyncDefersOnlyConflictingConfiguration(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	a.ask(t, fixtureRequest{Action: "profile-api", ID: "qa", Token: "qa-shared-initial"})
+	p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true})
+	a.ask(t, fixtureRequest{Action: "fill-to", Port: 99})
+	a.ask(t, fixtureRequest{Action: "edit"})
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-local"})
+	a.ask(t, fixtureRequest{Action: "late-note", Token: "qa-d2-note-102"})
+	b.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-remote"})
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "model"})
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "independent", Token: "qa-d2-secret-independent"})
+	origin := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Device
+	partial := a.ask(t, fixtureRequest{Action: "auto", ID: pa}).Write
+	if partial.Local != database.RoundConfirmed || partial.Peer != database.RoundConfirmed || partial.Pending != 1 {
+		t.Fatalf("partial result did not complete both confirmations: %+v", partial)
+	}
+	for _, operation := range []int{100, 102} {
+		if b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: operation}).Notes != 1 {
+			t.Fatalf("source operation %d missing", operation)
+		}
+	}
+	cursor := a.ask(t, fixtureRequest{Action: "cursor", ID: pa, Token: origin}).Cursor
+	received := b.ask(t, fixtureRequest{Action: "cursor", ID: pb, Token: origin, Signal: "received"}).Cursor
+	if cursor.Continuous != 100 || !reflect.DeepEqual(received, cursor) || len(cursor.Gaps) < 2 ||
+		cursor.Gaps[0] != (database.SyncGap{From: 101, Through: 101, Reason: "configuration"}) ||
+		cursor.Gaps[1] != (database.SyncGap{From: 102, Through: 102, Reason: "observed"}) {
+		t.Fatalf("partial confirmed source range: %+v", cursor)
+	}
+	t.Logf("continuous through %d, retained ranges %+v", cursor.Continuous, cursor.Gaps)
+	if got := b.ask(t, fixtureRequest{Action: "pending-evidence", ID: pb}).PendingRefs; got != 2 {
+		t.Fatalf("expected credential and dependent selection refs, got %d", got)
+	}
+	if !b.ask(t, fixtureRequest{Action: "api-value", ID: "independent", Signal: "model1", Token: "qa-d2-secret-independent"}).CredentialMatches ||
+		!b.ask(t, fixtureRequest{Action: "api-value", ID: "qa", Signal: "model1", Token: "qa-d2-secret-remote"}).CredentialMatches {
+		t.Fatal("partial commit applied a dependent setting or failed to write the independent profile")
+	}
+	a, b = restartWriteFixtures(t, a, b, pa, pb)
+	for range 2 {
+		quiet := b.ask(t, fixtureRequest{Action: "auto", ID: pb}).Write
+		if quiet.ID != "" || quiet.Pending != 1 {
+			t.Fatalf("pending-only check opened another batch: %+v", quiet)
+		}
+	}
+	a.ask(t, fixtureRequest{Action: "late-note", Token: "qa-d2-note-after-restart"})
+	later := a.ask(t, fixtureRequest{Action: "auto", ID: pa}).Write
+	if later.Local != database.RoundConfirmed || later.Pending != 1 ||
+		b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: 106}).Notes != 1 {
+		t.Fatalf("a later batch did not preserve the gap and apply the new note: %+v", later)
+	}
+	manual := b.ask(t, fixtureRequest{Action: "preview", ID: pb}).Preview
+	if !slices.Equal(manual.ChoiceProfiles, []string{"qa"}) {
+		t.Fatalf("pending conflict not available in manual preview: %v", manual.ChoiceProfiles)
+	}
+	if b.try(t, fixtureRequest{Action: "confirm", ID: pb, Token: manual.Confirmation}).Error == "" {
+		t.Fatal("manual sync accepted unresolved conflict")
+	}
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-local-updated"})
+	chosen := map[string]exchange.Choice{"qa": exchange.Other}
+	if b.try(t, fixtureRequest{Action: "confirm", ID: pb, Token: manual.Confirmation, Choices: chosen}).Error == "" {
+		t.Fatal("old conflict choice accepted after credential change")
+	}
+	manual = b.ask(t, fixtureRequest{Action: "preview", ID: pb}).Preview
+	resolved := b.ask(t, fixtureRequest{Action: "confirm", ID: pb, Token: manual.Confirmation, Choices: chosen}).Write
+	if resolved.Pending != 0 || resolved.Local != database.RoundConfirmed || resolved.Peer != database.RoundConfirmed {
+		t.Fatalf("chosen configuration did not confirm: %+v", resolved)
+	}
+	for _, device := range []fixtureDevice{a, b} {
+		if !device.ask(t, fixtureRequest{Action: "api-value", ID: "qa", Signal: "model2", Token: "qa-d2-secret-local-updated"}).CredentialMatches {
+			t.Fatal("reverse choice did not propagate credential and dependent selection")
+		}
+	}
+	if got := b.ask(t, fixtureRequest{Action: "cursor", ID: pb, Token: origin, Signal: "received"}).Cursor; got.Continuous <= 102 {
+		t.Fatalf("resolved receipt retained gap after 100: %+v", got)
+	}
+	for _, operation := range []int{100, 102} {
+		if b.ask(t, fixtureRequest{Action: "note-origin", Token: origin, Port: operation}).Notes != 1 {
+			t.Fatalf("source operation %d reapplied", operation)
+		}
+	}
+}
+
+func TestAutomaticCloseAtPreparationAndCommit(t *testing.T) {
+	for _, point := range []string{"write.ready", "write.commit"} {
+		t.Run(point, func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "close")
+			a, b, pa, pb, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_AUTO_CLOSE="+point+"|"+signal)
+			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true})
+			if err := os.WriteFile(signal+".armed", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.ask(t, fixtureRequest{Action: "edit"})
+			first := a.try(t, fixtureRequest{Action: "auto", ID: pa})
+			if first.Error == "" {
+				t.Fatal("fault did not interrupt automatic batch")
+			}
+			if _, err := os.Stat(signal); err != nil {
+				t.Fatal(err)
+			}
+			n := b.ask(t, fixtureRequest{Action: "notes"}).Notes
+			if point == "write.ready" {
+				if n != 1 {
+					t.Fatalf("prepared batch wrote after close: %d", n)
+				}
+				if a.try(t, fixtureRequest{Action: "resume", ID: pa}).Error == "" {
+					t.Fatal("closed preparation resumed")
+				}
+			} else {
+				if n != 2 {
+					t.Fatalf("first commit lost its business result: %d", n)
+				}
+				b.ask(t, fixtureRequest{Action: "late-note", Token: "after-closed-automatic"})
+				a, b = restartWriteFixtures(t, a, b, pa, pb)
+				result := a.ask(t, fixtureRequest{Action: "resume", ID: pa}).Write
+				if result.ID != first.Write.ID || result.Local != database.RoundConfirmed || result.Peer != database.RoundConfirmed {
+					t.Fatalf("recovery did not finish the original batch: %+v", result)
+				}
+				if a.ask(t, fixtureRequest{Action: "notes"}).Notes != 2 || b.ask(t, fixtureRequest{Action: "notes"}).Notes != 3 {
+					t.Fatal("closed recovery sent new data or replayed a committed record")
+				}
+			}
+			testDefaultStatus(t, a, pa, "off", "off")
+			if a.try(t, fixtureRequest{Action: "auto", ID: pa}).Error == "" {
+				t.Fatal("closed pair allowed new automatic work")
+			}
+		})
+	}
+}
+
+func TestAutomaticPendingChoiceRevalidatesEndpointAndRecovers(t *testing.T) {
+	for _, choice := range []exchange.Choice{exchange.Local, exchange.Other} {
+		t.Run(string(choice), func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "confirm")
+			a, b, pa, pb, _ := pairedPreviewFixtures(t, false,
+				"HREADER_SYNC_QA_LOST_CONFIRM="+signal, "HREADER_SYNC_QA_CONFIRM_ARMED=1")
+			a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-initial"})
+			first := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: first.Confirmation, EnableDefault: true})
+			a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-d2-secret-local"})
+			b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-d2-secret-remote"})
+			if partial := a.ask(t, fixtureRequest{Action: "auto", ID: pa}).Write; partial.Pending != 1 {
+				t.Fatal("conflict did not become pending")
+			}
+			p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			a.ask(t, fixtureRequest{Action: "move-api", Token: "qa-d2-secret-local"})
+			req := fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, Choices: map[string]exchange.Choice{"qa": choice}}
+			if a.try(t, req).Error == "" {
+				t.Fatal("old choice remained usable after interface change")
+			}
+			p = a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+			if !slices.Equal(p.ChoiceProfiles, []string{"qa"}) {
+				t.Fatal("pending choice disappeared after interface change")
+			}
+			req.Token = p.Confirmation
+			if err := os.WriteFile(signal+".armed", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			bad := a.try(t, req)
+			if bad.Error == "" || bad.Write.Local != database.RoundCommitted {
+				t.Fatalf("fault did not interrupt confirmation: %+v", bad.Write)
+			}
+			if a.ask(t, fixtureRequest{Action: "default-sync", ID: pa}).DefaultSync.Pending != 1 {
+				t.Fatal("initiator removed pending item before checking final receipt")
+			}
+			a, b = restartWriteFixtures(t, a, b, pa, pb)
+			if resumed := b.try(t, fixtureRequest{Action: "resume", ID: pb}); resumed.Error == "" {
+				t.Fatal("already confirmed side reported a second unconfirmed local batch")
+			}
+			if resumed := a.ask(t, fixtureRequest{Action: "resume", ID: pa}).Write; resumed.ID != bad.Write.ID || resumed.Pending != 0 {
+				t.Fatalf("could not recover chosen interface: %+v", resumed)
+			}
+			want := "qa-d2-secret-local"
+			if choice == exchange.Other {
+				want = "qa-d2-secret-remote"
+			}
+			for _, d := range []fixtureDevice{a, b} {
+				if !d.ask(t, fixtureRequest{Action: "has-selected-api", Token: want}).CredentialMatches {
+					t.Fatal("choice rebound wrong credential")
+				}
+			}
+			// The selection creates one extra origin operation after the fixed
+			// comparison bound. Confirm its first pass, then verify silence.
+			a.ask(t, fixtureRequest{Action: "auto", ID: pa})
+			if quiet := b.ask(t, fixtureRequest{Action: "auto", ID: pb}).Write; quiet.Pending != 0 || quiet.ID != "" {
+				t.Fatalf("resolved relationship did not return to an empty increment: %+v", quiet)
+			}
+		})
+	}
+}
+
+func TestAutomaticPendingChoiceReloadsModelRoute(t *testing.T) {
+	type modelRequest struct{ model, credential, path string }
+	requests := make(chan modelRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Model string }
+		if json.NewDecoder(r.Body).Decode(&request) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests <- modelRequest{request.Model, r.Header.Get("Authorization"), r.URL.Path}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"synthetic answer"}}]}`)
+	}))
+	defer server.Close()
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false, "HREADER_SYNC_QA_RUNTIME=1")
+	profile := fixtureRequest{Action: "profile-api", ID: "qa", Token: "qa-shared-initial", Signal: server.URL + "/qa/v1"}
+	a.ask(t, profile)
+	p := a.ask(t, fixtureRequest{Action: "preview", ID: pa}).Preview
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true})
+	a.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-local"})
+	b.ask(t, fixtureRequest{Action: "api-edit", Signal: "key", Token: "qa-d2-secret-remote"})
+	b.ask(t, fixtureRequest{Action: "start-runtime"})
+	if got := a.ask(t, fixtureRequest{Action: "auto", ID: pa}).Write.Pending; got != 1 {
+		t.Fatal("expected one pending profile")
+	}
+	p = b.ask(t, fixtureRequest{Action: "preview", ID: pb}).Preview
+	b.ask(t, fixtureRequest{Action: "confirm", ID: pb, Token: p.Confirmation, Choices: map[string]exchange.Choice{"qa": exchange.Other}})
+	b.ask(t, fixtureRequest{Action: "ask-runtime"})
+	select {
+	case got := <-requests:
+		if got != (modelRequest{"model1", "Bearer qa-d2-secret-local", "/qa/v1/chat/completions"}) {
+			t.Fatal("model request used an incorrect credential or route")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mock endpoint did not receive the model request")
 	}
 }

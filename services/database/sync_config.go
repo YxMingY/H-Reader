@@ -24,11 +24,20 @@ type SyncConfiguration struct {
 	providers           []byte
 	local, peer, common string
 	secret              []byte
-	saved               map[string][]byte
+	saved               map[string]syncConfigurationTag
+}
+
+type syncConfigurationTag struct {
+	digest   []byte
+	revision string
 }
 
 func (c SyncConfiguration) fingerprint(id, value string) []byte {
-	input, _ := json.Marshal([]string{"hreader sync config v1", c.local, c.peer, c.common, id, value})
+	return c.fingerprintAt(id, value, c.common)
+}
+
+func (c SyncConfiguration) fingerprintAt(id, value, revision string) []byte {
+	input, _ := json.Marshal([]string{"hreader sync config v1", c.local, c.peer, revision, id, value})
 	mac := hmac.New(sha256.New, c.secret)
 	_, _ = mac.Write(input)
 	return mac.Sum(nil)
@@ -40,7 +49,7 @@ func (c SyncConfiguration) Matches(values map[string]string) map[string]bool {
 	out := make(map[string]bool, len(c.saved))
 	for id, previous := range c.saved {
 		current, ok := values[id]
-		out[id] = ok && hmac.Equal(previous, c.fingerprint(id, current))
+		out[id] = ok && hmac.Equal(previous.digest, c.fingerprintAt(id, current, previous.revision))
 	}
 	return out
 }
@@ -78,19 +87,33 @@ func ReadSyncConfiguration(ctx context.Context, local, peer, common, expectedVer
 	if err != nil {
 		return SyncConfiguration{}, err
 	}
-	rows, err := conn.QueryContext(ctx, "SELECT record_id,fingerprint FROM sync_configuration WHERE local_id=? AND peer_id=?", local, peer)
+	saved, err := readSyncConfigurationTags(ctx, conn, local, peer)
 	if err != nil {
 		return SyncConfiguration{}, err
 	}
+	return SyncConfiguration{providers: files["data/providers.json"], local: local, peer: peer, common: common, secret: secret, saved: saved}, nil
+}
+
+type syncConfigQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readSyncConfigurationTags(ctx context.Context, q syncConfigQuery, local, peer string) (map[string]syncConfigurationTag, error) {
+	rows, err := q.QueryContext(ctx, `SELECT c.record_id,c.fingerprint,coalesce(nullif(c.revision,''),r.common)
+	 FROM sync_configuration c JOIN sync_relationships r USING(local_id,peer_id)
+	 WHERE c.local_id=? AND c.peer_id=?`, local, peer)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
-	out := SyncConfiguration{providers: files["data/providers.json"], local: local, peer: peer, common: common, secret: secret, saved: map[string][]byte{}}
+	out := map[string]syncConfigurationTag{}
 	for rows.Next() {
 		var id string
-		var tag []byte
-		if err := rows.Scan(&id, &tag); err != nil {
-			return SyncConfiguration{}, err
+		var tag syncConfigurationTag
+		if err := rows.Scan(&id, &tag.digest, &tag.revision); err != nil {
+			return nil, err
 		}
-		out.saved[id] = tag
+		out[id] = tag
 	}
 	return out, rows.Err()
 }
@@ -98,7 +121,7 @@ func ReadSyncConfiguration(ctx context.Context, local, peer, common, expectedVer
 // setSyncConfiguration is used within a future confirmed-batch transaction.
 // Each profile records its own committed canonical values for the same common
 // revision, and may omit entries that still require a user's Key choice.
-func setSyncConfiguration(tx *sql.Tx, local, peer, common string, values map[string]string) error {
+func setSyncConfiguration(tx *sql.Tx, local, peer, common string, values map[string]string, retained ...map[string]syncConfigurationTag) error {
 	var secret []byte
 	err := tx.QueryRow(`SELECT config_secret FROM sync_profile p JOIN sync_relationships r ON r.local_epoch=p.epoch
 		WHERE r.local_id=? AND r.peer_id=? AND r.common=?`, local, peer, common).Scan(&secret)
@@ -110,8 +133,15 @@ func setSyncConfiguration(tx *sql.Tx, local, peer, common string, values map[str
 	}
 	config := SyncConfiguration{local: local, peer: peer, common: common, secret: secret}
 	for id, value := range values {
-		if _, err := tx.Exec("INSERT INTO sync_configuration VALUES(?,?,?,?)", local, peer, id, config.fingerprint(id, value)); err != nil {
+		if _, err := tx.Exec("INSERT INTO sync_configuration VALUES(?,?,?,?,?)", local, peer, id, config.fingerprint(id, value), common); err != nil {
 			return err
+		}
+	}
+	for _, tags := range retained {
+		for id, tag := range tags {
+			if _, err := tx.Exec("INSERT INTO sync_configuration VALUES(?,?,?,?,?)", local, peer, id, tag.digest, tag.revision); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

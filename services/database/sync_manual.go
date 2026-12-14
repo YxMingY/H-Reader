@@ -113,7 +113,7 @@ func LookupSyncRound(ctx context.Context, key SyncRoundKey) (SyncRound, error) {
 
 // StageSyncRound writes a private, complete plan before making it available
 // for commit. A stage filename never comes from the transport.
-func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected string, payload []byte, attachmentBytes int64) (SyncRound, error) {
+func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected string, payload []byte, attachmentBytes int64, policies ...SyncRoundPolicy) (SyncRound, error) {
 	if _, err := uuid.Parse(key.ID); err != nil || attachmentBytes < 0 || key.Local == key.Peer || key.Local == "" || key.Peer == "" || key.Scope != FullSyncScope ||
 		len(key.Manifest) != 64 || expected == "" || initiator != key.Local && initiator != key.Peer {
 		return SyncRound{}, ErrSyncRoundConflict
@@ -165,7 +165,23 @@ func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected s
 		if version.String() != expected {
 			return ErrPreviewStale
 		}
-		sources, err := readSyncSources(ctx, tx, version.Sequence)
+		var policy SyncRoundPolicy
+		if len(policies) > 0 {
+			policy = policies[0]
+		}
+		configs, err := pendingConfigsForRound(ctx, tx, key, policy)
+		if err != nil {
+			return err
+		}
+		var acknowledged map[string]SyncCursor
+		if len(configs) > 0 {
+			base, err := readSyncBaseline(ctx, tx, key.Local, key.Peer, key.Scope, version)
+			if err != nil && !errors.Is(err, ErrSyncBaselineUnavailable) {
+				return err
+			}
+			acknowledged = base.Acknowledged
+		}
+		sources, err := readSyncSources(ctx, tx, version.Sequence, configs, acknowledged)
 		if err != nil {
 			return err
 		}
@@ -261,33 +277,43 @@ func CommitManualRound(ctx context.Context, key SyncRoundKey, files map[string][
 	return r, err
 }
 
-func readSyncSources(ctx context.Context, tx *sql.Tx, upper int64) (map[string]SyncCursor, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT device_id,origin_seq,change_id FROM change_log WHERE seq<=? ORDER BY device_id,origin_seq", upper)
+func readSyncSources(ctx context.Context, tx *sql.Tx, upper int64, configs []SyncPendingConfig, acknowledged map[string]SyncCursor) (map[string]SyncCursor, error) {
+	pending := map[string]bool{}
+	for _, item := range configs {
+		for id := range item.Local {
+			pending[id] = true
+		}
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT device_id,origin_seq,change_id,entity,record_id FROM change_log WHERE seq<=? ORDER BY device_id,origin_seq", upper)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	sources := map[string]SyncCursor{}
 	for rows.Next() {
-		var source, id string
+		var source, id, entity, record string
 		var sequence int64
-		if err := rows.Scan(&source, &sequence, &id); err != nil {
+		if err := rows.Scan(&source, &sequence, &id, &entity, &record); err != nil {
 			return nil, err
 		}
 		cursor := sources[source]
-		if sequence == cursor.Continuous+1 {
+		reason := "observed"
+		if entity == "settings" && pending[record] && !coversSyncPosition(acknowledged[source], sequence) {
+			reason = "configuration"
+		}
+		if reason == "observed" && sequence == cursor.Continuous+1 {
 			cursor.Continuous, cursor.Tip = sequence, id
-		} else if last := len(cursor.Gaps) - 1; last >= 0 && cursor.Gaps[last].Through+1 == sequence {
+		} else if last := len(cursor.Gaps) - 1; last >= 0 && cursor.Gaps[last].Through+1 == sequence && cursor.Gaps[last].Reason == reason {
 			cursor.Gaps[last].Through = sequence
 		} else {
-			cursor.Gaps = append(cursor.Gaps, SyncGap{From: sequence, Through: sequence, Reason: "observed"})
+			cursor.Gaps = append(cursor.Gaps, SyncGap{From: sequence, Through: sequence, Reason: reason})
 		}
 		sources[source] = cursor
 	}
 	return sources, rows.Err()
 }
 
-func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundReceipt, settings map[string]string, defaults ...SyncDefaultIntent) error {
+func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundReceipt, settings map[string]string, policy SyncRoundPolicy) error {
 	s, err := Current()
 	if err != nil {
 		return err
@@ -322,6 +348,25 @@ func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundRec
 		if epoch != local.After.Epoch {
 			return ErrPreviewStale
 		}
+		configs, err := pendingConfigsForRound(ctx, tx, key, policy)
+		if err != nil {
+			return err
+		}
+		retained := map[string]syncConfigurationTag{}
+		if len(configs) > 0 {
+			previous, err := readSyncConfigurationTags(ctx, tx, key.Local, key.Peer)
+			if err != nil {
+				return err
+			}
+			for _, item := range configs {
+				for id := range item.Local {
+					delete(settings, id)
+					if tag, exists := previous[id]; exists {
+						retained[id] = tag
+					}
+				}
+			}
+		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM sync_relationships WHERE local_id=? AND peer_id=?`, key.Local, key.Peer); err != nil {
 			return err
 		}
@@ -342,7 +387,12 @@ func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundRec
 				}
 			}
 		}
-		if err := setSyncConfiguration(tx, key.Local, key.Peer, key.Manifest, settings); err != nil {
+		if policy.Pending != nil {
+			if err := replaceSyncPendingConfigs(ctx, tx, key, configs); err != nil {
+				return err
+			}
+		}
+		if err := setSyncConfiguration(tx, key.Local, key.Peer, key.Manifest, settings, retained); err != nil {
 			return err
 		}
 		body, err := json.Marshal(peer)
@@ -354,8 +404,8 @@ func ConfirmManualRound(ctx context.Context, key SyncRoundKey, peer SyncRoundRec
 			WHERE local_id=? AND peer_id=? AND scope=? AND id=?`, RoundConfirmed, body, key.Local, key.Peer, key.Scope, key.ID); err != nil {
 			return err
 		}
-		if len(defaults) > 0 {
-			if err := confirmSyncDefault(ctx, tx, key, r.Initiator, defaults[0]); err != nil {
+		if policy.Default != nil {
+			if err := confirmSyncDefault(ctx, tx, key, r.Initiator, *policy.Default); err != nil {
 				return err
 			}
 		}

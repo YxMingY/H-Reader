@@ -163,6 +163,7 @@ func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (sync
 		value, err := database.ReadSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
 		if err == nil {
 			status.Local = syncer.DefaultSyncSetting(value)
+			status.Pending, err = database.ReadSyncPendingCount(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
 		}
 		return err
 	})

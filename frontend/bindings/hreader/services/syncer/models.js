@@ -30,6 +30,13 @@ export class DefaultSyncStatus {
              */
             this["Peer"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["Pending"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -127,6 +134,13 @@ export class WriteResult {
              * @type {number}
              */
             this["PeerAttachmentBytes"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["Pending"] = undefined;
         }
 
         Object.assign(this, $$source);

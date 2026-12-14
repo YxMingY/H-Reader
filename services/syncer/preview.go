@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -391,6 +392,10 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 }
 
 func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, error) {
+	return s.preview(ctx, ch, false)
+}
+
+func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic bool) (Preview, error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -422,7 +427,11 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 			}
 			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
 			if incremental != nil {
-				diagnostics.Pending = incremental.pending
+				diagnostics.Pending = int64(s.pendingConfigs(ctx, ch))
+				if !automatic && (incremental.pending > 0 || diagnostics.Pending > 0) && !slices.Contains(incremental.groups, "settings") {
+					incremental.groups = append(incremental.groups, "settings")
+					slices.Sort(incremental.groups)
+				}
 			}
 			if incremental != nil && !incremental.full {
 				diagnostics.Mode = "增量核对"
@@ -436,7 +445,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 					}
 					empty := Direction{ByType: map[string]Counts{}}
 					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
-					s.rememberWritePreview(ctx, ch, &result, nil, nil, incremental, exchange.Options{})
+					s.rememberWritePreview(ctx, ch, &result, nil, nil, incremental, exchange.Options{}, automatic)
 					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 				}
 			}
@@ -563,7 +572,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 		}
 		if fresh {
 			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
-			s.rememberWritePreview(ctx, ch, &result, local, remote, incremental, options)
+			s.rememberWritePreview(ctx, ch, &result, local, remote, incremental, options, automatic)
 			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}

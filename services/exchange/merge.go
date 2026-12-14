@@ -17,12 +17,13 @@ const (
 )
 
 type Options struct {
-	DeferProgress string
-	Baseline      *State
-	LocalSettings map[string]bool
-	OtherSettings map[string]bool
-	Choices       map[string]Choice
-	OnlyNew       bool
+	DeferProgress     string
+	Baseline          *State
+	LocalSettings     map[string]bool
+	OtherSettings     map[string]bool
+	Choices           map[string]Choice
+	OnlyNew           bool
+	DeferKeyConflicts bool
 }
 type Conflict struct{ ProfileID, LocalHint, OtherHint string }
 type Plan struct {
@@ -31,6 +32,7 @@ type Plan struct {
 	Derived                 map[Key]bool `json:"-"`
 	Added, Updated, Deleted []Key
 	Conflicts               []Conflict
+	DeferredConfig          map[string][]string `json:"-"`
 	Branches, Skipped       int
 	visiting                map[string]bool
 }

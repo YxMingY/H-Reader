@@ -56,6 +56,7 @@ func (p *Plan) settings(local, other State, opt Options) error {
 	}
 	aliases := map[string]string{}
 	unresolved := map[string]bool{}
+	deferred := map[string][]string{}
 	for _, k := range sorted(other.Records) {
 		if k.Entity != "settings" || !strings.HasPrefix(k.ID, prefix) {
 			continue
@@ -173,6 +174,11 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		case "":
 			p.Conflicts = append(p.Conflicts, Conflict{id, hint(localKey), hint(remoteKey)})
 			unresolved[id] = true
+			if opt.DeferKeyConflicts {
+				delete(p.Derived, k)
+				p.Result.Records[k] = old
+				deferred[id] = []string{k.ID, key.ID}
+			}
 			continue
 		default:
 			return fmt.Errorf("无效的 API Key 选择")
@@ -217,6 +223,9 @@ func (p *Plan) settings(local, other State, opt Options) error {
 				sel.ProfileID = mapped
 			}
 			if unresolved[sel.ProfileID] && in != old {
+				if opt.DeferKeyConflicts {
+					deferred[sel.ProfileID] = append(deferred[sel.ProfileID], k.ID)
+				}
 				continue
 			}
 			if sel.ProfileID != "" {
@@ -241,5 +250,6 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		}
 		p.Result.Records[k] = in
 	}
+	p.DeferredConfig = deferred
 	return nil
 }

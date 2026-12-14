@@ -104,6 +104,9 @@ func SelectSyncChanges(ctx context.Context, local, peer, scope string, upper Ver
 		cursor := baseline.Acknowledged[change.Device]
 		if coversSyncPosition(baseline.Received[change.Device], change.OriginSeq) ||
 			change.Sequence <= baseline.LocalSeq && observedSyncPosition(cursor, change.OriginSeq) {
+			if change.OriginSeq == next[change.Device]+1 {
+				next[change.Device] = change.OriginSeq
+			}
 			continue
 		}
 		if change.OriginSeq > cursor.Continuous {

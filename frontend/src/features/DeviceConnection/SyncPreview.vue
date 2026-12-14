@@ -223,7 +223,8 @@ function close() {
         <p v-else-if="busy" role="status">正在比较两台设备…</p>
         <p v-else-if="updating" role="status">正在检查预览是否有更新…</p>
         <p v-if="failure" role="alert">{{ failure }}</p>
-        <p v-if="complete" role="status">两台设备已完成同步。</p>
+        <p v-if="complete && receipt.Pending" role="status">本轮部分完成，还有 {{ receipt.Pending }} 项配置待处理。</p>
+        <p v-else-if="complete" role="status">两台设备已完成同步。</p>
         <template v-if="receipt">
           <dl class="receipt">
             <dt>{{ state.name || '本机' }}</dt><dd>{{ statusLabel(receipt.Local) }}</dd>

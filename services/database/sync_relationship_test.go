@@ -40,7 +40,7 @@ func TestSyncRelationshipUpgradeAndRestore(t *testing.T) {
 	}
 
 	s := openTest(t, root, false)
-	if scalar(t, s, "PRAGMA user_version") != 8 {
+	if scalar(t, s, "PRAGMA user_version") != 9 {
 		t.Fatal("V3 did not upgrade")
 	}
 	versions, err := Versions("")
@@ -76,7 +76,7 @@ func TestSyncRelationshipUpgradeAndRestore(t *testing.T) {
 		t.Fatal(before, err)
 	}
 	// Reopen a V7 profile with a confirmed relationship through the V8 upgrade.
-	if _, err = s.db.Exec("DROP TABLE sync_defaults; PRAGMA user_version=7;"); err != nil {
+	if _, err = s.db.Exec("ALTER TABLE sync_configuration DROP COLUMN revision; DROP TABLE sync_pending_configs; DROP TABLE sync_defaults; PRAGMA user_version=7;"); err != nil {
 		t.Fatal(err)
 	}
 	if err = Close(); err != nil {
