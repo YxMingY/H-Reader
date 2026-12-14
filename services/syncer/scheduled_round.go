@@ -31,7 +31,10 @@ func (a *AutomaticScheduler) runRound(ctx context.Context, ch *network.Channel, 
 		if err != nil {
 			return enabled, err
 		}
-		if !enabled && disk.Offer.Automatic == "" && disk.Offer.DefaultSync == nil {
+		if !enabled && disk.Offer.Automatic == "" &&
+			(disk.Offer.DefaultSync == nil || round.State != database.RoundCommitted) {
+			// Leave manual preparation to the original confirmation flow.
+			// A manual opt-in already committed here can finish its receipt.
 			return false, nil
 		}
 		trace.result, err = a.service.ResumeWrite(ctx, ch)

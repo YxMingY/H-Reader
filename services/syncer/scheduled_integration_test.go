@@ -513,3 +513,49 @@ func TestScheduledReadingExitCommitsLatestFinalPage(t *testing.T) {
 	p := scheduledPreview(t, b, pb)
 	b.ask(t, fixtureRequest{Action: "cancel-preview", ID: pb, Token: p.Confirmation})
 }
+
+func TestScheduledSyncLeavesUncommittedManualOptInToUserAfterClose(t *testing.T) {
+	signal := filepath.Join(t.TempDir(), "before-opt-in-write")
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false,
+		"HREADER_SYNC_QA_LOST_COMMIT="+signal, "HREADER_SYNC_QA_BEFORE_COMMIT=1")
+	a.ask(t, fixtureRequest{Action: "edit"})
+	p := scheduledPreview(t, a, pa)
+	failed := a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true})
+	if failed.Error == "" || failed.Write.Local != database.RoundPrepared {
+		t.Fatal("expected an opt-in staged on both devices without a commit")
+	}
+	a.ask(t, fixtureRequest{Action: "default-close", ID: pa})
+	a.stop()
+	b.stop()
+	ctx, stop := context.WithTimeout(t.Context(), 50*time.Second)
+	defer stop()
+	a = startPreviewFixture(t, ctx, a.root, testAutomationEnv)
+	b = startPreviewFixture(t, ctx, b.root, testAutomationEnv)
+	for _, side := range []struct {
+		d    fixtureDevice
+		peer string
+	}{
+		{a, pa}, {b, pb},
+	} {
+		eventuallyFixture(t, "closed device's reconnect check", func() bool {
+			return slices.ContainsFunc(pullAutomatic(side.d, t).AutoTraces, func(trace fixtureAutoTrace) bool {
+				if trace.Peer != side.peer || trace.Failed {
+					return false
+				}
+				if trace.Result.ID != "" {
+					t.Fatal("startup automatically resumed an uncommitted manual opt-in after close")
+				}
+				return true
+			})
+		})
+	}
+	if b.ask(t, fixtureRequest{Action: "notes"}).Notes != 1 {
+		t.Fatal("closed opt-in published a note in the background")
+	}
+	result := a.ask(t, fixtureRequest{Action: "resume", ID: pa}).Write
+	if result.ID != failed.Write.ID || result.Local != database.RoundConfirmed {
+		t.Fatal("explicit manual continuation is unavailable")
+	}
+	waitScheduledNotes(t, b, 2)
+	testDefaultStatus(t, a, pa, "off", "off")
+}
