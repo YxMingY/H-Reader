@@ -354,12 +354,18 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	scanner, enc := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
+	var releaseAnswer func()
 	for scanner.Scan() {
 		var req fixtureRequest
 		var res fixtureResponse
 		err = json.Unmarshal(scanner.Bytes(), &req)
 		if err == nil {
-			if req.Action == "scheduler-evidence" {
+			if req.Action == "start-answer" {
+				releaseAnswer, err = (database.Session{Book: peerTestBook, ID: "shared-session"}).BeginActivity()
+			} else if req.Action == "end-answer" {
+				releaseAnswer()
+				releaseAnswer = nil
+			} else if req.Action == "scheduler-evidence" {
 				auto.mu.Lock()
 				res.AutoTraces = slices.Clone(auto.traces)
 				res.AutoNotices = slices.Clone(auto.notices)
@@ -925,6 +931,8 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}
 		return nil
+	case "shared-message-count":
+		return db.QueryRow("SELECT count(*) FROM chat_messages WHERE session_key=?", "chat:"+peerTestBook+":shared-session").Scan(&res.Notes)
 	case "details":
 		return db.QueryRow("SELECT count(*) FROM chat_sessions").Scan(&res.Notes)
 	case "pos":

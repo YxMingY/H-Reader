@@ -559,3 +559,107 @@ func TestScheduledSyncLeavesUncommittedManualOptInToUserAfterClose(t *testing.T)
 	waitScheduledNotes(t, b, 2)
 	testDefaultStatus(t, a, pa, "off", "off")
 }
+
+func TestScheduledReconnectReleasesManualPreview(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reverse=%t", reverse), func(t *testing.T) { checkReconnectedPreview(t, reverse) })
+	}
+}
+
+func checkReconnectedPreview(t *testing.T, reverse bool) {
+	a, b, pa, pb := openScheduledPair(t)
+	enableScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, b, pb)
+	if reverse {
+		a, b, pa, pb = b, a, pb, pa
+	}
+	p := scheduledPreview(t, a, pa)
+	if p.Confirmation == "" {
+		t.Fatal("no manual preview")
+	}
+	b.stop()
+	eventuallyFixture(t, "disconnect", func() bool { return !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] })
+	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
+	defer stop()
+	b = startPreviewFixture(t, ctx, b.root, testAutomationEnv)
+	eventuallyFixture(t, "reconnect", func() bool {
+		return a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] && b.ask(t, fixtureRequest{Action: "status"}).Status.Online[pb]
+	})
+	waitQuietScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, b, pb)
+	a.ask(t, fixtureRequest{Action: "edit"})
+	waitScheduledNotes(t, b, 2)
+	fresh := scheduledPreview(t, a, pa)
+	a.ask(t, fixtureRequest{Action: "cancel-preview", ID: pa, Token: p.Confirmation})
+	if a.try(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation}).Error == "" {
+		t.Fatal("confirmed a disconnected preview")
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: fresh.Confirmation})
+}
+
+func TestScheduledAnswerDefersOnlyLinkedRecords(t *testing.T) {
+	for _, side := range []string{"receiver", "sender", "late receiver", "late sender"} {
+		t.Run(side, func(t *testing.T) {
+			signal := filepath.Join(t.TempDir(), "ready")
+			a, b, pa, pb := openScheduledPair(t, "HREADER_SYNC_PAUSE_REPLY="+signal, "HREADER_SYNC_PAUSE_METHOD=write.ready")
+			enableScheduledPair(t, a, pa)
+			waitQuietScheduledPair(t, a, pa)
+			waitQuietScheduledPair(t, b, pb)
+			holder := b
+			if side == "sender" || side == "late sender" {
+				holder = a
+			}
+			messages := func() int { return b.ask(t, fixtureRequest{Action: "shared-message-count"}).Notes }
+			beforeMessages := messages()
+			before := b.ask(t, fixtureRequest{Action: "business"}).Business
+			late := side == "late sender" || side == "late receiver"
+			if late {
+				if err := os.WriteFile(signal+".arm", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				holder.ask(t, fixtureRequest{Action: "start-answer"})
+			}
+			a.ask(t, fixtureRequest{Action: "fork-pin", Token: "during-answer"})
+			a.ask(t, fixtureRequest{Action: "edit"})
+			if late {
+				eventuallyFixture(t, "pause at ready", func() bool { _, err := os.Stat(signal + ".waiting"); return err == nil })
+				holder.ask(t, fixtureRequest{Action: "start-answer"})
+				if err := os.WriteFile(signal+".done", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitScheduledNotes(t, b, 2)
+			if got := b.ask(t, fixtureRequest{Action: "business"}).Business; got != before {
+				t.Fatalf("linked data arrived during answer: %+v -> %+v", before, got)
+			}
+			origin := a.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version.Device
+			cursor := func() database.SyncCursor {
+				return a.ask(t, fixtureRequest{Action: "cursor", ID: pa, Token: origin}).Cursor
+			}
+			deferred := func() bool {
+				return slices.ContainsFunc(cursor().Gaps, func(g database.SyncGap) bool { return g.Reason == "session" })
+			}
+			eventuallyFixture(t, "unacknowledged session", deferred)
+			if messages() != beforeMessages {
+				t.Fatal("received messages while answer was active")
+			}
+			if side == "late receiver" {
+				// A saved divergent answer should form exactly one branch.
+				holder.ask(t, fixtureRequest{Action: "fork-pin", Token: "answer-completed"})
+			}
+			// For cancellation, release alone must wake the pair.
+			holder.ask(t, fixtureRequest{Action: "end-answer"})
+			eventuallyFixture(t, "deferred pin and closed cursor gap", func() bool {
+				got := b.ask(t, fixtureRequest{Action: "business"}).Business
+				if side == "late receiver" {
+					return got.Sessions == before.Sessions+1 && got.Pins == before.Pins+2 && got.BranchPins == 1 && !deferred()
+				}
+				return got.Pins == before.Pins+1 && messages() == beforeMessages+1 && !deferred()
+			})
+			waitQuietScheduledPair(t, a, pa)
+			waitQuietScheduledPair(t, b, pb)
+		})
+	}
+}

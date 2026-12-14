@@ -5,11 +5,12 @@ import (
 	"sync"
 )
 
-// CommittedChanges describes the classes of portable data that changed in one
-// transaction. A network import names the authenticated peer that sent it.
+// CommittedChanges signals portable data commits or the end of an observed
+// answer that may now be reconciled, including cancellation without a save.
 type CommittedChanges struct {
 	Content, Progress, Configuration bool
 	ReadingClosed, Restored          bool
+	AnswerReleased                   bool
 	FromPeer                         string
 	// A merge can write a newly derived version owned by this device in
 	// the same transaction as versions received from the other device.
@@ -26,7 +27,7 @@ var commitListeners = struct {
 	items map[uint64]func(CommittedChanges)
 }{items: map[uint64]func(CommittedChanges){}}
 
-// OnCommittedChanges registers a post-commit listener. The listener should
+// OnCommittedChanges registers a sync wake-up listener. The listener should
 // enqueue its work without querying the database or waiting for a network call.
 func OnCommittedChanges(listener func(CommittedChanges)) (unsubscribe func()) {
 	commitListeners.Lock()
@@ -41,18 +42,29 @@ func OnCommittedChanges(listener func(CommittedChanges)) (unsubscribe func()) {
 	}
 }
 
-type changeWatch struct {
-	upper     int64
-	listeners []func(CommittedChanges)
-}
-
-func watchCommittedChanges(tx *sql.Tx) changeWatch {
+func snapshotListeners() []func(CommittedChanges) {
 	commitListeners.Lock()
 	listeners := make([]func(CommittedChanges), 0, len(commitListeners.items))
 	for _, listener := range commitListeners.items {
 		listeners = append(listeners, listener)
 	}
 	commitListeners.Unlock()
+	return listeners
+}
+
+func notifyAnswerReleased() {
+	for _, listener := range snapshotListeners() {
+		listener(CommittedChanges{AnswerReleased: true})
+	}
+}
+
+type changeWatch struct {
+	upper     int64
+	listeners []func(CommittedChanges)
+}
+
+func watchCommittedChanges(tx *sql.Tx) changeWatch {
+	listeners := snapshotListeners()
 	var upper int64
 	if len(listeners) == 0 || tx.QueryRow("SELECT coalesce(max(seq),0) FROM change_log").Scan(&upper) != nil {
 		return changeWatch{}

@@ -131,7 +131,7 @@ func stageLocal(ctx context.Context, p preparedWrite) (database.SyncRound, error
 				return err
 			}
 		}
-		result, err = database.StageSyncRound(ctx, key, p.offer.Initiator, p.expectedVersion(), body, material.Bytes, database.SyncRoundPolicy{Pending: p.pendingConfigs})
+		result, err = database.StageSyncRound(ctx, key, p.offer.Initiator, p.expectedVersion(), body, material.Bytes, database.SyncRoundPolicy{Pending: p.pendingConfigs, Deferred: p.deferred})
 		return err
 	})
 	return result, err
@@ -176,6 +176,9 @@ func (s *Service) commitLocal(ctx context.Context, ch *network.Channel, r databa
 		}
 	}
 	if !reserved {
+		if d.Offer.Automatic != "" && peer.After.Device == "" && d.overlapsAnswer() {
+			return r, database.ErrSyncSessionActive
+		}
 		release, err := database.ReserveSyncSessions(d.changedSessions())
 		if err != nil {
 			return r, err
@@ -219,6 +222,17 @@ type WriteNotice struct {
 
 // OnWrite registers the desktop notification before starting the manager.
 func (s *Service) OnWrite(fn func(WriteNotice)) { s.onWrite = fn }
+
+// An answer can start after the version check. Replan only before either
+// side commits. Once a receipt exists, recovery must keep the original plan.
+func (d diskWrite) overlapsAnswer() bool {
+	for _, id := range database.AnsweringSessions() {
+		if slices.Contains(d.Sessions, id) {
+			return true
+		}
+	}
+	return false
+}
 
 func (d diskWrite) changedSessions() []string {
 	var sessions []string
@@ -504,14 +518,21 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		if err != nil {
 			return result, err
 		}
+		firstAutomatic := d.Offer.Automatic != "" && peer.State == database.RoundPrepared
+		if firstAutomatic && d.overlapsAnswer() {
+			return result, needsFreshPreview(ctx, ch, local, peer.Ref)
+		}
 		release, err := database.ReserveSyncSessions(d.changedSessions())
 		if err != nil {
+			if firstAutomatic && errors.Is(err, database.ErrSyncSessionActive) {
+				return result, needsFreshPreview(ctx, ch, local, peer.Ref)
+			}
 			return result, err
 		}
 		defer release()
 		result.AttachmentBytes = d.AttachmentBytes
 		originFirst = d.SharedChoices && local.Initiator == local.Key.Local
-		if d.Offer.Automatic != "" && peer.State == database.RoundPrepared {
+		if firstAutomatic {
 			permission, err := defaultSyncPermission(ctx, ch)
 			if err != nil || permission != d.Offer.Automatic {
 				return result, needsFreshPreview(ctx, ch, local, peer.Ref)
@@ -521,6 +542,9 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 			// lock, after acquiring the outbound slot. Never hold it over I/O.
 			// Once either side has committed, recovery must finish that round.
 			authorizeFirstCommit = func() error {
+				if d.overlapsAnswer() {
+					return database.ErrSyncSessionActive
+				}
 				return ch.WithWriteAuthorization(func() error {
 					if err := requireDefaultSyncPermission(ctx, ch, d.Offer.Automatic); err != nil {
 						return err
@@ -567,7 +591,7 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		next, err := callCheckedRound(ctx, ch, "write.commit", request, authorizeFirstCommit)
 		if err != nil {
 			result.Peer = ""
-			if local.State == database.RoundPrepared && err.Error() == errDefaultSyncUnavailable.Error() {
+			if local.State == database.RoundPrepared && (err.Error() == errDefaultSyncUnavailable.Error() || authorizeFirstCommit != nil && err.Error() == database.ErrSyncSessionActive.Error()) {
 				err = needsFreshPreview(ctx, ch, local, peer.Ref)
 			}
 			return result, err

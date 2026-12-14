@@ -174,14 +174,14 @@ func StageSyncRound(ctx context.Context, key SyncRoundKey, initiator, expected s
 			return err
 		}
 		var acknowledged map[string]SyncCursor
-		if len(configs) > 0 {
+		if len(configs) > 0 || len(policy.Deferred) > 0 {
 			base, err := readSyncBaseline(ctx, tx, key.Local, key.Peer, key.Scope, version)
 			if err != nil && !errors.Is(err, ErrSyncBaselineUnavailable) {
 				return err
 			}
 			acknowledged = base.Acknowledged
 		}
-		sources, err := readSyncSources(ctx, tx, version.Sequence, configs, acknowledged)
+		sources, err := readSyncSources(ctx, tx, version.Sequence, configs, acknowledged, policy.Deferred)
 		if err != nil {
 			return err
 		}
@@ -277,29 +277,47 @@ func CommitManualRound(ctx context.Context, key SyncRoundKey, files map[string][
 	return r, err
 }
 
-func readSyncSources(ctx context.Context, tx *sql.Tx, upper int64, configs []SyncPendingConfig, acknowledged map[string]SyncCursor) (map[string]SyncCursor, error) {
+func (d DeferredRecords) contains(entity, record, route string) bool {
+	if len(d) == 0 {
+		return false
+	}
+	switch entity {
+	case "chat_messages", "chat_rollbacks":
+		// Older log rows lack routing information. Keep them open until recheck.
+		return route == "" || d["chat_sessions"][route]
+	case "chat_states", "inline_anchors":
+		return d["chat_sessions"][record]
+	default:
+		return d[entity][record]
+	}
+}
+
+func readSyncSources(ctx context.Context, tx *sql.Tx, upper int64, configs []SyncPendingConfig, acknowledged map[string]SyncCursor, deferred DeferredRecords) (map[string]SyncCursor, error) {
 	pending := map[string]bool{}
 	for _, item := range configs {
 		for id := range item.Local {
 			pending[id] = true
 		}
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT device_id,origin_seq,change_id,entity,record_id FROM change_log WHERE seq<=? ORDER BY device_id,origin_seq", upper)
+	rows, err := tx.QueryContext(ctx, "SELECT device_id,origin_seq,change_id,entity,record_id,route_key FROM change_log WHERE seq<=? ORDER BY device_id,origin_seq", upper)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	sources := map[string]SyncCursor{}
 	for rows.Next() {
-		var source, id, entity, record string
+		var source, id, entity, record, route string
 		var sequence int64
-		if err := rows.Scan(&source, &sequence, &id, &entity, &record); err != nil {
+		if err := rows.Scan(&source, &sequence, &id, &entity, &record, &route); err != nil {
 			return nil, err
 		}
 		cursor := sources[source]
 		reason := "observed"
-		if entity == "settings" && pending[record] && !coversSyncPosition(acknowledged[source], sequence) {
+		switch {
+		case entity == "settings" && pending[record] && !coversSyncPosition(acknowledged[source], sequence):
 			reason = "configuration"
+		case deferred.contains(entity, record, route) && !coversSyncPosition(acknowledged[source], sequence):
+			reason = "session"
 		}
 		if reason == "observed" && sequence == cursor.Continuous+1 {
 			cursor.Continuous, cursor.Tip = sequence, id

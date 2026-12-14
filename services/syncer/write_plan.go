@@ -29,6 +29,7 @@ type writeOffer struct {
 	Groups                                      []string
 	Full                                        bool
 	SourceConfiguration                         map[string]bool
+	DeferredSessions                            []string                    `json:",omitempty"`
 	Automatic                                   string                      `json:",omitempty"`
 	DefaultSync                                 *database.SyncDefaultIntent `json:",omitempty"`
 }
@@ -67,6 +68,7 @@ type preparedWrite struct {
 	outgoingKeys   map[string]bool
 	outgoingAssets map[string]int64
 	pendingConfigs *[]database.SyncPendingConfig
+	deferred       database.DeferredRecords
 }
 
 func timeSinceExpired(p preparedWrite) bool { return time.Since(p.created) >= writePreviewTTL }
@@ -76,7 +78,7 @@ func writeProof(request writeRequest) string {
 	return digest(b)
 }
 
-func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options, automatic bool) {
+func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options, automatic bool, activity *activityVersion) {
 	if ch.WriteVersion() == 0 || ctx.Err() != nil {
 		return
 	}
@@ -94,6 +96,9 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 	b, _, bErr := remote.unpack()
 	if aErr != nil || bErr != nil {
 		return
+	}
+	if automatic && activity != nil {
+		offer.DeferredSessions = deferredSessions(a, b, append(activity.Answering, answerDigests()...))
 	}
 	aliases := choiceAliases(a, b)
 	allowed := map[string]bool{}
@@ -115,10 +120,10 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 		s.writePreviews = make(map[string]writePreview)
 	}
 	for key, prior := range s.writePreviews {
-		if automatic && !prior.automatic && prior.offer.Responder == peer && time.Since(prior.created) < writePreviewTTL {
+		if automatic && !prior.automatic && prior.channel == ch && time.Since(prior.created) < writePreviewTTL {
 			return
 		}
-		if prior.offer.Responder == peer || time.Since(prior.created) >= writePreviewTTL {
+		if prior.channel == ch || time.Since(prior.created) >= writePreviewTTL {
 			delete(s.writePreviews, key)
 		}
 	}
@@ -136,6 +141,12 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 	preview.DefaultSyncAvailable = intent != nil
 	preview.ChoiceProfiles = slices.Sorted(maps.Keys(allowed))
 	preview.ChoiceDetails = describeChoices(a, b, aliases, preview.ChoiceProfiles)
+}
+
+func (s *Service) discardChannelPreviews(ch *network.Channel) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.writePreviews, func(_ string, p writePreview) bool { return p.channel == ch })
 }
 
 func (s *Service) hasManualWritePreview(ch *network.Channel) bool {
@@ -292,6 +303,9 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 	if !o.validFor(ch) || reservation == nil {
 		return "", errInvalidConfirmation
 	}
+	if len(o.DeferredSessions) > 0 && o.Automatic == "" {
+		return "", errInvalidConfirmation
+	}
 	if o.Automatic != "" {
 		if s.hasManualWritePreview(ch) {
 			return "", database.ErrSyncRoundBusy
@@ -387,6 +401,13 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	if err := database.VerifySyncOrigins(ctx, expected, stateVersions(b)); err != nil {
 		return preparedWrite{}, err
 	}
+	var deferred database.DeferredRecords
+	if len(request.Offer.DeferredSessions) > 0 {
+		deferred, err = excludeSessions(a, b, request.Offer.DeferredSessions)
+		if err != nil {
+			return preparedWrite{}, err
+		}
+	}
 	inline := map[string]bool{}
 	for id := range a.Chats {
 		if strings.HasPrefix(id, "inline:") {
@@ -473,7 +494,7 @@ func makeWritePlan(ctx context.Context, ch *network.Channel, request writeReques
 	return preparedWrite{
 		offer: request.Offer, manifest: writeProof(request), local: a, peer: b, sizes: have,
 		options: options, plan: plan, reverse: reverse, sharedChoices: len(request.ChoiceChanges) > 0, created: time.Now(), channel: ch,
-		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have), pendingConfigs: pending,
+		credentials: credentials, outgoingKeys: outgoingKeys, outgoingAssets: planAssets(other, have), pendingConfigs: pending, deferred: deferred,
 	}, nil
 }
 

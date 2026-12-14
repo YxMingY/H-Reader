@@ -1,6 +1,6 @@
 # 4.5 验收标准与记录
 
-**2026-12-14 D1、D2 技术复验通过，R01～R03 已修复，可进入 D3。** 本次仅核对 T01～T06 及相关回归，T07～T12 和用户验收尚未完成。按[任务书](task.md)分批复验。每次记录基线、实现提交、平台、测试命令、结果和限制。使用独立身份和隔离目录、合成 PDF 与测试凭据。日志只保留脱敏计数与判定。桌面操作遵循 [AGENTS.md](../../../AGENTS.md)。
+**2026-12-14 D1～D3 技术复验通过，R01～R05 已修复。** 可进入用户验收，U01～U06 待测。按[任务书](task.md)分批复验。每次记录基线、实现提交、平台、测试命令、结果和限制。使用独立身份和隔离目录、合成 PDF 与测试凭据。日志只保留脱敏计数与判定。桌面操作遵循 [AGENTS.md](../../../AGENTS.md)。
 
 ## 技术验收
 
@@ -104,4 +104,72 @@ go test -count=5 -v ./services/syncer -run '^(TestDefaultSyncConcurrentRequests|
 go test -count=10 ./services/network -run 'TestQueuedCallCancellationDoesNotCancelOwner|TestPreviewTransferRoundByteAccounting'
 go test -race -count=1 ./services/syncer -run '^(TestAutomatic|TestDefaultSync)'
 node --test $(rg --files frontend/src -g '*.test.js')
+```
+
+## 2026-12-14 4.5.3 独立审查与技术验收（初验）
+
+审查范围为 `codex/sync-4.5` 的 `e73109e..cfb7154`，最后一笔代码提交为 `1cec07c`。在 macOS 使用隔离进程和合成数据。现有 10 项调度专项均通过，额外边界测试发现两个阻塞项。修复后再进入双机验收。
+
+| 编号 | 结果与证据 |
+| --- | --- |
+| T07 | 未通过。防抖、最长等待和退出书籍最终页专项通过。会话占用拖延同批独立变更，见 R05 |
+| T08 | 未通过。同连接手动互斥、双向写入和本轮上界专项通过。跨连接预览失效不完整，见 R04 |
+| T09 | 通过。本次首次分页核对正文 0 条，空轮正文 0 条、双向 1243/1372 B，单笔记排队约 500 ms、正文 1 条、8334/7302 B，遗漏事件补查正文 1 条 |
+| T10 | 限速 64 KiB/s 中断及原回执恢复通过。另暂停 write.ready 回包并关闭默认同步，连续 3 次均未写入，重新手动预览仍见该笔记且能确认。重连仍受 R04 影响 |
+| T11 | 隔离三进程转发、直连去重与后续变更专项通过 |
+| T12 | 既有回归通过。同组样本比较文件和网络结果，均有 5 个会话、2 枚针（含 1 枚分支针）、1 个原地问和 1 个附件。同读退出与配置选择专项通过。活跃会话与独立变更混合场景见 R05 |
+
+### R04 · 高优先级，断线前的手动预览阻塞重连后的自动提交
+
+1. 开启默认同步，关闭低频补查以隔离触发来源。待两端空闲，A 打开有效手动预览，不确认也不取消。停止 B，等 A 看到离线，用原身份重启 B。
+2. 等双方在线且重连核对结束，A 新增一条笔记。连续 3 次，等待 2.4 秒后 B 仍只有原来的 1 条。A 首次尝试和重试均失败，未取得批次 ID。A 重开预览可见差 1 条，取消新预览后 B 自动变为 2 条。
+3. [预览登记](../../../services/syncer/write_plan.go#L117)按设备身份阻止自动轮次，而检查与取消按连接匹配。旧连接的令牌在 10 分钟有效期内仍能阻塞新连接。有限重试可能先耗尽。本次未观察到数据丢失。
+
+复验要求为断线或替换连接时使旧预览失效，当前连接的手动预览仍排斥自动提交。双向重复上述场景，无需重开预览即可同步。迟到的旧取消或确认不能影响新预览。
+
+### R05 · 高优先级，正在回答的会话连带阻塞独立笔记
+
+1. 默认同步稳定后，B 用实际的 BeginActivity 占用共享会话以模拟生成中的回答。A 更新同一会话，并在同一防抖窗口新增独立笔记。
+2. 连续 2 次，7 秒后 B 均只有原来的 1 条笔记，A 首次提交和 4 次重试失败。释放占用后笔记才到达。此处模拟会话占用，未调用真实模型。
+3. [写入前](../../../services/syncer/write_commit.go#L179)和[发起端首次提交前](../../../services/syncer/write_commit.go#L507)按整批申请会话占用，任一冲突会阻止整个批次。与[仅延后涉及会话的约定](../../data-exchange.md#L115)不符。
+
+复验要求为保留会话及关联依赖的待同步状态，不越过未处理操作推进确认游标。独立笔记应在回答结束前到达。回答完成或取消后自动重核，验证不传播半轮消息、不丢变更、不重复派生分支或针。
+
+### 运行记录与限制
+
+首次并行 Go 全量中 TestWriteAssetFaultsLeaveTheOriginalLinkReusable/cancel 在环回配对握手阶段失败，尚未执行附件取消。单项连续 5 次、串行全量和七包慢网竞态均通过。握手失败原因未确定。前端 156 项通过，前端构建、macOS 生产编译、Windows amd64 交叉编译和差异检查通过。未操作桌面或做实体多机测试。上述三个额外场景通过临时 Go overlay 扩展测试夹具，未改生产代码，尚未加入常规测试集。
+
+```sh
+go test -count=1 -v ./services/syncer -run '^(TestScheduled|TestScheduler)'
+go test -count=5 ./services/syncer -run '^TestWriteAssetFaultsLeaveTheOriginalLinkReusable$/^cancel$'
+go test -p 1 -count=1 ./...
+HREADER_SLOW_TEST=1 GORACE=atexit_sleep_ms=0 go test -race -count=1 ./services/backup ./services/network ./services/syncer ./services/database ./services/exchange ./services/chat ./services/config
+node --test $(rg --files frontend/src -g '*.test.js')
+npm --prefix frontend run build
+```
+
+## 2026-12-14 4.5.3 修复与技术复验
+
+基线为 `cfb7154`，复验对象为同一工作树的 R04、R05 修复。T07～T12 通过。以下结果补充并更新初验结论，用户验收仍待进行。
+
+| 项目 | 修复与复验 |
+| --- | --- |
+| R04 · T08、T10 | 手动预览按连接互斥，连接结束时只清理该连接的预览。两个建连方向均验证了保留预览后断线、重连、新增笔记自动送达。旧令牌取消和确认均未破坏新预览，旧确认被拒绝，新确认成功 |
+| R05 · T07、T12 | 自动轮次在版本复核时交换回答中会话的摘要，双方排除相关会话、关联分支、针和原地问关联笔记。回执以 session 缺口保留未处理操作，独立笔记先提交。若准备期间才开始回答，双方都未提交时重新核对，已有提交时沿用原轮恢复 |
+| R05 · 补齐 | 分别在发送端、接收端于比较前和 write.ready 暂停期间占用会话。关闭周期补查，验证独立笔记到达时消息数与针数不变，游标留有缺口。取消且不再保存仍自动补齐。另测接收端保存分歧后生成一个分支、两枚针，其中一枚归属分支。依赖单测覆盖跨端多级分支、针删除、原地问和无关会话 |
+| T09、T11 | 空轮正文 0 条，双向 1244/1372 B。单笔记排队约 500 ms，正文 1 条，8334/7302 B。漏事件补查正文 1 条，8036/8054 B。三进程转发、直连去重及后续写入通过 |
+
+修复前新用例复现了重连后笔记未到、接收端占用阻塞笔记、发送端占用时针提前到达。修复后调度及依赖测试 13 项通过，新增回归连续 3 轮通过。临时 overlay 另跑 2 轮，旧预览重连、准备中关闭、带会话缺口重启均通过。后者在接收端没有正常释放回答的情况下重启，重连后缺口消除，针和笔记数正确。
+
+Go 串行全量、七包慢网竞态、前端 156 项及生产构建均通过。整理监听器、游标判断和扩展用例后，另跑数据库和同步专项竞态、go vet、macOS 生产编译、Windows amd64 交叉编译和差异检查，均通过。初验偶发握手失败的附件取消用例另跑 5 次通过，未定位该次握手失败根因。仍有前端大分块和 macOS 链接目标版本警告。
+
+复验使用 macOS 隔离进程、合成数据及真实会话占用接口。未调用真实模型，未操作桌面或进行实体双机、三机验收。建议 U02 增测回答期间同步独立笔记和回答结束后补齐，U03 增测打开手动预览后断线重连。两端使用同一修复版本。
+
+在初验所列基础命令之外，可用以下命令复跑常规回归。
+
+```sh
+go test -count=1 -v ./services/syncer -run '^Test(Scheduled|Scheduler|DeferredSession)'
+go test -count=3 ./services/syncer -run '^Test(ScheduledReconnect|ScheduledAnswer|DeferredSession)'
+HREADER_SLOW_TEST=1 GORACE=atexit_sleep_ms=0 go test -race -count=1 ./services/database ./services/syncer -run '^Test(ScheduledReconnect|ScheduledAnswer|DeferredSession|Sync|ManualSync|OnlyAffected|Committed|SelectSync)'
+go vet ./services/database ./services/syncer
 ```

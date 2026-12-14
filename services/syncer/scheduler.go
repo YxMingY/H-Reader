@@ -179,6 +179,7 @@ func (a *AutomaticScheduler) Connected(ctx context.Context, ch *network.Channel)
 	a.wg.Add(1)
 	a.mu.Unlock()
 	defer a.wg.Done()
+	defer a.service.discardChannelPreviews(ch)
 	defer func() {
 		a.mu.Lock()
 		if a.pairs[peer] == pair {
@@ -201,7 +202,7 @@ func (a *AutomaticScheduler) committed(change database.CommittedChanges) {
 	defer a.mu.Unlock()
 	now := time.Now()
 	changes := [triggerCount]bool{
-		contentCommitted: change.Content, progressCommitted: change.Progress,
+		contentCommitted: change.Content || change.AnswerReleased, progressCommitted: change.Progress,
 		configurationCommitted: change.Configuration, readingClosed: change.ReadingClosed,
 	}
 	for id, pair := range a.pairs {

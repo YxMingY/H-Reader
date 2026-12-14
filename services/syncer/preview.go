@@ -295,7 +295,11 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 		if s.caches == nil {
 			return nil, errors.New("对方无法读取同步版本")
 		}
-		return database.CurrentVersion(ctx)
+		v, err := database.CurrentVersion(ctx)
+		if string(data) == "true" && defaultSyncCapable(network.ChannelFromContext(ctx)) {
+			return activityVersion{Version: v, Answering: answerDigests()}, err
+		}
+		return v, err
 	case "summary":
 		g, v, metrics, err := s.snapshot(ctx, secret)
 		if err != nil {
@@ -447,7 +451,7 @@ func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic, o
 			if incremental != nil && !incremental.full {
 				diagnostics.Mode = "增量核对"
 				if len(incremental.groups) == 0 {
-					fresh, currentErr := s.current(ctx, ch, "", "", incremental.local.String(), incremental.remote.String())
+					fresh, currentErr := s.current(ctx, ch, "", "", incremental.local.String(), incremental.remote.String(), nil)
 					if currentErr != nil {
 						return Preview{}, currentErr
 					}
@@ -456,7 +460,7 @@ func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic, o
 					}
 					empty := Direction{ByType: map[string]Counts{}}
 					result := Preview{Local: empty, Remote: empty, LocalVersion: incremental.local.String(), RemoteVersion: incremental.remote.String()}
-					s.rememberWritePreview(ctx, ch, &result, nil, nil, incremental, exchange.Options{}, automatic)
+					s.rememberWritePreview(ctx, ch, &result, nil, nil, incremental, exchange.Options{}, automatic, nil)
 					return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 				}
 			}
@@ -576,14 +580,18 @@ func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic, o
 		}
 		diagnostics.CompareMS += time.Since(compareStart).Milliseconds()
 		validateStart := time.Now()
-		fresh, err := s.current(ctx, ch, summaryID(a), summaryID(b), localResult.version, peer.Version)
+		var activity *activityVersion
+		if automatic {
+			activity = &activityVersion{}
+		}
+		fresh, err := s.current(ctx, ch, summaryID(a), summaryID(b), localResult.version, peer.Version, activity)
 		diagnostics.ValidateMS += time.Since(validateStart).Milliseconds()
 		if err != nil {
 			return Preview{}, err
 		}
 		if fresh {
 			result := Preview{Local: d, Remote: other, LocalSummary: summaryID(a), RemoteSummary: summaryID(b), LocalVersion: localResult.version, RemoteVersion: peer.Version}
-			s.rememberWritePreview(ctx, ch, &result, local, remote, incremental, options, automatic)
+			s.rememberWritePreview(ctx, ch, &result, local, remote, incremental, options, automatic, activity)
 			return finishPreview(ctx, ch, result, diagnostics, started, endRound), nil
 		}
 	}
@@ -625,10 +633,10 @@ func (s *Service) Current(ctx context.Context, ch *network.Channel, local, remot
 		return false, err
 	}
 	defer finish()
-	return s.current(ctx, ch, local, remote, localVersion, remoteVersion)
+	return s.current(ctx, ch, local, remote, localVersion, remoteVersion, nil)
 }
 
-func (s *Service) current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string) (bool, error) {
+func (s *Service) current(ctx context.Context, ch *network.Channel, local, remote, localVersion, remoteVersion string, activity *activityVersion) (bool, error) {
 	now, err := database.CurrentVersion(ctx)
 	if err != nil {
 		return false, err
@@ -637,12 +645,15 @@ func (s *Service) current(ctx context.Context, ch *network.Channel, local, remot
 		return false, nil
 	}
 	if ch.PreviewVersion() >= 2 {
-		var other database.Version
-		if err := ch.Call(ctx, "version", nil, &other); err != nil {
+		var other activityVersion
+		if err := ch.Call(ctx, "version", activity != nil, &other); err != nil {
 			return false, err
 		}
 		if remoteVersion == "" || other.String() != remoteVersion {
 			return false, nil
+		}
+		if activity != nil {
+			*activity = other
 		}
 		// The local profile may have changed while the peer was checking.
 		after, err := database.CurrentVersion(ctx)

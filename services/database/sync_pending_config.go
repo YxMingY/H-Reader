@@ -12,8 +12,13 @@ type SyncPendingConfig struct {
 	Local, Peer          map[string]Change
 }
 
+// DeferredRecords names session dependencies excluded from both write plans.
+// StageSyncRound persists the corresponding gaps in the durable receipt.
+type DeferredRecords map[string]map[string]bool
+
 type SyncRoundPolicy struct {
-	Default *SyncDefaultIntent
+	Deferred DeferredRecords
+	Default  *SyncDefaultIntent
 	// A nil Pending retains the existing index. An empty index replaces it.
 	Pending *[]SyncPendingConfig
 }
