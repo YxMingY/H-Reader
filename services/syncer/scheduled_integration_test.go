@@ -250,6 +250,9 @@ func TestScheduledSyncRecoversAfterLimitedConnectionLosesCommit(t *testing.T) {
 	proxy := limitedScheduledProxy(t, bPort, 64<<10)
 	pa, pb := connectWriteFixturesAt(t, ctx, a, b, proxy)
 	enableScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, b, pb)
+	pullAutomatic(a, t)
 	if err := os.WriteFile(signal+".armed", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -258,14 +261,19 @@ func TestScheduledSyncRecoversAfterLimitedConnectionLosesCommit(t *testing.T) {
 	b.stop()
 	eventuallyFixture(t, "A observes disconnect", func() bool { return !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] })
 	var interrupted fixtureAutoTrace
-	for _, trace := range pullAutomatic(a, t).AutoTraces {
-		if trace.Result.ID != "" && trace.Failed {
-			interrupted = trace
+	eventuallyFixture(t, "interrupted attempt with durable round ID", func() bool {
+		got := pullAutomatic(a, t)
+		if len(got.AutoNotices) > 0 {
+			t.Fatal("disconnect announced completion")
 		}
-	}
-	if interrupted.Result.ID == "" {
-		t.Fatal("fault did not leave an auto recovery receipt")
-	}
+		for _, trace := range got.AutoTraces {
+			if trace.Result.ID != "" && trace.Failed {
+				interrupted = trace
+				return true
+			}
+		}
+		return false
+	})
 	if len(pullAutomatic(a, t).AutoNotices) > 0 {
 		t.Fatal("disconnect announced completion")
 	}
@@ -348,6 +356,8 @@ func TestScheduledSyncKeepsTheNextChangeOutsideTheInFlightBound(t *testing.T) {
 	signal := filepath.Join(t.TempDir(), "confirm")
 	a, b, pa, pb := openScheduledPair(t, "HREADER_SYNC_PAUSE_REPLY="+signal, "HREADER_SYNC_PAUSE_METHOD=write.confirm")
 	enableScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, a, pa)
+	waitQuietScheduledPair(t, b, pb)
 	if err := os.WriteFile(signal+".arm", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
