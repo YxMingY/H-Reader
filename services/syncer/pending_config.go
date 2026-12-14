@@ -75,7 +75,14 @@ func (s *Service) automaticWrite(ctx context.Context, ch *network.Channel) (Writ
 	if err != nil {
 		return WriteResult{}, err
 	}
-	preview, err := s.preview(ctx, ch, true)
+	return s.automaticWriteWith(ctx, ch, permission, false, nil)
+}
+
+func (s *Service) automaticWriteWith(ctx context.Context, ch *network.Channel, permission string, onlyIncremental bool, diagnostics *Diagnostics) (WriteResult, error) {
+	preview, err := s.preview(ctx, ch, true, onlyIncremental)
+	if diagnostics != nil {
+		*diagnostics = preview.Diagnostics
+	}
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -86,6 +93,9 @@ func (s *Service) automaticWrite(ctx context.Context, ch *network.Channel) (Writ
 		result := WriteResult{}
 		result.readPending(ctx, ch)
 		return result, nil
+	}
+	if onlyIncremental && preview.LocalVersion == "" && preview.RemoteVersion == "" {
+		return WriteResult{}, nil
 	}
 	if preview.Confirmation == "" {
 		return WriteResult{}, database.ErrSyncRoundBusy

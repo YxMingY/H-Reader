@@ -59,7 +59,7 @@ func coordinateDefaultSync(ctx context.Context, ch *network.Channel) (database.S
 	return local, peer, err
 }
 
-func serveDefaultSync(ctx context.Context, ch *network.Channel, data json.RawMessage) (database.SyncDefault, error) {
+func (s *Service) serveDefaultSync(ctx context.Context, ch *network.Channel, data json.RawMessage) (database.SyncDefault, error) {
 	var remote, local database.SyncDefault
 	if !defaultSyncCapable(ch) || json.Unmarshal(data, &remote) != nil || remote.LocalClose < 0 {
 		return local, errDefaultSyncUnavailable
@@ -71,6 +71,9 @@ func serveDefaultSync(ctx context.Context, ch *network.Channel, data json.RawMes
 	})
 	if err != nil {
 		return database.SyncDefault{}, errDefaultSyncUnavailable
+	}
+	if s.automatic != nil {
+		s.automatic.remoteSetting(ch, local, remote)
 	}
 	return local, nil
 }

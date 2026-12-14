@@ -12,11 +12,13 @@ import * as syncer$0 from "../../../../../hreader/services/syncer/models.js";
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
-        "sync:committed": $$createType0,
+        "sync:auto-result": $$createType0,
+        "sync:committed": $$createType1,
     }));
 }
 
 // Private type creation functions
-const $$createType0 = syncer$0.WriteNotice.createFrom;
+const $$createType0 = syncer$0.AutomaticNotice.createFrom;
+const $$createType1 = syncer$0.WriteNotice.createFrom;
 
 configure();

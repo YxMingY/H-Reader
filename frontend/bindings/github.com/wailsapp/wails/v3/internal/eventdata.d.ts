@@ -12,6 +12,7 @@ import type * as syncer$0 from "../../../../../hreader/services/syncer/models.js
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "sync:auto-result": syncer$0.AutomaticNotice;
             "sync:committed": syncer$0.WriteNotice;
             "time": string;
         }

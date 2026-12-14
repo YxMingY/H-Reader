@@ -84,6 +84,11 @@ async function remove(id) {
       </form>
       <label><input type="checkbox" v-model="publicAccess"> 允许公网连接</label>
       <p>默认仅接受局域网和本机连接。公网访问可能需要配置端口转发。</p>
+      <label>
+        <input type="checkbox" :checked="state.periodicSyncChecks"
+          @change="run(() => api.ConfigurePeriodicSyncChecks($event.target.checked))">
+        为已开启默认同步的设备定期补查更新
+      </label>
       <h4>附近设备 <button @click="run(api.Refresh)">刷新</button></h4>
       <p v-if="state.warning">{{ state.warning }}</p>
       <p v-else-if="!nearby.length">暂未发现新设备，可手动输入地址。</p>

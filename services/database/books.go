@@ -28,7 +28,7 @@ func progress(tx *sql.Tx, hash string, page int, updated string) error {
 }
 
 func SaveProgress(hash, path string, page int) error {
-	return run(func(_ *Store, tx *sql.Tx) error {
+	return runBusiness(func(_ *Store, tx *sql.Tx) error {
 		return saveProgress(tx, hash, path, page)
 	})
 }
@@ -67,7 +67,7 @@ var ErrRecordChanged = errors.New("该记录已在另一处修改，请重新读
 
 func SaveProgressAtRevision(hash, path string, page int, revision string) (ReadingState, error) {
 	out := ReadingState{BookHash: hash}
-	err := run(func(_ *Store, tx *sql.Tx) error {
+	err := runBusiness(func(_ *Store, tx *sql.Tx) error {
 		if err := tx.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision); err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func changeRecord(c Collection, hash, id string, expected *string, change func([
 		return "", errors.New("unknown reading collection")
 	}
 	var revision string
-	err := run(func(_ *Store, tx *sql.Tx) error {
+	err := runBusiness(func(_ *Store, tx *sql.Tx) error {
 		if expected != nil {
 			if err := tx.QueryRow(currentRecordRevision, c, hash+":"+id).Scan(&revision); err != nil {
 				return err
@@ -314,19 +314,25 @@ func EndReading(token string, page int) error {
 	if page == -1 {
 		page = v.page
 	}
+	var publish func()
 	if page > 0 {
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
+		watch := watchCommittedChanges(tx)
 		if err = saveProgress(tx, v.hash, v.path, page); err != nil {
 			return err
 		}
+		publish = watch.collect(tx, CommittedChanges{ReadingClosed: true})
 		if err = tx.Commit(); err != nil {
 			return err
 		}
 	}
 	s.reading = readingView{}
+	if publish != nil {
+		publish()
+	}
 	return nil
 }

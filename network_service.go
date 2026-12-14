@@ -11,14 +11,16 @@ import (
 	"hreader/services/syncer"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type NetworkService struct {
-	manager *network.Manager
-	sync    *syncer.Service
-	err     error
+	manager   *network.Manager
+	sync      *syncer.Service
+	automatic *syncer.AutomaticScheduler
+	err       error
 }
 
 func newNetworkService(chats *chat.ChatService) *NetworkService {
@@ -38,9 +40,41 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 				_ = app.Event.Emit("sync:committed", change)
 			}
 		})
-		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer, s.sync.CoordinateConnection)
+		s.automatic = s.sync.StartAutomaticSync(time.Minute, func(result syncer.AutomaticNotice) {
+			if app := application.Get(); app != nil {
+				_ = app.Event.Emit("sync:auto-result", result)
+			}
+		})
+		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer, s.automatic.Connected)
+		if s.err != nil {
+			s.automatic.Close()
+			s.automatic = nil
+		} else if !s.manager.PeriodicSyncChecks() {
+			s.automatic.SetCheckInterval(0)
+		}
 	}
 	return s
+}
+
+func (s *NetworkService) stopAutomaticSync() {
+	if s.automatic != nil {
+		s.automatic.Close()
+	}
+}
+
+func (s *NetworkService) ConfigurePeriodicSyncChecks(enabled bool) error {
+	if s.err != nil {
+		return s.err
+	}
+	if err := s.manager.SetPeriodicSyncChecks(enabled); err != nil {
+		return err
+	}
+	var interval time.Duration
+	if enabled {
+		interval = time.Minute
+	}
+	s.automatic.SetCheckInterval(interval)
+	return nil
 }
 
 func (s *NetworkService) Status() (string, error) {
@@ -182,6 +216,7 @@ func (s *NetworkService) DisableDefaultSync(ctx context.Context, id string) erro
 		return err
 	}
 	if ch, err := s.manager.PreviewChannel(id); err == nil {
+		s.automatic.SettingClosed(ch)
 		s.sync.NotifyDefaultSyncClosed(ch)
 	}
 	return nil

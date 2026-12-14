@@ -22,12 +22,13 @@ type Peer struct {
 }
 
 type settings struct {
-	Key         []byte
-	Certificate []byte
-	Name        string
-	Port        int
-	Public      bool
-	Peers       map[string]Peer
+	Key            []byte
+	Certificate    []byte
+	Name           string
+	Port           int
+	Public         bool
+	SkipSyncChecks bool `json:",omitempty"`
+	Peers          map[string]Peer
 }
 
 func load(path string) (settings, tls.Certificate, error) {

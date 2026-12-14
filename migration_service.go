@@ -26,10 +26,14 @@ type MigrationService struct {
 	status MigrationStatus
 	chats  *chat.ChatService
 	window *application.WebviewWindow
+	ready  func()
 }
 
-func newMigrationService(chats *chat.ChatService) *MigrationService {
+func newMigrationService(chats *chat.ChatService, onReady ...func()) *MigrationService {
 	m := &MigrationService{chats: chats, status: MigrationStatus{State: "waiting", Progress: database.MigrationProgress{Stage: "scan"}}}
+	if len(onReady) > 0 {
+		m.ready = onReady[0]
+	}
 	if !config.NeedsMigration() {
 		m.status.Progress.Stage = "open"
 		m.initialize(false)
@@ -73,6 +77,9 @@ func (m *MigrationService) initialize(show bool) {
 		m.status.State = "failed"
 		m.status.Detail = err.Error()
 		return
+	}
+	if m.ready != nil {
+		m.ready()
 	}
 	if show && m.status.Progress.Stage == "publish" {
 		m.status.State = "done"

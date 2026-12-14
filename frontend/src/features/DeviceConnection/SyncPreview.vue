@@ -70,9 +70,11 @@ watch(() => state.value.paired, pair => {
   seenPair = pair.Token
   if (!syncDevice.value) prompt.value = pair
 })
+function releasePreview(id, data = result.value) {
+  if (id && data?.Confirmation) void api.CancelSyncPreview(id, data.Confirmation)
+}
 watch(syncDevice, (id, prior) => {
-  const confirmation = result.value?.Confirmation
-  if (prior && confirmation && !committing.value) void api.CancelSyncPreview(prior, confirmation)
+  if (!committing.value) releasePreview(prior)
   generation++
   pending?.cancel?.()
   pending = null
@@ -102,6 +104,7 @@ watch(() => state.value.online?.[syncDevice.value], online => {
   }
 })
 onUnmounted(() => {
+  if (!committing.value) releasePreview(syncDevice.value)
   generation++
   pending?.cancel?.()
   clearTimeout(timer)
@@ -140,7 +143,10 @@ async function load(id, request) {
     }
     pending = api.PreviewSync(id)
     const data = JSON.parse(await pending)
-    if (request !== generation) return
+    if (request !== generation) {
+      releasePreview(id, data)
+      return
+    }
     result.value = data
     timer = setTimeout(() => check(id, request), 10000)
   } catch (error) {
@@ -162,11 +168,13 @@ async function check(id, request) {
     if (request !== generation) return
     if (current) timer = setTimeout(() => check(id, request), 10000)
     else {
+      releasePreview(id, data)
       result.value = null
       await load(id, request)
     }
   } catch (error) {
     if (request === generation) {
+      releasePreview(id, data)
       result.value = null
       failure.value = previewError(error)
     }
@@ -183,8 +191,9 @@ async function write(resume = false) {
   clearTimeout(timer)
   committing.value = true
   failure.value = ''
+  const id = syncDevice.value
+  const preview = result.value
   try {
-    const id = syncDevice.value
     const response = resume
       ? await api.ResumeSync(id)
       : await api.ConfirmSync(id, result.value.Confirmation, selections.value, enableDefault.value)
@@ -203,6 +212,7 @@ async function write(resume = false) {
     result.value = null
     failure.value = previewError(error)
   } finally {
+    if (!resume) releasePreview(id, preview)
     committing.value = false
   }
 }

@@ -14,7 +14,7 @@ func TrackSettings(group string, entries map[string]any, publish func() error) e
 	if group != "api" && group != "preferences" {
 		return errors.New("未知配置类别")
 	}
-	return run(func(_ *Store, tx *sql.Tx) error {
+	return runBusiness(func(_ *Store, tx *sql.Tx) error {
 		prefix := group + ":"
 		rows, err := tx.Query("SELECT id FROM settings WHERE substr(id,1,?)=?", len(prefix), prefix)
 		if err != nil {

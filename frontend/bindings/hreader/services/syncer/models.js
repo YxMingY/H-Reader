@@ -10,6 +10,48 @@ import { Create as $Create } from "@wailsio/runtime";
 // @ts-ignore: Unused imports
 import * as exchange$0 from "../exchange/models.js";
 
+export class AutomaticNotice {
+    /**
+     * Creates a new AutomaticNotice instance.
+     * @param {Partial<AutomaticNotice>} [$$source = {}] - The source object to create the AutomaticNotice.
+     */
+    constructor($$source = {}) {
+        if (!("Peer" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Peer"] = "";
+        }
+        if (!("Pending" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Pending"] = 0;
+        }
+        if (!("PendingUnknown" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["PendingUnknown"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AutomaticNotice instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AutomaticNotice}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AutomaticNotice(/** @type {Partial<AutomaticNotice>} */($$parsedSource));
+    }
+}
+
 export class DefaultSyncStatus {
     /**
      * Creates a new DefaultSyncStatus instance.

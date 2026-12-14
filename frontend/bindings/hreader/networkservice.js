@@ -34,6 +34,14 @@ export function Configure(name, port, $public) {
 }
 
 /**
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<void>}
+ */
+export function ConfigurePeriodicSyncChecks(enabled) {
+    return $Call.ByID(3928394770, enabled);
+}
+
+/**
  * @param {string} id
  * @param {string} confirmation
  * @param {{ [_ in string]?: string }} selections

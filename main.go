@@ -22,16 +22,22 @@ var assets embed.FS
 func init() {
 	application.RegisterEvent[string]("time")
 	application.RegisterEvent[syncer.WriteNotice]("sync:committed")
+	application.RegisterEvent[syncer.AutomaticNotice]("sync:auto-result")
 }
 
 func main() {
 	chats := &chat.ChatService{}
 	devices := newNetworkService(chats)
+	defer database.Close()
 	if devices.manager != nil {
 		defer devices.manager.Close()
 	}
-	migration := newMigrationService(chats)
-	defer database.Close()
+	defer devices.stopAutomaticSync()
+	migration := newMigrationService(chats, func() {
+		if devices.automatic != nil {
+			devices.automatic.StorageReady()
+		}
+	})
 	notes := &book.NoteService{}
 	imports := &ImportService{chats: chats}
 	defer imports.Cancel()
@@ -39,6 +45,10 @@ func main() {
 	wailApp := application.New(application.Options{
 		Name: "hreader",
 		OnShutdown: func() {
+			if devices.manager != nil {
+				devices.manager.Close()
+			}
+			devices.stopAutomaticSync()
 			if _, err := database.Current(); err == nil {
 				if err := database.EndReading("", -1); err != nil {
 					log.Print("退出时保存阅读进度失败")

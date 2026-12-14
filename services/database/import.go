@@ -95,16 +95,16 @@ func recoverImport(db querier, dir string) error {
 // CommitImport holds the profile's sole writer through the stale check,
 // database changes, JSON publication and journal cleanup.
 func CommitImport(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
-	return commitImport(context.Background(), snap, "", files, apply, false)
+	return commitImport(context.Background(), snap, "", files, apply, false, "")
 }
 
 // CommitRestore invalidates synchronization metadata in the same transaction
 // that publishes restored business data. Restore never imports peer metadata.
 func CommitRestore(snap Snapshot, files map[string][]byte, apply func(*sql.Tx) error) error {
-	return commitImport(context.Background(), snap, "", files, apply, true)
+	return commitImport(context.Background(), snap, "", files, apply, true, "")
 }
 
-func commitImport(ctx context.Context, snap Snapshot, expected string, files map[string][]byte, apply func(*sql.Tx) error, restore bool) error {
+func commitImport(ctx context.Context, snap Snapshot, expected string, files map[string][]byte, apply func(*sql.Tx) error, restore bool, fromPeer string) error {
 	s, err := Current()
 	if err != nil {
 		return err
@@ -163,6 +163,7 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 		}
 		j.Previous[name] = old
 	}
+	watch := watchCommittedChanges(tx)
 	if err = applyPlan(tx, apply); err != nil {
 		return err
 	}
@@ -182,8 +183,13 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 			return err
 		}
 	}
+	publish := watch.collect(tx, CommittedChanges{FromPeer: fromPeer, Restored: restore})
 	if len(files) == 0 {
-		return tx.Commit()
+		err := tx.Commit()
+		if err == nil {
+			publish()
+		}
+		return err
 	}
 	if _, err = tx.Exec("INSERT OR REPLACE INTO import_receipt VALUES(1,?)", j.Token); err != nil {
 		return err
@@ -206,6 +212,7 @@ func commitImport(ctx context.Context, snap Snapshot, expected string, files map
 		onSyncCommitPhase(ctx, "after-config")
 		err = tx.Commit()
 		if err == nil {
+			publish()
 			onSyncCommitPhase(ctx, "after-receipt")
 		}
 	} else {
@@ -220,7 +227,7 @@ func CommitSyncPlan(ctx context.Context, expected string, apply func(*sql.Tx) er
 	if expected == "" {
 		return ErrPreviewStale
 	}
-	return commitImport(ctx, Snapshot{}, expected, nil, apply, false)
+	return commitImport(ctx, Snapshot{}, expected, nil, apply, false, "")
 }
 
 func applyPlan(tx *sql.Tx, apply func(*sql.Tx) error) error {

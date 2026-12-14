@@ -6,7 +6,7 @@ export const state = shallowRef({})
 export const error = ref('')
 export const notice = ref('')
 let timeout
-function show(message) {
+export function show(message) {
   notice.value = message
   clearTimeout(timeout)
   timeout = setTimeout(() => notice.value = '', 4200)

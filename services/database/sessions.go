@@ -36,7 +36,7 @@ func (s Session) SaveWithPins(value any, from *int, pins any) error {
 	if err != nil {
 		return err
 	}
-	return run(func(store *Store, tx *sql.Tx) error {
+	return runBusiness(func(store *Store, tx *sql.Tx) error {
 		if err := s.save(store, tx, data, false); err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func (s Session) save(store *Store, tx *sql.Tx, data []byte, importing bool) err
 }
 
 func (s Session) Load(out any) error {
-	return run(func(store *Store, tx *sql.Tx) error {
+	return runBusiness(func(store *Store, tx *sql.Tx) error {
 		var header []byte
 		key := s.key()
 		if err := tx.QueryRow("SELECT payload FROM chat_sessions WHERE key=?", key).Scan(&header); err != nil {
@@ -230,7 +230,7 @@ func Headers[T any](hash string, inline bool) ([]T, error) {
 }
 
 func (s Session) Delete() error {
-	return run(func(_ *Store, tx *sql.Tx) error {
+	return runBusiness(func(_ *Store, tx *sql.Tx) error {
 		if s.Inline {
 			_, err := tx.Exec(`UPDATE notes SET payload=json_remove(payload,'$.inlineConversationId') WHERE book_hash=? AND json_extract(payload,'$.inlineConversationId')=?`, s.Book, s.ID)
 			if err != nil {

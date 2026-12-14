@@ -1,15 +1,25 @@
 <script setup>
 import SyncPreview from './SyncPreview.vue'
+import { Events } from '@wailsio/runtime'
 import { computed, onMounted, onUnmounted } from 'vue'
-import { api, notice, poll, run, state } from './devices'
+import { api, notice, poll, run, show, state } from './devices'
 const request = computed(() => state.value.pending)
 let timer, stopped = false
 async function refresh() {
   await poll()
   if (!stopped) timer = setTimeout(refresh, request.value ? 300 : 800)
 }
-onMounted(refresh)
-onUnmounted(() => { stopped = true; clearTimeout(timer) })
+let stopResults
+onMounted(() => {
+  void refresh()
+  stopResults = Events.On('sync:auto-result', ({ data }) => {
+    const device = state.value.peers?.[data.Peer]?.Name || '另一台设备'
+    if (data.PendingUnknown) show(`与 ${device} 的同步已确认，待处理状态暂时未知。`)
+    else if (data.Pending) show(`与 ${device} 的同步部分完成，${data.Pending} 项配置待处理。`)
+    else show(`已与 ${device} 完成同步。`)
+  })
+})
+onUnmounted(() => { stopped = true; clearTimeout(timer); stopResults?.() })
 function decide(yes) {
   run(() => api.Decide(request.value.Token, yes))
 }

@@ -206,6 +206,7 @@ type Service struct {
 	writePreviews  map[string]writePreview
 	preparedWrites map[string]preparedWrite
 	onWrite        func(WriteNotice)
+	automatic      *AutomaticScheduler
 }
 
 type cachedSnapshot struct {
@@ -241,7 +242,7 @@ func New() *Service {
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
 	switch method {
 	case "defaultSync.state":
-		return serveDefaultSync(ctx, network.ChannelFromContext(ctx), data)
+		return s.serveDefaultSync(ctx, network.ChannelFromContext(ctx), data)
 	case "write.stage", "write.status", "write.ready", "write.commit", "write.confirm", "write.recompare":
 		var req roundCommand
 		if json.Unmarshal(data, &req) != nil {
@@ -392,10 +393,13 @@ func (s *Service) cached(ctx context.Context, secret []byte, version database.Ve
 }
 
 func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, error) {
-	return s.preview(ctx, ch, false)
+	if s.automatic != nil {
+		s.automatic.pausePreparation(ch)
+	}
+	return s.preview(ctx, ch, false, false)
 }
 
-func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic bool) (Preview, error) {
+func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic, onlyIncremental bool) (Preview, error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -426,6 +430,9 @@ func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic bo
 				return Preview{}, err
 			}
 			diagnostics.Mode, diagnostics.Fallback, diagnostics.Pending = "分页核对", fallback, 0
+			if onlyIncremental && (incremental == nil || incremental.full) {
+				return finishPreview(ctx, ch, Preview{}, diagnostics, started, endRound), nil
+			}
 			if incremental != nil {
 				count, err := database.ReadSyncPendingCount(ctx, roundKey(ch, writeRef{}))
 				if err != nil {

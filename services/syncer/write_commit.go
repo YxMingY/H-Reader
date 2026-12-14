@@ -21,6 +21,7 @@ type WriteResult struct {
 	PeerAttachmentBytes int64
 	Pending             int  `json:",omitempty"`
 	PendingUnknown      bool `json:",omitempty"`
+	Changed             bool `json:"-"`
 }
 
 type roundCommand struct {
@@ -279,9 +280,10 @@ func needsFreshPreview(ctx context.Context, ch *network.Channel, r database.Sync
 	return database.ErrPreviewStale
 }
 
-func confirmLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, peer database.SyncRoundReceipt) error {
+func (s *Service) confirmLocal(ctx context.Context, ch *network.Channel, r database.SyncRound, peer database.SyncRoundReceipt) error {
 	var settings map[string]string
 	var policy database.SyncRoundPolicy
+	var automatic bool
 	if r.State != database.RoundConfirmed {
 		d, err := readDiskWrite(r)
 		if err != nil {
@@ -298,14 +300,31 @@ func confirmLocal(ctx context.Context, ch *network.Channel, r database.SyncRound
 			policy.Default = d.Offer.DefaultSync
 		}
 		policy.Pending = d.Pending
+		automatic = d.Offer.Automatic != ""
 		settings, err = configurationValues(d.Providers)
 		if err != nil {
 			return errWriteCredential
 		}
 	}
-	return ch.WithWriteAuthorization(func() error {
+	var beforeCount int
+	var beforeErr error
+	if automatic && s.automatic != nil {
+		beforeCount, beforeErr = database.ReadSyncPendingCount(ctx, r.Key)
+	}
+	err := ch.WithWriteAuthorization(func() error {
 		return database.ConfirmManualRound(ctx, r.Key, peer, settings, policy)
 	})
+	if err == nil && s.automatic != nil {
+		if policy.Default != nil {
+			s.automatic.setting(ch, true)
+		}
+		if automatic {
+			result := WriteResult{Local: database.RoundConfirmed, Peer: database.RoundConfirmed, Changed: receiptChanged(r.Receipt) || receiptChanged(peer)}
+			result.readPending(ctx, ch)
+			s.automatic.completed(ch, result, beforeCount, beforeErr == nil)
+		}
+	}
+	return err
 }
 
 func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method string, req roundCommand) (roundStatus, error) {
@@ -352,7 +371,7 @@ func (s *Service) handleRound(ctx context.Context, ch *network.Channel, method s
 			r, err = s.commitLocal(ctx, ch, r, req.Receipt, false)
 		}
 	case "write.confirm":
-		err = confirmLocal(ctx, ch, r, req.Receipt)
+		err = s.confirmLocal(ctx, ch, r, req.Receipt)
 		if err == nil {
 			r.State = database.RoundConfirmed
 			s.forgetPrepared(req.Ref)
@@ -470,6 +489,11 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		}
 		return result, err
 	}
+	if local.State == database.RoundCommitted || peer.State == database.RoundCommitted || peer.State == database.RoundConfirmed {
+		if err := markAutomaticCommit(ctx); err != nil {
+			return result, err
+		}
+	}
 	if err := rememberPeerReady(ctx, ch, local, peer.Receipt); err != nil {
 		return result, err
 	}
@@ -498,7 +522,10 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 			// Once either side has committed, recovery must finish that round.
 			authorizeFirstCommit = func() error {
 				return ch.WithWriteAuthorization(func() error {
-					return requireDefaultSyncPermission(ctx, ch, d.Offer.Automatic)
+					if err := requireDefaultSyncPermission(ctx, ch, d.Offer.Automatic); err != nil {
+						return err
+					}
+					return markAutomaticCommit(ctx)
 				})
 			}
 		}
@@ -560,12 +587,17 @@ func (s *Service) finishWriteRound(ctx context.Context, ch *network.Channel, loc
 		}
 		peer, result.Peer = next, next.State
 	}
-	if err := confirmLocal(ctx, ch, local, peer.Receipt); err != nil {
+	if err := s.confirmLocal(ctx, ch, local, peer.Receipt); err != nil {
 		return result, err
 	}
 	result.Local = database.RoundConfirmed
+	result.Changed = receiptChanged(local.Receipt) || receiptChanged(peer.Receipt)
 	result.readPending(ctx, ch)
 	return result, nil
+}
+
+func receiptChanged(receipt database.SyncRoundReceipt) bool {
+	return receipt.Before.Sequence != receipt.After.Sequence || receipt.Before.Config != receipt.After.Config
 }
 
 func safeWriteError(err error) error {

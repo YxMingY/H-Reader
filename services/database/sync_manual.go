@@ -273,7 +273,7 @@ func CommitManualRound(ctx context.Context, key SyncRoundKey, files map[string][
 			return err
 		}
 		return advanceSyncBatch(tx, key.Local, key.Peer, key.Scope, "received", key.ID, key.Manifest, RoundCommitted)
-	}, false)
+	}, false, key.Peer)
 	return r, err
 }
 

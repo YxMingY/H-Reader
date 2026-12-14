@@ -156,9 +156,28 @@ func (m *Manager) Status() string {
 		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
 		"connections": connections, "publicStatus": m.publicStatus,
 		"preview": capable, "paired": m.paired,
-		"notice": m.notice, "serial": m.serial, "warning": m.warning,
+		"periodicSyncChecks": !m.cfg.SkipSyncChecks,
+		"notice":             m.notice, "serial": m.serial, "warning": m.warning,
 	})
 	return string(b)
+}
+
+func (m *Manager) PeriodicSyncChecks() bool {
+	m.Lock()
+	defer m.Unlock()
+	return !m.cfg.SkipSyncChecks
+}
+
+func (m *Manager) SetPeriodicSyncChecks(enabled bool) error {
+	m.Lock()
+	defer m.Unlock()
+	config := m.cfg
+	config.SkipSyncChecks = !enabled
+	if err := storage.WriteJSON(m.path, config); err != nil {
+		return err
+	}
+	m.cfg = config
+	return nil
 }
 
 func validName(s string) bool {

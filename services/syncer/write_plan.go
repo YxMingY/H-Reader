@@ -77,7 +77,7 @@ func writeProof(request writeRequest) string {
 }
 
 func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel, preview *Preview, local, remote groups, incr *incrementalPlan, options exchange.Options, automatic bool) {
-	if ch.WriteVersion() == 0 {
+	if ch.WriteVersion() == 0 || ctx.Err() != nil {
 		return
 	}
 	self, peer := ch.PeerIdentities()
@@ -138,11 +138,26 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 	preview.ChoiceDetails = describeChoices(a, b, aliases, preview.ChoiceProfiles)
 }
 
-func (s *Service) CancelWritePreview(ch *network.Channel, id string) {
+func (s *Service) hasManualWritePreview(ch *network.Channel) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if preview := s.writePreviews[id]; preview.channel == ch {
+	for _, preview := range s.writePreviews {
+		if preview.channel == ch && !preview.automatic && time.Since(preview.created) < writePreviewTTL {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) CancelWritePreview(ch *network.Channel, id string) {
+	s.mu.Lock()
+	preview := s.writePreviews[id]
+	if preview.channel == ch {
 		delete(s.writePreviews, id)
+	}
+	s.mu.Unlock()
+	if preview.channel == ch && !preview.automatic && s.automatic != nil {
+		s.automatic.manualReleased(ch)
 	}
 }
 
@@ -278,6 +293,9 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 		return "", errInvalidConfirmation
 	}
 	if o.Automatic != "" {
+		if s.hasManualWritePreview(ch) {
+			return "", database.ErrSyncRoundBusy
+		}
 		if o.DefaultSync != nil || !validDigest(o.Automatic, 32) || len(request.Choices) > 0 || len(request.ChoiceChanges) > 0 {
 			return "", errInvalidConfirmation
 		}
