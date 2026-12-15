@@ -1,6 +1,6 @@
 # H-Reader 开发交接
 
-[数据交换规则](../data-exchange.md)定义产品行为，[开发路线](../data-roadmap.md)记录阶段和验收条件。本轮入口为 [4.5 任务书](4.5/task.md)，上轮结论见 [4.4 验收记录](4.4/acceptance.md)。桌面测试遵循 [AGENTS.md](../../AGENTS.md)。
+[数据交换规则](../data-exchange.md)定义产品行为，[开发路线](../data-roadmap.md)记录阶段和验收条件。本轮入口为 [4.6 任务书](4.6/task.md)和[验收标准](4.6/acceptance.md)，上轮结论见 [4.5 验收记录](4.5/acceptance.md)。桌面测试遵循 [AGENTS.md](../../AGENTS.md)。
 
 | 文件 | 负责人 | 更新时机 |
 | --- | --- | --- |
