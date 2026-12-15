@@ -357,7 +357,7 @@ defineExpose({ focusAtEnd });
 <style scoped>
 .chat-composer {
   flex-shrink: 0;
-  border: 1px solid #d8e0e8;
+  border: 1px solid var(--reader-line);
   border-radius: 14px;
   background: #fff;
   box-shadow: 0 2px 8px rgb(29 42 65 / 4%);
@@ -365,8 +365,8 @@ defineExpose({ focusAtEnd });
 }
 
 .chat-composer:focus-within {
-  border-color: #8baed0;
-  box-shadow: 0 0 0 3px rgb(0 122 204 / 7%);
+  border-color: var(--reader-accent);
+  box-shadow: 0 0 0 3px var(--reader-tint);
 }
 
 .chat-header-btn {
@@ -477,7 +477,7 @@ defineExpose({ focusAtEnd });
   background: transparent;
   cursor: pointer;
 }
-.attachment-button:hover { background: #eef3f8; }
+.attachment-button:hover { background: var(--reader-tint); }
 .model-picker {
   position: relative;
   flex: 0 1 auto;
@@ -499,7 +499,7 @@ defineExpose({ focusAtEnd });
   flex: none;
 }
 .model-button:hover:not(:disabled), .model-button[aria-expanded="true"] {
-  background: #eef3f8;
+  background: var(--reader-tint);
 }
 .model-button:disabled {
   opacity: .55;
@@ -515,7 +515,7 @@ defineExpose({ focusAtEnd });
   max-height: min(260px, 35vh);
   overflow: auto;
   padding: 5px;
-  border: 1px solid #d8e0e8;
+  border: 1px solid var(--reader-line);
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 8px 24px rgb(29 42 65 / 14%);
@@ -550,7 +550,7 @@ defineExpose({ focusAtEnd });
 }
 .model-group-label:hover, .model-group-label:focus-visible,
 .model-option:hover, .model-option:focus-visible, .model-option[aria-pressed="true"] {
-  background: #eef3f8;
+  background: var(--reader-tint);
 }
 .model-option[aria-pressed="true"] {
   color: var(--accent-color);

@@ -324,11 +324,11 @@ function handleKeydown(event) {
   max-height: calc(100vh - 16px);
   overflow: auto;
   padding: 12px;
-  border: 1px solid #d8e0e9;
+  border: 1px solid var(--reader-line);
   border-radius: 10px;
   background: #fff;
   color: #202731;
-  box-shadow: 0 8px 28px rgb(0 0 0 / 22%);
+  box-shadow: var(--reader-popover-shadow);
   font-size: 14px;
 }
 
@@ -398,10 +398,10 @@ header {
 
 button:where(:not(.chat-copy-btn)) {
   padding: 5px 8px;
-  border: 1px solid #ccdbe9;
+  border: 1px solid var(--reader-line);
   border-radius: 6px;
-  background: #edf5fc;
-  color: #235071;
+  background: var(--reader-tint);
+  color: var(--reader-accent);
   cursor: pointer;
 }
 
@@ -428,8 +428,8 @@ button:disabled {
 
 .underline-toggle[aria-pressed="true"],
 .underline-toggle:hover {
-  background: #edf5fc;
-  color: #235071;
+  background: var(--reader-tint);
+  color: var(--reader-accent);
 }
 
 .inline-quote {
@@ -469,12 +469,12 @@ blockquote {
 .inline-question {
   justify-self: end;
   max-width: 90%;
-  background: #eaf4ff;
+  background: var(--reader-tint);
   white-space: pre-wrap;
 }
 
 .inline-answer {
-  background: #f5f7fa;
+  background: var(--reader-surface);
 }
 
 .inline-question-text,
@@ -507,7 +507,7 @@ blockquote {
 
 .inline-markdown :deep(.copyable-code-block) {
   margin: 6px 0;
-  border: 1px solid #d8e0e9;
+  border: 1px solid var(--reader-line);
   border-radius: 6px;
   background: #fff;
 }
@@ -571,11 +571,11 @@ blockquote {
   width: min(360px, calc(100vw - 16px));
   height: min(340px, calc(100vh - 16px));
   padding: 10px;
-  border: 1px solid #d8e0e9;
+  border: 1px solid var(--reader-line);
   border-radius: 10px;
   background: #fff;
   color: #202731;
-  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  box-shadow: var(--reader-popover-shadow);
   font-size: 14px;
 }
 
@@ -604,9 +604,13 @@ textarea {
   min-width: 0;
   padding: 7px;
   resize: vertical;
-  border: 1px solid #bccad9;
+  border: 1px solid var(--reader-line);
   border-radius: 6px;
   font: inherit;
+}
+
+textarea:focus-visible {
+  outline: 2px solid var(--reader-accent);
 }
 
 .inline-send {

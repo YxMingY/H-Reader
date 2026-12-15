@@ -1145,7 +1145,7 @@ defineExpose({
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: auto; /* 允许左右滚动缩放后的内容 */
-  background: #525659;
+  background: var(--reader-desk);
   display: block; /* 改为 block，避免 flex 布局导致的居中问题 */
   padding: 20px;
 }

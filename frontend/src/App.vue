@@ -125,6 +125,7 @@
       <main class="main-content content-pane">
         <Bookshelf
           ref="bookshelfRef"
+          :active="view === 'library'"
           v-show="view === 'library'" 
           :has-api-key="hasAnyApiKey"
           @select="openBook" 
@@ -176,7 +177,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
 import { Events, System, Window as WailsWindow } from '@wailsio/runtime';
 import { isMacPlatform } from './composables/keyboardPlatform.js';
 
@@ -192,6 +193,8 @@ import { sidebarSendShortcut } from './composables/useChatShortcut.js';
 import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
+import { readingTheme } from './composables/useReadingTheme.js';
+import './readingTheme.css';
 import SettingsMenu from './features/SettingsMenu.vue';
 import ToastConfirm from './components/ToastConfirm.vue';
 import ToastNotice from './components/ToastNotice.vue';
@@ -221,6 +224,11 @@ import { BookService } from '../bindings/hreader/services/book';
 // ========================================
 
 const view = ref('library');
+// Menus and popups teleported to body also need the active palette.
+watchEffect(() => {
+  document.documentElement.dataset.readingTheme = readingTheme.value;
+});
+
 const syncFeedback = ref(false);
 const currentBookTitle = ref('');
 
@@ -642,13 +650,13 @@ body {
   height: 60px;
   width: 100%;
   box-sizing: border-box;
-  background: var(--header-bg);
+  background: var(--reader-surface);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 1px 4px rgb(30 45 60 / 4%);
   z-index: 10;
 }
 
@@ -741,17 +749,29 @@ body {
   border-color: #ccc;
 }
 
+.header .btn-icon:not(.ai-btn) {
+  border-color: transparent;
+  border-radius: 8px;
+}
+
+.header .btn-icon:not(.ai-btn):hover {
+  background: var(--reader-tint);
+  color: var(--reader-accent);
+}
+
 .btn-square {
   padding: 0;
 }
 
-.reader-book-title {
+.app-title.reader-book-title {
+  font-size: 18px;
   -webkit-user-select: text;
   user-select: text;
 }
 
 .app-title {
-  font-size: 18px;
+  font-family: var(--title-font);
+  font-size: 20px;
   font-weight: 600;
   margin: 0;
   white-space: nowrap;
@@ -795,7 +815,7 @@ body {
 }
 
 .ai-btn {
-  background: linear-gradient(180deg, #1457c7, #0f4aa8);
+  background: var(--reader-accent);
   border-color: rgba(0, 0, 0, 0.08);
   color: #fff;
   font-size: 13px;
@@ -805,14 +825,14 @@ body {
 
 .ai-btn:hover,
 .ai-btn.active {
-  background: linear-gradient(180deg, #0f4aa8, #0b3b85);
+  background: var(--reader-active);
   border-color: rgba(0, 0, 0, 0.08);
 }
 
 .page-navigation {
   display: flex;
   align-items: center;
-  background: #f0f2f5;
+  background: var(--reader-group);
   border-radius: 8px;
   padding: 2px 8px; /* 紧凑一点 */
   gap: 8px;
@@ -830,31 +850,13 @@ body {
   gap: 6px;
 }
 
-.screenshot-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.nav-btn.screenshot-btn {
+  display: grid;
+  place-items: center;
   width: 32px;
   height: 32px;
   padding: 0;
-  background: linear-gradient(180deg, #e8f4ff, #d0e8ff);
-  border: 1px solid rgba(0, 122, 204, 0.3);
-  color: #007acc;
-  border-radius: 6px;
-  transition: all 0.2s ease;
-  cursor: pointer;
-}
-
-.screenshot-btn:hover {
-  background: linear-gradient(180deg, #d0e8ff, #b8dcff);
-  border-color: rgba(0, 122, 204, 0.5);
-  transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(0, 122, 204, 0.2);
-}
-
-.screenshot-btn:active {
-  transform: translateY(0);
-  box-shadow: 0 1px 2px rgba(0, 122, 204, 0.15);
+  border-radius: 8px;
 }
 
 .screenshot-btn svg {
@@ -866,7 +868,7 @@ body {
 .zoom-controls {
   display: flex;
   align-items: center;
-  background: #f0f2f5;
+  background: var(--reader-group);
   border-radius: 8px;
   padding: 2px 6px;
   gap: 6px;
@@ -874,19 +876,19 @@ body {
 
 .nav-btn {
   border: none;
-  background: white;
+  background: transparent;
   width: 28px;
   height: 28px;
   border-radius: 4px;
   cursor: pointer;
   font-weight: bold;
   color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
   font-size: 14px;
 }
 
 .nav-btn:hover {
-  background: #e6e6e6;
+  background: var(--reader-tint);
+  color: var(--reader-accent);
 }
 
 .toolbar { --toolbar-font-size: 13px; }
@@ -929,7 +931,7 @@ body {
 .page-input:focus {
   border-color: var(--border-color);
   background: white;
-  box-shadow: 0 0 0 3px rgba(0,122,204,0.08);
+  box-shadow: 0 0 0 3px var(--reader-tint);
   outline: none;
 }
 
@@ -937,7 +939,7 @@ body {
 .page-navigation:hover .page-input {
   border-color: var(--border-color);
   background: white;
-  box-shadow: 0 0 0 3px rgba(0,122,204,0.04);
+  box-shadow: 0 0 0 3px var(--reader-tint);
 }
 
 /* 分隔符：确保左右间距完全对称 */
@@ -991,7 +993,7 @@ body {
   cursor: col-resize;
   position: relative;
   z-index: 5;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.04));
+  background: var(--reader-group);
 }
 
 .chat-resizer::before {
@@ -1007,7 +1009,7 @@ body {
 }
 
 .chat-resizer:hover::before {
-  background: rgba(0, 122, 204, 0.55);
+  background: var(--reader-accent);
 }
 
 </style>

@@ -696,8 +696,8 @@ defineExpose({
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(246, 248, 252, 0.98));
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  background: var(--reader-surface);
+  border-left: 1px solid var(--reader-line);
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.7);
 }
 
@@ -739,7 +739,7 @@ defineExpose({
 }
 
 .chat-session-heading:hover {
-  background: #eef3f8;
+  background: var(--reader-tint);
 }
 
 .chat-session-heading span {

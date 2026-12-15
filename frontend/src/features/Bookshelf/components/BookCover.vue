@@ -1,7 +1,7 @@
 <template>
   <div ref="cover" class="book-cover">
     <img v-if="thumbnail" :src="thumbnail" alt="">
-    <span v-else aria-hidden="true">📄</span>
+    <span v-else aria-hidden="true">PDF</span>
   </div>
 </template>
 
@@ -50,7 +50,7 @@ onMounted(() => {
         if (!mounted) return;
         const page = await document.getPage(1);
         const original = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: Math.min(180 / original.width, 228 / original.height) });
+        const viewport = page.getViewport({ scale: Math.min(260 / original.width, 280 / original.height) });
         const canvas = window.document.createElement('canvas');
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
@@ -77,15 +77,25 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .book-cover {
-  width: 90px;
-  height: 114px;
-  background: #f0f2f5;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 15px;
+  width: 100%;
+  height: 164px;
+  background: var(--reader-group);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
-  font-size: 32px;
+  font: 600 16px var(--title-font);
+  color: var(--text-secondary);
 }
-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+img {
+  display: block;
+  max-width: 84%;
+  max-height: 132px;
+  box-shadow: 0 2px 3px rgb(35 49 69 / 7%), 0 6px 14px rgb(38 49 72 / 12%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  img { transition: transform .16s ease; }
+  .book-cover:hover img { transform: translateY(-3px); }
+}
 </style>

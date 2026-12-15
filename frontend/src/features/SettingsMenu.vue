@@ -15,6 +15,15 @@
         </nav>
 
         <section v-if="section === 'general'" class="settings-section">
+          <h4 id="theme-heading">外观主题</h4>
+          <div class="theme-options" role="radiogroup" aria-labelledby="theme-heading">
+            <label v-for="theme in readingThemes" :key="theme.id" class="theme-card"
+              :data-reading-theme="theme.id" :class="{ selected: readingTheme === theme.id }">
+              <span class="theme-preview" aria-hidden="true"><span></span></span>
+              <input v-model="readingTheme" type="radio" name="reading-theme" :value="theme.id" />
+              {{ theme.label }}
+            </label>
+          </div>
           <h4>聊天快捷键</h4>
           <label class="settings-label" for="sidebar-send-shortcut">右侧栏发送键</label>
           <select id="sidebar-send-shortcut" v-model="sidebarSendShortcut" class="settings-select">
@@ -168,6 +177,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
+import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
 import { ChatService } from '../../bindings/hreader/services/chat';
 
@@ -527,6 +537,64 @@ function submitSelections() {
   font-size: 14px;
 }
 
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.theme-card {
+  display: block;
+  padding: 6px 6px 10px;
+  border: 1px solid var(--reader-line);
+  border-radius: 12px;
+  background: var(--reader-surface);
+  color: var(--reader-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.theme-card:hover, .theme-card.selected { border-color: var(--reader-accent); }
+.theme-card.selected { box-shadow: inset 0 0 0 1px var(--reader-accent); }
+.theme-card input { margin: 0 5px; vertical-align: middle; accent-color: var(--reader-accent); }
+
+.theme-preview {
+  display: flex;
+  height: 74px;
+  overflow: hidden;
+  margin-bottom: 9px;
+  border-radius: 7px;
+  background: var(--reader-desk);
+}
+
+.theme-preview span {
+  width: 52%;
+  margin: 11px auto 0;
+  background: white;
+  box-shadow: 0 2px 8px rgb(30 42 60 / 10%);
+}
+
+.theme-preview span::before {
+  content: "";
+  display: block;
+  width: 70%;
+  height: 3px;
+  margin: 12px auto;
+  background: var(--reader-ink);
+  box-shadow: 0 11px var(--reader-line), 0 18px var(--reader-line),
+              0 25px var(--reader-line), 0 32px var(--reader-line);
+}
+
+.theme-preview::after {
+  content: "";
+  width: 26%;
+  border: 1px solid var(--reader-line);
+  background: linear-gradient(var(--reader-accent), var(--reader-accent)) right 7px top 10px / 55% 8px no-repeat,
+              linear-gradient(var(--reader-tint), var(--reader-tint)) center 26px / 80% 23px no-repeat,
+              var(--reader-surface);
+}
+
 .model-input-row {
   display: flex;
   align-items: center;
@@ -558,8 +626,8 @@ function submitSelections() {
 }
 
 .settings-tabs button[aria-pressed="true"] {
-  background: #e7f2fa;
-  color: #075a92;
+  background: var(--reader-tint);
+  color: var(--reader-accent);
 }
 
 .settings-routes {
@@ -638,7 +706,7 @@ function submitSelections() {
 
 .settings-input:focus {
   border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.12);
+  box-shadow: 0 0 0 3px var(--reader-tint);
 }
 
 .settings-select {
@@ -661,7 +729,7 @@ function submitSelections() {
 
 .settings-select:focus {
   border-color: var(--accent-color);
-  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.12);
+  box-shadow: 0 0 0 3px var(--reader-tint);
 }
 
 .settings-hint {

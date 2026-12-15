@@ -67,7 +67,12 @@
       <div v-else class="library-layout">
         <nav class="folder-nav" aria-label="书架目录">
           <button type="button" :aria-current="!activeFolder ? 'true' : undefined"
-            @click="activeFolder = ''">全部 PDF</button>
+            @click="activeFolder = ''">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M4 4v16M9 4v16M14 4l5 16" />
+            </svg>
+            全部 PDF
+          </button>
           <div v-for="folder in visibleFolders" :key="folder.path" class="folder-row"
             :style="{ paddingInlineStart: (folder.ancestors.length) * 12 + 'px' }">
             <button v-if="folder.hasChildren" type="button" class="folder-toggle"
@@ -76,7 +81,12 @@
             <span v-else class="folder-toggle"></span>
             <button type="button" :title="folder.label"
               :aria-current="activeFolder === folder.path ? 'true' : undefined"
-              @click="activeFolder = folder.path">{{ folder.name }}</button>
+              @click="activeFolder = folder.path">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M2.5 6a2 2 0 0 1 2-2h5l2.5 3h7.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2Z" />
+              </svg>
+              <span>{{ folder.name }}</span>
+            </button>
           </div>
         </nav>
 
@@ -89,13 +99,14 @@
             <button v-if="selecting" type="button" :disabled="exporting || !selected.size" @click="exportBooks([...selected])">导出阅读数据（{{ selected.size }}）</button>
           </div>
           <p v-if="selecting" class="location">仅导出所选书籍的阅读数据和聊天图片，不含 PDF、供应商和 API Key。</p>
-          <p class="location" aria-live="polite">
-            {{ searchingEverywhere ? '全部 PDF' : activeFolderLabel }} · {{ visibleBooks.length }} 份
-          </p>
+          <div class="shelf-heading" aria-live="polite">
+            <h2>{{ searchingEverywhere ? '全部 PDF' : activeFolderLabel }}</h2>
+            <span>{{ visibleBooks.length }} 份</span>
+          </div>
           <p v-if="zoteroMode && zoteroLibrary?.missing" class="location">
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
           </p>
-          <BookGrid v-if="visibleBooks.length" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
+          <BookGrid v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
             @toggle="toggleBook" @export="exportBooks([$event.path])" @select="selectBook" />
           <p v-else class="empty-msg">
             {{ searchTerm ? '没有匹配的 PDF' : zoteroMode ? '这里没有可打开的 PDF' : books.length ? '此目录下没有 PDF，可展开查看子目录' : '扫描目录中没有 PDF' }}
@@ -278,6 +289,7 @@ const visibleBooks = computed(() => libraryBooks.value.filter(({ book, folderIds
 }));
 
 const props = defineProps({
+  active: { type: Boolean, default: true },
   /** API Key 是否已设置 */
   hasApiKey: {
     type: Boolean,
@@ -322,8 +334,8 @@ defineExpose({
   height: 100%; 
   min-height: 0;
   overflow-y: auto; 
-  padding: 24px 30px 30px; 
-  background: var(--bg-color);
+  padding: 16px 22px 28px;
+  background: var(--reader-surface);
   box-sizing: border-box;
 }
 
@@ -336,7 +348,7 @@ button:disabled { opacity: .5; cursor: default; }
 .api-key-warning {
   display: flex;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 8px 12px;
   margin-bottom: 16px;
   border-radius: 10px;
   background: rgba(255, 193, 7, 0.12);
@@ -363,7 +375,7 @@ button:disabled { opacity: .5; cursor: default; }
 
 .warning-content strong {
   font-weight: 600;
-  color: #d48806;
+  color: #875410;
 }
 
 .btn-link {
@@ -388,13 +400,9 @@ button:disabled { opacity: .5; cursor: default; }
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px;
-  margin-bottom: 20px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(10px);
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--reader-line);
 }
 
 .folder-path {
@@ -427,7 +435,7 @@ button:disabled { opacity: .5; cursor: default; }
   word-break: keep-all;
   cursor: pointer;
   transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
-  box-shadow: 0 4px 10px rgba(0, 122, 204, 0.18);
+  box-shadow: var(--shadow-sm);
 }
 
 .folder-btn:hover {
@@ -461,38 +469,78 @@ button:disabled { opacity: .5; cursor: default; }
 .zotero-setup h2 { font-size: 16px; margin: 0 0 6px; }
 .zotero-setup ol { margin: 10px 0 14px; padding-inline-start: 24px; }
 
-.library-layout { display: grid; grid-template-columns: minmax(130px, 23%) minmax(0, 1fr); gap: 20px; }
-.folder-nav { border-inline-end: 1px solid #ddd; padding-inline-end: 12px; }
-.folder-row { display: flex; align-items: center; }
+.library-layout {
+  display: grid;
+  grid-template-columns: clamp(155px, 21%, 260px) minmax(0, 1fr);
+  gap: 20px;
+  min-height: calc(100% - 110px);
+}
+
+.folder-nav {
+  min-width: 0;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--reader-group);
+  overflow-x: auto;
+}
+.folder-row { display: flex; align-items: center; margin-top: 3px; }
 .folder-nav button, .library-tools button {
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
   text-align: start;
   cursor: pointer;
-  padding: 6px;
+  padding: 9px 8px;
+  font-size: 13px;
 }
-.folder-row button:not(.folder-toggle) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-toggle { width: 24px; flex: 0 0 24px; }
-.folder-nav button:hover, .library-tools button:hover,
+.folder-nav button:not(.folder-toggle) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 75px;
+}
+.folder-nav svg { flex: none; }
+.folder-nav button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-toggle { flex: 0 0 20px; }
+button.folder-toggle { padding-inline: 4px; }
+.folder-nav button:hover, .library-tools button:hover { background: var(--reader-line); }
 .folder-nav [aria-current="true"], .library-tools [aria-pressed="true"] {
-  border-color: var(--accent-color);
+  background: var(--reader-tint);
   color: var(--accent-color);
+  font-weight: 600;
+  box-shadow: inset 3px 0 var(--accent-color);
 }
-.library-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.library-tools > input { min-width: 120px; flex: 1; padding: 8px; border: 1px solid #aaa; border-radius: 6px; }
+.library-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.library-tools > input {
+  min-width: 150px;
+  flex: 1;
+  padding: 9px 12px;
+  border: 1px solid var(--reader-line);
+  border-radius: 9px;
+  background: white;
+  font-size: 13px;
+}
+.library-tools > input:focus { outline: 2px solid var(--reader-accent); outline-offset: 1px; }
+.library-tools input { accent-color: var(--reader-accent); }
 .library-tools label, .location { font-size: 13px; color: var(--text-secondary); }
 .location { overflow-wrap: anywhere; }
-@media (max-width: 560px) {
-  .library-layout { grid-template-columns: minmax(0, 1fr); }
-  .folder-nav { border-inline-end: none; max-height: 130px; overflow-y: auto; }
+.shelf-heading { display: flex; align-items: baseline; gap: 10px; margin: 20px 0 14px; }
+.shelf-heading h2 { margin: 0; font-size: 20px; color: var(--reader-ink); overflow-wrap: anywhere; }
+.shelf-heading span { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+@media (max-width: 620px) {
+  .library-view { padding: 12px; }
+  .library-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 12px; }
+  .folder-nav { max-height: 130px; overflow-y: auto; }
 }
-
 .empty-msg {
   text-align: center;
   color: var(--text-secondary);
-  margin-top: 48px;
+  padding: 48px 16px;
+  background: var(--reader-group);
+  border-radius: 12px;
+  font-size: 14px;
 }
 
 .loading-state {

@@ -201,7 +201,7 @@ const handlePinDoubleClick = (annotation) => {
 .pdf-page-container {
   background: white;
   margin-bottom: 20px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  box-shadow: 0 1px 3px rgb(27 39 52 / 10%), 0 5px 20px rgb(27 39 52 / 7%);
   flex: none;
   
   position: relative;

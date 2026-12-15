@@ -1,0 +1,43 @@
+/* The document and each settings preview use the same palette. */
+[data-reading-theme="mist"] {
+  --title-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --reader-desk: #e4ebf3;
+  --reader-surface: #f9fbfe;
+  --reader-ink: #27374e;
+  --reader-accent: #2863b6;
+  --reader-active: #194d96;
+  --reader-tint: #e8f1fc;
+  --reader-group: #edf2f8;
+  --reader-line: #d5dfea;
+}
+
+[data-reading-theme="sand"] {
+  --title-font: Georgia, "Songti SC", STSong, SimSun, serif;
+  --reader-desk: #eee8dd;
+  --reader-surface: #fffdfa;
+  --reader-ink: #353e39;
+  --reader-accent: #346c65;
+  --reader-active: #24554e;
+  --reader-tint: #e3f0ea;
+  --reader-group: #f3efe7;
+  --reader-line: #dfd9cc;
+}
+
+:root {
+  --reader-popover-shadow: 0 2px 5px rgb(29 38 50 / 7%), 0 10px 30px rgb(29 38 50 / 12%);
+}
+
+.header, .library-view, .sources-panel, .chat-panel, .settings-panel {
+  --accent-color: var(--reader-accent);
+  --text-primary: var(--reader-ink);
+  --border-color: var(--reader-line);
+}
+
+.library-view, .sources-panel {
+  --bg-color: var(--reader-group);
+  --header-bg: var(--reader-surface);
+}
+
+.library-view :is(h1, h2), .sources-panel h2 {
+  font-family: var(--title-font);
+}

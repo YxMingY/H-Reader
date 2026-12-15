@@ -571,8 +571,8 @@ onBeforeUnmount(() => {
 
 .chat-message.user {
   align-self: flex-end;
-  background: linear-gradient(180deg, rgba(0, 122, 204, 0.08), rgba(0, 122, 204, 0.04));
-  border-color: rgba(0, 122, 204, 0.14);
+  background: var(--reader-tint);
+  border-color: var(--reader-line);
 }
 
 /* 用户消息容器：支持文本和图片混合显示 */

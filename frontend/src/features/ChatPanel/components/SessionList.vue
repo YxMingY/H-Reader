@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
 }
 
 .chat-session-item.active {
-  border-color: rgba(0, 122, 204, 0.4);
+  border-color: var(--reader-accent);
   box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.08);
 }
 
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  border: 1px solid rgba(0, 122, 204, 0.4);
+  border: 1px solid var(--reader-accent);
   border-radius: 4px;
   padding: 2px 6px;
   background: rgba(255, 255, 255, 0.95);

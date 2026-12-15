@@ -265,11 +265,11 @@ onBeforeUnmount(() => {
   width: max-content;
   max-width: min(260px, calc(100vw - 16px));
   padding: 4px;
-  border: 1px solid #ddd;
+  border: 1px solid var(--reader-line);
   border-radius: 8px;
   background: white;
   color: #222;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--reader-popover-shadow);
   font-size: 13px;
 }
 
@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
 }
 
 .dictionary-entry {
-  border-top: 1px solid #e5ebf1;
+  border-top: 1px solid var(--reader-line);
   padding: 6px 5px;
 }
 
@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
 
 .above .dictionary-entry {
   border-top: 0;
-  border-bottom: 1px solid #e5ebf1;
+  border-bottom: 1px solid var(--reader-line);
 }
 
 .selection-toolbar {
@@ -347,10 +347,10 @@ onBeforeUnmount(() => {
   display: grid;
   min-width: max-content;
   padding: 3px;
-  border: 1px solid #ddd;
+  border: 1px solid var(--reader-line);
   border-radius: 7px;
   background: white;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 16%);
+  box-shadow: var(--reader-popover-shadow);
 }
 
 .chat-branches button {
@@ -373,12 +373,12 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: #17476b;
+  color: var(--reader-accent);
   cursor: pointer;
 }
 
 .selection-actions button:hover:not(:disabled) {
-  background: #dcecf9;
+  background: var(--reader-tint);
 }
 
 .selection-actions button:disabled {
