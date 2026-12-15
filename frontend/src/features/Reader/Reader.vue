@@ -133,9 +133,7 @@ const { captureCurrentPage, startAreaSelection } = useScreenshot(currentPage, pa
  */
 const bookPathRef = ref(props.bookPath || '');
 const importRevision = ref(0);
-const noteSyncRevision = ref(0);
-const highlightSyncRevision = ref(0);
-const { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks } = useNotes(bookPathRef, computed(() => importRevision.value + noteSyncRevision.value));
+const { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks, refreshNotes } = useNotes(bookPathRef, importRevision);
 const noteMenu = ref(null);
 const deletingInlineIds = new Set();
 const {
@@ -153,6 +151,7 @@ const {
   stop: stopInlineQuestion,
   load: loadInlineConversation,
   refreshSynchronized: refreshSynchronizedInline,
+  retryDeferredSync,
   remove: removeInlineConversation,
 } = useInlineAsk(bookPathRef, () => pdfEvidence, importRevision);
 
@@ -368,8 +367,8 @@ watch([selectedText, showFormulaPopup, selectedIsFormulaNumber], async ([text, o
   }
 });
 
-const { highlightsByPage, highlightLoadError, addHighlight, removeHighlight } =
-  useHighlights(bookPathRef, readerContainer, computed(() => importRevision.value + highlightSyncRevision.value));
+const { highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights } =
+  useHighlights(bookPathRef, readerContainer, importRevision);
 
 const selectionActions = computed(() => {
   const text = selectedText.value;
@@ -757,18 +756,26 @@ defineExpose({
   },
   readingBookHash,
   finishReading,
+  retryDeferredSync,
   async refreshSynchronized(records) {
     const hash = readingBookHash();
-    if (!hash) return;
-    if (records.some(k => k.Entity === 'reading_progress' && k.ID === hash)) {
-      await refreshSynchronizedProgress();
+    if (!hash) records = null;
+    const bookRecords = records?.filter(k => hash && k.ID.startsWith(hash + ':'));
+    const includes = entity => !records || bookRecords.some(k => k.Entity === entity);
+    const work = [];
+    if (hash && (!records || records.some(k => k.Entity === 'reading_progress' && k.ID === hash))) {
+      work.push(refreshSynchronizedProgress());
     }
-    const bookRecords = records.filter(k => k.ID.startsWith(hash + ':'));
-    if (bookRecords.some(k => k.Entity === 'notes')) noteSyncRevision.value++;
-    if (bookRecords.some(k => k.Entity === 'highlights')) highlightSyncRevision.value++;
-    if (bookRecords.some(k => k.Entity === 'annotations')) await loadAnnotations();
+    if (includes('notes')) work.push(refreshNotes());
+    if (includes('highlights')) work.push(refreshHighlights());
+    if (includes('annotations')) work.push(loadAnnotations(true));
     const inlinePrefix = 'inline:' + hash + ':';
-    await refreshSynchronizedInline(records.filter(k => k.Entity === 'chat_sessions' && k.ID.startsWith(inlinePrefix)).map(k => k.ID.slice(inlinePrefix.length)));
+    if (!records || hash) {
+      work.push(refreshSynchronizedInline(records ? records.filter(k => k.Entity === 'chat_sessions' && k.ID.startsWith(inlinePrefix)).map(k => k.ID.slice(inlinePrefix.length)) : null));
+    }
+    const results = await Promise.allSettled(work);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
   },
   getPdfDocumentId: pdfEvidence.documentId,
   executePdfTool: pdfEvidence.executeTool,

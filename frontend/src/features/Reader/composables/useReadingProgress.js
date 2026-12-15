@@ -35,6 +35,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   let imported = false;
   let token = '';
   let disposed = false;
+  let opening;
   let closing;
   let tracking = Promise.resolve();
   function track(page) {
@@ -51,9 +52,10 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   }
   async function refreshSynchronizedProgress(fromImport = false) {
     const path = bookPath.value;
-    preserveImportedProgress(fromImport);
+    if (fromImport) preserveImportedProgress(true);
     const state = await BookService.ReadingState(path);
-    if (bookPath.value === path) {
+    if (!disposed && !closing && bookPath.value === path) {
+      if (state.Revision !== readingState?.Revision) preserveImportedProgress(false);
       readingState = state;
       return state.Page;
     }
@@ -73,14 +75,11 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    * @returns {Promise<number>} 恢复的页码
    */
   const restoreProgress = async () => {
-    if (!bookPath.value) {
-      return 1;
-    }
+    if (!bookPath.value || disposed || closing) return 1;
 
-    try {
-      const path = bookPath.value;
-      readingState = null;
-      const { Token: id, State: state } = await BookService.BeginReading(path);
+    const path = bookPath.value;
+    readingState = null;
+    opening = BookService.BeginReading(path).then(async ({ Token: id, State: state }) => {
       if (disposed || path !== bookPath.value || closing) {
         await BookService.EndReading(id, 0);
         return 1;
@@ -90,10 +89,11 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
       const savedPage = state.Page;
       console.log(`[阅读进度] 恢复: ${bookPath.value} - 第 ${savedPage} 页`);
       return savedPage;
-    } catch (err) {
+    }).catch(err => {
       console.error('[阅读进度] 获取失败:', err);
       return 1;
-    }
+    });
+    return opening;
   };
 
   /**
@@ -102,7 +102,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    * @param {number} page - 要保存的页码
    */
   const saveProgress = async (page) => {
-    if (!bookPath.value || !readingState || page < 1) {
+    if (disposed || closing || !bookPath.value || !readingState || page < 1) {
       return;
     }
 
@@ -186,6 +186,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
    * 当用户翻页时，自动触发防抖保存
    */
   const setupAutoSave = () => {
+    if (disposed || closing) return;
     const stopWatch = watch(
       currentPage,
       (newPage) => {
@@ -195,7 +196,8 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
           track(newPage);
           debouncedSaveProgress(newPage);
         }
-      }
+      },
+      { flush: 'sync' }
     );
 
     return stopWatch;
@@ -207,7 +209,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     if (closing) return closing;
     clearTimeout(saveProgressTimer);
     const page = imported || !isPdfLoaded.value ? 0 : currentPage.value;
-    closing = tracking.then(async () => {
+    closing = Promise.all([opening, tracking]).then(async () => {
       if (token) await BookService.EndReading(token, page);
       token = '';
     }).catch(error => {

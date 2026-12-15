@@ -21,7 +21,7 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
     /**
      * 加载当前 PDF 的所有大头针
      */
-    const loadAnnotations = async () => {
+    const loadAnnotations = async (retryOnFailure = false) => {
         if (!bookPathRef.value) {
             annotations.value = [];
             return;
@@ -35,7 +35,9 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
             console.log(`加载了 ${annotations.value.length} 个大头针`);
         } catch (err) {
             console.error('加载大头针失败:', err);
-            if (bookPathRef.value === bookPath) annotations.value = [];
+            if (bookPathRef.value !== bookPath) return;
+            if (retryOnFailure) throw err;
+            annotations.value = [];
         }
     };
 

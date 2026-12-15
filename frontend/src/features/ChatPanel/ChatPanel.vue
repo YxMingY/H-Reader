@@ -290,12 +290,13 @@ const loadSessionKeepingScroll = async (sessionId, options = {}) => {
   const container = messageDisplayRef.value?.messageViewportRef;
   const preservedScrollTop = captureScrollPosition(container);
 
-  if (!await loadSession(sessionId, { ...options, preserveScroll: true })) return;
+  if (!await loadSession(sessionId, { ...options, preserveScroll: true })) return false;
   if (userScrolledAway.value) {
     await restoreScrollPosition(container, preservedScrollTop);
   } else {
     await scrollToBottom();
   }
+  return true;
 };
 
 // ========================================
@@ -579,22 +580,37 @@ const addScreenshotToDraft = async (dataUrl, onSaved, screenshotRegion) => {
 };
 
 const preservedSyncDraft = ref(null);
-let delayedSyncRefresh = null;
+let delayedSyncRefresh;
 
 async function refreshSynchronizedChats(ids) {
   if (sending.value) {
-    delayedSyncRefresh = [...new Set([...(delayedSyncRefresh || []), ...ids])];
+    delayedSyncRefresh = delayedSyncRefresh === null || ids === null
+      ? null : [...new Set([...(delayedSyncRefresh || []), ...ids])];
     return;
   }
   const session = activeSessionId.value;
   const scope = scopeKey.value;
-  const savedDraft = { scope, text: draft.value, attachments: [...attachments.value], anchors: [...pdfDraftAnchors.value] };
-  await refreshSessions();
-  if (scope !== scopeKey.value || !session || !ids.includes(session)) return;
+  const loaded = await refreshSessions({
+    background: true,
+    onActiveDeleted() {
+      if (draft.value.trim() || attachments.value.length || pdfDraftAnchors.value.length) {
+        preservedSyncDraft.value = { scope, text: draft.value, attachments: [...attachments.value], anchors: [...pdfDraftAnchors.value] };
+      }
+    },
+  });
+  if (scope !== scopeKey.value) return;
+  if (!loaded) {
+    if (sending.value) await refreshSynchronizedChats(ids);
+    else throw new Error('读取同步后的会话列表失败');
+    return;
+  }
+  if (!session || (ids && !ids.includes(session))) return;
   if (activeSessionId.value === session) {
-    await loadSessionKeepingScroll(session);
-  } else if (!activeSessionId.value && (savedDraft.text.trim() || savedDraft.attachments.length || savedDraft.anchors.length)) {
-    preservedSyncDraft.value = savedDraft;
+    if (!await loadSessionKeepingScroll(session, { background: true }) &&
+        scope === scopeKey.value && activeSessionId.value === session) {
+      if (sending.value) await refreshSynchronizedChats(ids);
+      else throw new Error('读取同步后的会话失败');
+    }
   }
 }
 
@@ -611,21 +627,32 @@ async function recoverSyncDraft() {
   preservedSyncDraft.value = null;
 }
 
-watch(sending, active => {
-  if (active || !delayedSyncRefresh) return;
+async function retryDeferredSync() {
+  if (sending.value || delayedSyncRefresh === undefined) return;
   const ids = delayedSyncRefresh;
-  delayedSyncRefresh = null;
-  void refreshSynchronizedChats(ids);
+  const scope = scopeKey.value;
+  delayedSyncRefresh = undefined;
+  try {
+    await refreshSynchronizedChats(ids);
+  } catch (error) {
+    if (scope === scopeKey.value) delayedSyncRefresh = ids;
+    throw error;
+  }
+}
+
+watch(sending, active => {
+  if (!active) void retryDeferredSync().catch(error => console.warn('读取同步后的会话失败', error));
 });
 
 watch(scopeKey, () => {
-  delayedSyncRefresh = null;
+  delayedSyncRefresh = undefined;
   if (preservedSyncDraft.value?.scope !== scopeKey.value) preservedSyncDraft.value = null;
 });
 
 defineExpose({
   canLeaveSession,
   refreshSynchronizedChats,
+  retryDeferredSync,
   async refreshImported() {
     await refreshSessions();
     if (activeSessionId.value) await loadSessionKeepingScroll(activeSessionId.value);

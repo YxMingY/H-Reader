@@ -52,11 +52,14 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   async function refreshSynchronized(ids) {
     const path = bookPath.value;
     const version = bookVersion;
-    if (!path || !ids.length) return;
+    if (!path || ids?.length === 0) return;
     try {
       const stored = await ChatService.ListInlineConversations(path);
-      if (bookVersion !== version) return;
-      for (const id of ids) {
+      if (bookVersion !== version || path !== bookPath.value) return;
+      loadError.value = '';
+      const changed = ids ?? new Set([...stored.map(marker => marker.id), ...markers.value.map(marker => marker.id)]);
+      for (const id of changed) {
+        if (bookVersion !== version || path !== bookPath.value) return;
         const marker = stored.find(item => item.id === id);
         const view = sessions.get(id);
         if (view?.sending) {
@@ -69,7 +72,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
           markers.value.push(marker);
           if (view) {
             view.loaded = false;
-            await load(view);
+            await load(view, true);
           }
           continue;
         }
@@ -87,7 +90,9 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
         }
       }
     } catch (error) {
-      if (bookVersion === version) loadError.value = `读取原地问标记失败：${error?.message || error}`;
+      if (bookVersion !== version || path !== bookPath.value) return;
+      loadError.value = `读取原地问标记失败：${error?.message || error}`;
+      throw error;
     }
   }
 
@@ -137,7 +142,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     if (view.version === bookVersion) active.value = view;
   }
 
-  async function load(view) {
+  async function load(view, retryOnFailure = false) {
     if (view.loading || view.loaded) return;
     view.loading = true;
     view.error = '';
@@ -148,6 +153,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       view.loaded = true;
     } catch (error) {
       view.error = `读取对话失败：${error?.message || error}`;
+      if (retryOnFailure) throw error;
     } finally {
       view.loading = false;
     }
@@ -165,6 +171,19 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     void load(view);
   }
 
+  async function retryDeferredSync() {
+    const ids = [...delayedRefresh].filter(id => !sessions.get(id)?.sending);
+    if (!ids.length) return;
+    ids.forEach(id => delayedRefresh.delete(id));
+    const version = bookVersion;
+    try {
+      await refreshSynchronized(ids);
+    } catch (error) {
+      if (bookVersion === version) ids.forEach(id => delayedRefresh.add(id));
+      throw error;
+    }
+  }
+
   function finish(attempt) {
     const { view } = attempt;
     if (requests.get(view.key) !== attempt) return;
@@ -173,7 +192,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     view.pending = null;
     view.stopping = false;
     view.sending = false;
-    if (delayedRefresh.delete(view.id)) void refreshSynchronized([view.id]);
+    if (delayedRefresh.has(view.id)) void retryDeferredSync().catch(() => {});
   }
 
   async function start(attempt, attachments, question, readingMode) {
@@ -307,5 +326,5 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return requests.size > 0 || unsaved(active.value) || [...sessions.values()].some(unsaved);
   }
 
-  return { hasPendingInlineWork, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized };
+  return { hasPendingInlineWork, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized, retryDeferredSync };
 }

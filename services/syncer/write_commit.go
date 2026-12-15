@@ -216,8 +216,9 @@ func (s *Service) commitLocal(ctx context.Context, ch *network.Channel, r databa
 }
 
 type WriteNotice struct {
-	ID      string
-	Records []exchange.Key
+	ID             string
+	Records        []exchange.Key
+	DisplayVersion uint64
 }
 
 // OnWrite registers the desktop notification before starting the manager.

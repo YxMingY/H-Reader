@@ -134,6 +134,7 @@
         <Reader
           v-if="view === 'reader'"
           ref="readerRef"
+          :key="currentBookPath"
           :pdf-source="pdfSource"
           :insert-selection-into-chat="insertSelectionIntoChat"
           :book-path="currentBookPath"
@@ -184,6 +185,8 @@ import Reader from './features/Reader/Reader.vue';
 import ChatPanel from './features/ChatPanel/ChatPanel.vue';
 import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
+import { SyncDisplayVersion } from '../bindings/hreader/networkservice.js';
+import { createSyncRefresh } from './composables/syncRefresh.js';
 import { pdfReadingMode } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';
 import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
@@ -198,8 +201,7 @@ const isMac = isMacPlatform();
 const isMacFullscreen = ref(false);
 let stopWatchingFullscreen;
 let stopSyncChanges;
-let syncRefresh = Promise.resolve();
-const seenSyncBatches = new Set();
+
 
 // 导入 composables
 import {
@@ -361,28 +363,29 @@ async function afterImport() {
 }
 
 
-async function refreshSynchronizedData(change) {
-  const records = change?.Records;
-  if (!change?.ID || !Array.isArray(records) || seenSyncBatches.has(change.ID)) return;
-  seenSyncBatches.add(change.ID);
-  if (seenSyncBatches.size > 128) seenSyncBatches.delete(seenSyncBatches.values().next().value);
+async function refreshSynchronizedData(records) {
   const openReader = readerRef.value;
   const scopeHash = view.value === 'reader' ? openReader?.readingBookHash() : '';
   const chatPrefix = scopeHash || view.value === 'library' ? 'chat:' + scopeHash + ':' : '';
-  const chatKeys = chatPrefix ? records.filter(r => r.Entity === 'chat_sessions' && r.ID.startsWith(chatPrefix)).map(r => r.ID.slice(chatPrefix.length)) : [];
+  const chatKeys = records === null || (openReader && !scopeHash) ? null : chatPrefix
+    ? records.filter(r => r.Entity === 'chat_sessions' && r.ID.startsWith(chatPrefix)).map(r => r.ID.slice(chatPrefix.length)) : [];
   const work = [openReader?.refreshSynchronized(records)];
-  if (chatKeys.length) work.push(chatPanelRef.value?.refreshSynchronizedChats(chatKeys));
-  if (records.some(k => k.Entity === 'settings')) {
+  if (chatKeys === null || chatKeys.length) work.push(chatPanelRef.value?.refreshSynchronizedChats(chatKeys));
+  if (!records || records.some(k => k.Entity === 'settings')) {
     work.push((async () => {
       await initializePreferences(preferenceService);
       pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
-      await loadApiSettings();
+      if (!await loadApiSettings()) throw new Error('读取 API 配置失败');
     })());
   }
-  if (view.value === 'library' && records.some(k => k.Entity === 'books' || k.Entity === 'reading_progress')) {
-    work.push(bookshelfRef.value?.loadLibrary());
+  if (view.value === 'library' && (!records || records.some(k => k.Entity === 'books' || k.Entity === 'reading_progress'))) {
+    work.push((async () => {
+      if (await bookshelfRef.value?.loadLibrary() === false) throw new Error('读取书架失败');
+    })());
   }
-  await Promise.all(work);
+  const results = await Promise.allSettled(work);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => profile.hasKey));
@@ -390,12 +393,29 @@ const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => p
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
 const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.value : 'library'));
 
+const syncRefresh = createSyncRefresh({
+  readVersion: SyncDisplayVersion,
+  async retryDeferred() {
+    const results = await Promise.allSettled([
+      readerRef.value?.retryDeferredSync(), chatPanelRef.value?.retryDeferredSync(),
+    ]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  },
+  refresh: refreshSynchronizedData,
+  onError: error => console.warn('读取同步结果失败', error),
+});
+function resumeSyncRefresh() {
+  if (document.visibilityState === 'visible') void syncRefresh.resume();
+}
+
 onMounted(() => {
   stopSyncChanges = Events.On('sync:committed', ({ data }) => {
-    syncRefresh = syncRefresh.then(() => refreshSynchronizedData(data)).catch(error => {
-      console.warn('读取同步结果失败', error);
-    });
+    void syncRefresh.committed(data);
   });
+  window.addEventListener('focus', resumeSyncRefresh);
+  document.addEventListener('visibilitychange', resumeSyncRefresh);
+  resumeSyncRefresh();
   void loadApiSettings();
   if (toastRef.value) setToastInstance(toastRef.value);
   if (imagePreviewRef.value) setPreviewInstance(imagePreviewRef.value);
@@ -449,6 +469,8 @@ nextTick(() => {
 onBeforeUnmount(() => {
   stopWatchingFullscreen?.();
   stopSyncChanges?.();
+  window.removeEventListener('focus', resumeSyncRefresh);
+  document.removeEventListener('visibilitychange', resumeSyncRefresh);
   window.removeEventListener('resize', syncChatWidth);
   document.removeEventListener('keydown', handleKeyDown);
   cleanupChatPanel();
@@ -474,8 +496,10 @@ onBeforeUnmount(() => {
  * 
  * @param {Object} book - 书籍对象，包含 title 和 path 属性
  */
+let bookRequest = 0;
 const openBook = async (book) => {
   if (chatPanelRef.value?.canLeaveSession?.() === false) return;
+  const request = ++bookRequest;
   // 步骤 1-2: 设置书籍信息和切换视图
   currentBookTitle.value = book.title;
   currentBookPath.value = book.path;
@@ -489,6 +513,7 @@ const openBook = async (book) => {
   try {
     // 步骤 4: 加载 PDF 文件数据
     const data = await BookService.LoadPDF(book.path);
+    if (request !== bookRequest) return;
 
     // Wails v3 byte[] -> Base64 转换
     const byteCharacters = atob(data);
@@ -503,6 +528,7 @@ const openBook = async (book) => {
 
     pdfSource.value = URL.createObjectURL(blob);
   } catch (err) {
+    if (request !== bookRequest) return;
     alert('无法打开文件：' + err.message);
     goBack();
   }
@@ -518,6 +544,7 @@ const goBack = async () => {
     alert('保存阅读进度失败，请重试。');
     return;
   }
+  ++bookRequest;
   view.value = 'library';
   currentBookPath.value = '';  // 清空路径，触发 Reader 卸载
   pdfSource.value = null;

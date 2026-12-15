@@ -42,16 +42,24 @@ export function useHighlights(bookPath, readerContainer, revision = ref(0)) {
   const highlightLoadError = ref('');
   let activeBook;
 
-  watch([bookPath, revision], ([path]) => {
-    const book = { path };
-    activeBook = book;
-    highlights.value = [];
+  function refreshHighlights() {
+    const book = activeBook;
     highlightLoadError.value = '';
-    book.ready = path ? HighlightService.GetHighlights(path).then(result => {
+    const request = book.path ? HighlightService.GetHighlights(book.path).then(result => {
       if (book === activeBook) highlights.value = result;
     }).catch(error => {
-      if (book === activeBook) highlightLoadError.value = `读取高亮失败：${error?.message || error}`;
+      if (book !== activeBook) return;
+      highlightLoadError.value = `读取高亮失败：${error?.message || error}`;
+      throw error;
     }) : Promise.resolve();
+    book.ready = request.catch(() => {});
+    return request;
+  }
+
+  watch([bookPath, revision], ([path], previous) => {
+    activeBook = { path };
+    if (path !== previous?.[0]) highlights.value = [];
+    void refreshHighlights().catch(() => {});
   }, { immediate: true, flush: 'sync' });
 
   const highlightsByPage = computed(() => {
@@ -93,5 +101,5 @@ export function useHighlights(bookPath, readerContainer, revision = ref(0)) {
     return true;
   }
 
-  return { highlightsByPage, highlightLoadError, addHighlight, removeHighlight };
+  return { highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights };
 }

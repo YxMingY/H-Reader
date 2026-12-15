@@ -11,13 +11,16 @@ export function useNotes(bookPath, revision = ref(0)) {
   let loadPromise;
   let savePromise;
 
-  watch([bookPath, revision], ([path], previous, onCleanup) => {
-    let stale = false;
-    onCleanup(() => { stale = true; });
-    if (!path || path !== previous?.[0]) notes.value = [];
+  let loadVersion = 0;
+  onBeforeUnmount(() => { ++loadVersion; });
+
+  function refreshNotes() {
+    const path = bookPath.value;
+    const version = ++loadVersion;
+    const isCurrent = () => version === loadVersion && path === bookPath.value;
     loadError.value = '';
-    loadPromise = path ? NoteService.GetNotesAtRevisions(path).then(result => {
-      if (stale) return;
+    const request = path ? NoteService.GetNotesAtRevisions(path).then(result => {
+      if (!isCurrent()) return;
       notes.value = result;
       const current = editing.value;
       if (current && !current.isNew && !result.some(note => note.id === current.note.id && note.revision === current.note.revision)) {
@@ -25,8 +28,18 @@ export function useNotes(bookPath, revision = ref(0)) {
         saveError.value = '这条笔记已被另一台设备修改或删除。可以另存当前草稿。';
       }
     }).catch(error => {
-      if (!stale) loadError.value = `读取笔记失败：${error?.message || error}`;
-    }) : undefined;
+      if (!isCurrent()) return;
+      loadError.value = `读取笔记失败：${error?.message || error}`;
+      throw error;
+    }) : Promise.resolve();
+    // Local edits still use optimistic revision checks after a failed refresh.
+    loadPromise = request.catch(() => {});
+    return request;
+  }
+
+  watch([bookPath, revision], ([path], previous) => {
+    if (path !== previous?.[0]) notes.value = [];
+    void refreshNotes().catch(() => {});
   }, { immediate: true });
 
   const notesByPage = computed(() => {
@@ -144,5 +157,5 @@ export function useNotes(bookPath, revision = ref(0)) {
   onMounted(() => document.addEventListener('pointerdown', saveOnOutsideClick, true));
   onBeforeUnmount(() => document.removeEventListener('pointerdown', saveOnOutsideClick, true));
 
-  return { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks };
+  return { notes, notesByPage, editing, saving, saveError, loadError, addNote, editNote, removeNote, flushNote, saveNoteCopy, detachInlineNoteLinks, refreshNotes };
 }

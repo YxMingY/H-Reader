@@ -15,9 +15,11 @@ export function useAppSettings({ chatService }) {
     try {
       const next = await chatService.GetAPISettings();
       if (generation === loadGeneration) apiSettings.value = next;
+      return true;
     } catch (err) {
       if (generation !== loadGeneration) return;
       settingsError.value = '读取 API 配置失败：' + (err?.message || String(err));
+      return false;
     } finally {
       if (generation === loadGeneration) settingsLoading.value = false;
     }

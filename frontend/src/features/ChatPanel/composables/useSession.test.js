@@ -20,13 +20,14 @@ function setup(overrides = {}) {
     DeleteSession: async (...args) => calls.push(['delete', ...args]),
     ...overrides,
   };
+  const bookPath = ref('/test.pdf');
   const session = load(ref, bridge, message => notices.push(message))(
-    { scopeType: 'book' }, ref('/test.pdf'), ref(''),
+    { scopeType: 'book' }, bookPath, ref(''),
     async () => calls.push(['scroll']), () => {}, () => calls.push(['clear']), sending,
   );
   session.activeSessionId.value = 'current';
   session.messages.value = [{ role: 'assistant', content: 'partial answer' }];
-  return { session, sending, calls, notices };
+  return { session, sending, calls, notices, bookPath };
 }
 
 for (const action of ['return', 'switch', 'create', 'delete']) {
@@ -102,4 +103,24 @@ test('returning from a new session with messages leaves it in the list', async (
   await view.session.backToSessions();
   assert.equal(view.session.activeSessionId.value, '');
   assert.equal(view.session.sessions.value[0].session_id, 'new');
+});
+
+test('background reads from an old book leave the new book session intact', async () => {
+  let finishList;
+  let finishDetail;
+  const { session, bookPath } = setup({
+    ListSessions: () => new Promise(resolve => { finishList = resolve; }),
+    LoadSession: () => new Promise(resolve => { finishDetail = resolve; }),
+  });
+  const list = session.refreshSessions({ background: true });
+  const detail = session.loadSession('current', { background: true, preserveScroll: true });
+  bookPath.value = '/other.pdf';
+  session.activeSessionId.value = 'new';
+  const retained = [{ role: 'assistant', content: 'new book' }];
+  session.messages.value = retained;
+  finishList([{ session_id: 'current' }]);
+  finishDetail({ summary: { session_id: 'current' }, messages: [] });
+  await Promise.all([list, detail]);
+  assert.equal(session.activeSessionId.value, 'new');
+  assert.deepEqual(session.messages.value, retained);
 });

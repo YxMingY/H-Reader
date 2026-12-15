@@ -11,16 +11,18 @@ import (
 	"hreader/services/syncer"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type NetworkService struct {
-	manager   *network.Manager
-	sync      *syncer.Service
-	automatic *syncer.AutomaticScheduler
-	err       error
+	manager        *network.Manager
+	sync           *syncer.Service
+	automatic      *syncer.AutomaticScheduler
+	err            error
+	displayVersion atomic.Uint64
 }
 
 func newNetworkService(chats *chat.ChatService) *NetworkService {
@@ -36,6 +38,7 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 					break
 				}
 			}
+			change.DisplayVersion = s.displayVersion.Add(1)
 			if app := application.Get(); app != nil {
 				_ = app.Event.Emit("sync:committed", change)
 			}
@@ -55,6 +58,9 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 	}
 	return s
 }
+
+// SyncDisplayVersion lets the single desktop window detect missed write notices.
+func (s *NetworkService) SyncDisplayVersion() uint64 { return s.displayVersion.Load() }
 
 func (s *NetworkService) stopAutomaticSync() {
 	if s.automatic != nil {

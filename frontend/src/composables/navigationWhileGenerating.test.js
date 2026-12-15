@@ -19,7 +19,7 @@ function setup() {
     atob, Blob, URL: { createObjectURL: () => 'new-url' },
     alert: message => { throw new Error(message); },
   };
-  const methods = new Function(...Object.keys(state), `${openBookSource}\n${goBackSource}\nreturn { openBook, goBack };`)(...Object.values(state));
+  const methods = new Function(...Object.keys(state), `let bookRequest = 0;\n${openBookSource}\n${goBackSource}\nreturn { openBook, goBack };`)(...Object.values(state));
   return { ...state, ...methods, sending, calls };
 }
 
@@ -112,4 +112,21 @@ test('return waits for the exit page, and a failed write keeps the book open', a
   await assert.rejects(failed.goBack(), /保存阅读进度失败/);
   assert.equal(failed.view.value, 'reader');
   assert.equal(failed.currentBookPath.value, '/original.pdf');
+});
+
+test('a PDF read completing after a book switch cannot replace the new PDF', async () => {
+  const view = setup();
+  view.sending.value = false;
+  let resolveOld;
+  view.BookService.LoadPDF = path => path === '/previous.pdf'
+    ? new Promise(resolve => { resolveOld = resolve; }) : Promise.resolve('bmV3');
+  view.URL.createObjectURL = blob => String(blob.size);
+  const old = view.openBook({ title: 'Previous', path: '/previous.pdf' });
+  await view.goBack();
+  await view.openBook({ title: 'New', path: '/new.pdf' });
+  assert.equal(view.pdfSource.value, '3');
+  resolveOld('b2xkZHI=');
+  await old;
+  assert.equal(view.currentBookPath.value, '/new.pdf');
+  assert.equal(view.pdfSource.value, '3');
 });

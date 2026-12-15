@@ -142,6 +142,14 @@ export function Status() {
 }
 
 /**
+ * SyncDisplayVersion lets the single desktop window detect missed write notices.
+ * @returns {$CancellablePromise<number>}
+ */
+export function SyncDisplayVersion() {
+    return $Call.ByID(1519303906);
+}
+
+/**
  * @param {string} id
  * @param {string} local
  * @param {string} remote

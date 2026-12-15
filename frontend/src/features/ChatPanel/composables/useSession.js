@@ -83,22 +83,33 @@ const normalizeSessions = (result) => (Array.isArray(result) ? result : []);
  * - 组件初始化时
  * - 发送消息后同步最新状态
  */
-const refreshSessions = async () => {
-  loadingSessions.value = true;
+const refreshSessions = async ({ background = false, onActiveDeleted } = {}) => {
+  const scope = props.bookKey;
+  const scopeType = props.scopeType;
+  const path = scopeBookPath.value;
+  const isCurrent = () => scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value;
+  if (!background) loadingSessions.value = true;
   errorMessage.value = '';
   try {
-    sessions.value = normalizeSessions(await ChatService.ListSessions(props.scopeType, scopeBookPath.value));
+    const next = await ChatService.ListSessions(scopeType, path);
+    if (!isCurrent()) return true;
+    if (background && sending?.value) return false;
+    sessions.value = normalizeSessions(next);
     for (const item of sessions.value) {
       if (item.message_count > 0) newSessionIds.delete(item.session_id);
     }
     if (activeSessionId.value && !sessions.value.some((item) => item.session_id === activeSessionId.value)) {
+      onActiveDeleted?.();
       activeSessionId.value = '';
       messages.value = [];
     }
+    return true;
   } catch (err) {
+    if (!isCurrent()) return true;
     errorMessage.value = `加载会话失败：${err?.message || err}`;
+    return false;
   } finally {
-    loadingSessions.value = false;
+    if (isCurrent() && !background) loadingSessions.value = false;
   }
 };
 
@@ -134,12 +145,17 @@ const upsertSessionSummary = (summary) => {
  */
 const loadSession = async (sessionId, options = {}) => {
   if (!sessionId || !canLeaveSession()) return false;
+  const scope = props.bookKey;
+  const scopeType = props.scopeType;
+  const path = scopeBookPath.value;
+  const isCurrent = () => scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value &&
+    (!options.background || activeSessionId.value === sessionId);
   const preserveScroll = options.preserveScroll && sessionId === activeSessionId.value;
   if (!preserveScroll) loadingMessages.value = true;
   errorMessage.value = '';
   try {
-    const detail = await ChatService.LoadSession(props.scopeType, scopeBookPath.value, sessionId);
-    if (!canLeaveSession()) return false;
+    const detail = await ChatService.LoadSession(scopeType, path, sessionId);
+    if (!isCurrent() || !canLeaveSession()) return false;
     activeSessionId.value = detail.summary.session_id;
     messages.value = detail.messages || [];
     if (messages.value.length) newSessionIds.delete(sessionId);
@@ -150,10 +166,10 @@ const loadSession = async (sessionId, options = {}) => {
     if (!preserveScroll) resetScrollState();
     return true;
   } catch (err) {
-    errorMessage.value = `加载对话失败：${err?.message || err}`;
+    if (isCurrent()) errorMessage.value = `加载对话失败：${err?.message || err}`;
     return false;
   } finally {
-    loadingMessages.value = false;
+    if (isCurrent() && !preserveScroll) loadingMessages.value = false;
   }
 };
 

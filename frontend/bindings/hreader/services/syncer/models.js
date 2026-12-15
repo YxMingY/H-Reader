@@ -121,6 +121,13 @@ export class WriteNotice {
              */
             this["Records"] = [];
         }
+        if (!("DisplayVersion" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["DisplayVersion"] = 0;
+        }
 
         Object.assign(this, $$source);
     }
