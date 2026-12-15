@@ -107,6 +107,20 @@ func TestLegacyMigrationToolMessagesAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestLegacyMigrationClippedFirstTurn(t *testing.T) {
+	data := `{"history":[{"role":"assistant","content":"old"},{"role":"user","content":"q"},{"role":"assistant","content":"a"}],"max_history":2,"summary_covered_messages":3,"trace_history":[{"message_index":1},{"message_index":3}]}`
+	conv := (&Client{}).NewTracedConversation(nil)
+	if err := conv.ImportJSON(data); err != nil {
+		t.Fatal(err)
+	}
+	if len(conv.turns) != 1 || conv.turns[0].User.Content != "q" || conv.turns[0].Assistant.Content != "a" {
+		t.Fatal("lost complete turn after clipped reply")
+	}
+	if conv.covered != 1 || len(conv.traceHistory) != 2 || conv.traceHistory[0].TurnCount != 0 || conv.traceHistory[1].TurnCount != 1 {
+		t.Fatal("incorrect summary boundaries after clipped reply")
+	}
+}
+
 func TestLegacyMigrationEmptyAndInvalidStates(t *testing.T) {
 	for _, data := range []string{`{"history":[]}`, `{"history":null}`} {
 		conv := (&Client{}).NewConversation()

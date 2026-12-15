@@ -37,6 +37,10 @@ func MigrateConversationJSON(data string) (string, bool, error) {
 			return "", false, fmt.Errorf("invalid legacy message %d: %w", i, err)
 		}
 		switch {
+		case i == 0 && len(history) > 1 && message.Role == "assistant" && len(message.ToolCalls) == 0:
+			// Legacy message-count trimming could remove only the first question.
+			// Keep original indices for summaries and require complete turns afterward.
+			boundaries[i+1] = 0
 		case message.Role == "user" && turn == nil:
 			turn = map[string]json.RawMessage{"user": raw}
 			tools = nil

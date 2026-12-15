@@ -113,14 +113,14 @@
 
 ## 下载安装
 
-> **v1.3.1-beta 为预发布版。** 从 v1.2.0-beta 升级前，请先退出应用并备份完整的 H-Reader 数据目录。首次升级到 1.3 系列会迁移本地数据库，旧版无法直接打开迁移后的数据库。请妥善保管含有 API Key 的备份。
+> **v1.3.2-beta 为预发布版。** 从 1.1 或 1.2 系列升级前，请先退出应用并备份完整的 H-Reader 数据目录。首次升级到 1.3 系列会迁移本地数据库，旧版无法直接打开迁移后的数据库。请妥善保管含有 API Key 的备份。
 
 **[GitHub Releases](https://github.com/YxMingY/H-Reader/releases) · [Gitee 发行版](https://gitee.com/xming-kaede/hreader/releases)**
 
 | 平台                  | 安装方式                                   |
 | --------------------- | ------------------------------------------ |
-| macOS (Apple Silicon) | 下载 `H-Reader-v1.3.1-beta-macOS-arm64.dmg`，拖入「应用程序」   |
-| Windows (x64)         | 下载 `H-Reader-v1.3.1-beta-Windows-x64-Setup.exe`，运行安装向导 |
+| macOS (Apple Silicon) | 下载 `H-Reader-v1.3.2-beta-macOS-arm64.dmg`，拖入「应用程序」   |
+| Windows (x64)         | 下载 `H-Reader-v1.3.2-beta-Windows-x64-Setup.exe`，运行安装向导 |
 
 > 其他平台的可用安装包及 SHA-256 校验值请查看对应版本的发行说明。
 
