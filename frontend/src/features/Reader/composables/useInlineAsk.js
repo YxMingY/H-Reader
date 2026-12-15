@@ -13,7 +13,11 @@ export const defaultInlineQuestion = '这是什么意思';
 
 export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   const active = ref(null);
+  const recoveredDrafts = ref([]);
+  const unsaved = view => view?.question || view?.attachments.length || view?.processingPaste;
   const markers = ref([]);
+  let initialized = false;
+  let refreshTail = Promise.resolve();
   const loadError = ref('');
   const sessions = new Map();
   const deletedIds = new Set();
@@ -32,6 +36,9 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     cancelPendingRequests();
     const version = ++bookVersion;
     active.value = null;
+    recoveredDrafts.value = [];
+    initialized = false;
+    refreshTail = Promise.resolve();
     markers.value = [];
     sessions.clear();
     deletedIds.clear();
@@ -40,24 +47,38 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     if (!path) return;
     try {
       const saved = await ChatService.ListInlineConversations(path);
-      if (version !== bookVersion) return;
+      if (version !== bookVersion || initialized) return;
+      initialized = true;
       const known = new Map(saved.filter(marker => !deletedIds.has(marker.id)).map(marker => [marker.id, marker]));
       for (const marker of markers.value) known.set(marker.id, marker);
       markers.value = [...known.values()];
     } catch (error) {
-      if (version === bookVersion) loadError.value = `读取原地问标记失败：${error?.message || error}`;
+      if (version === bookVersion && !initialized) loadError.value = `读取原地问标记失败：${error?.message || error}`;
     }
   }, { immediate: true });
 
-  async function refreshSynchronized(ids) {
-    const path = bookPath.value;
+  // Deferred replies and sync notices may target different markers. Apply both in order.
+  function refreshSynchronized(ids) {
     const version = bookVersion;
+    const refresh = refreshTail.then(() => {
+      if (version === bookVersion) return refreshMarkers(ids, version);
+    });
+    refreshTail = refresh.catch(() => {});
+    return refresh;
+  }
+
+  async function refreshMarkers(ids, version) {
+    const path = bookPath.value;
     if (!path || ids?.length === 0) return;
     try {
       const stored = await ChatService.ListInlineConversations(path);
       if (bookVersion !== version || path !== bookPath.value) return;
       loadError.value = '';
-      const changed = ids ?? new Set([...stored.map(marker => marker.id), ...markers.value.map(marker => marker.id)]);
+      // A refresh can finish before the initial list. In that case seed all pages.
+      const changed = initialized && ids != null ? ids : new Set([
+        ...stored.map(marker => marker.id), ...markers.value.map(marker => marker.id), ...sessions.keys(),
+      ]);
+      initialized = true;
       for (const id of changed) {
         if (bookVersion !== version || path !== bookPath.value) return;
         const marker = stored.find(item => item.id === id);
@@ -70,23 +91,20 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
         if (marker) {
           deletedIds.delete(id);
           markers.value.push(marker);
-          if (view) {
-            view.loaded = false;
-            await load(view, true);
-          }
+          if (view) await load(view, true);
           continue;
         }
         deletedIds.add(id);
         sessions.delete(id);
-        if (active.value === view && view) {
-          if (view.question.trim() || view.attachments.length) {
-            view.id = '';
-            view.messages = [];
-            view.loaded = true;
-            view.error = '原对话已被另一台设备删除，可以将草稿作为新对话发送。';
-          } else {
-            active.value = null;
-          }
+        if (unsaved(view)) {
+          view.id = '';
+          view.messages = [];
+          view.loading = false;
+          view.loaded = true;
+          view.error = '原对话已被另一台设备删除，可以将草稿作为新对话发送。';
+          recoveredDrafts.value.push(view);
+        } else if (active.value === view) {
+          active.value = null;
         }
       }
     } catch (error) {
@@ -127,7 +145,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return reactive({
       key: ++nextViewKey, id, anchor, messages: [], question: '', error: '',
       path: bookPath.value, version: bookVersion, pdfVision: false,
-      loading: false, loaded: !id, sending, stopping: false,
+      loadVersion: 0, loading: false, loaded: !id, sending, stopping: false,
       attachments, addAttachmentFromDataUrl, pasteImage, removeAttachment, pasteFeedback, processingPaste, pending: null,
     });
   }
@@ -143,19 +161,24 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   }
 
   async function load(view, retryOnFailure = false) {
-    if (view.loading || view.loaded) return;
+    if (!retryOnFailure && (view.loading || view.loaded)) return;
+    const id = view.id;
+    const request = ++view.loadVersion;
+    const current = () => request === view.loadVersion && sessions.get(id) === view;
     view.loading = true;
     view.error = '';
     try {
-      const saved = await ChatService.LoadInlineConversation(view.path, view.id);
+      const saved = await ChatService.LoadInlineConversation(view.path, id);
+      if (!current()) return;
       view.anchor = saved.anchor;
       view.messages = saved.messages;
       view.loaded = true;
     } catch (error) {
+      if (!current()) return;
       view.error = `读取对话失败：${error?.message || error}`;
       if (retryOnFailure) throw error;
     } finally {
-      view.loading = false;
+      if (current()) view.loading = false;
     }
   }
 
@@ -201,6 +224,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       const created = await ChatService.CreateInlineConversation(view.path, view.anchor);
       view.id = created.id;
       if (view.version === bookVersion) {
+        forgetDraft(view);
         sessions.set(view.id, view);
         markers.value = [...markers.value, { id: view.id, ...created.anchor }];
         noticePdfMarkerShortcut();
@@ -255,7 +279,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   }
 
   async function send(view) {
-    if (view.sending || view.processingPaste || !view.loaded || deletedIds.has(view.id)) return;
+    if (view.loading || view.sending || view.processingPaste || !view.loaded || deletedIds.has(view.id)) return;
     const attachments = [...view.attachments];
     const question = view.question.trim() || defaultInlineQuestion;
     view.sending = true;
@@ -317,14 +341,23 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return true;
   }
 
+  function restoreDraft(view) {
+    if (!active.value && recoveredDrafts.value.includes(view)) active.value = view;
+  }
+
+  function forgetDraft(view) {
+    const index = recoveredDrafts.value.indexOf(view);
+    if (index >= 0) recoveredDrafts.value.splice(index, 1);
+  }
+
   function close() {
+    if (!unsaved(active.value) && !active.value?.sending) forgetDraft(active.value);
     active.value = null;
   }
 
   function hasPendingInlineWork() {
-    const unsaved = view => view?.question || view?.attachments.length || view?.processingPaste;
-    return requests.size > 0 || unsaved(active.value) || [...sessions.values()].some(unsaved);
+    return requests.size > 0 || recoveredDrafts.value.some(unsaved) || unsaved(active.value) || [...sessions.values()].some(unsaved);
   }
 
-  return { hasPendingInlineWork, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized, retryDeferredSync };
+  return { hasPendingInlineWork, recoveredDrafts, restoreDraft, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized, retryDeferredSync };
 }

@@ -41,14 +41,16 @@ export function useHighlights(bookPath, readerContainer, revision = ref(0)) {
   const highlights = ref([]);
   const highlightLoadError = ref('');
   let activeBook;
+  let loadVersion = 0;
 
   function refreshHighlights() {
+    const version = ++loadVersion;
     const book = activeBook;
     highlightLoadError.value = '';
     const request = book.path ? HighlightService.GetHighlights(book.path).then(result => {
-      if (book === activeBook) highlights.value = result;
+      if (version === loadVersion && book === activeBook) highlights.value = result;
     }).catch(error => {
-      if (book !== activeBook) return;
+      if (version !== loadVersion || book !== activeBook) return;
       highlightLoadError.value = `读取高亮失败：${error?.message || error}`;
       throw error;
     }) : Promise.resolve();

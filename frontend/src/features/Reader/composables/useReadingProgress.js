@@ -34,6 +34,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   let saveProgressTimer = null;
   let imported = false;
   let token = '';
+  let restored = false;
   let disposed = false;
   let opening;
   let closing;
@@ -79,13 +80,20 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
 
     const path = bookPath.value;
     readingState = null;
+    restored = false;
     opening = BookService.BeginReading(path).then(async ({ Token: id, State: state }) => {
-      if (disposed || path !== bookPath.value || closing) {
+      // finishReading waits for opening and owns the close, including retries.
+      if (closing) {
+        token = id;
+        return 1;
+      }
+      if (disposed || path !== bookPath.value) {
         await BookService.EndReading(id, 0);
         return 1;
       }
       token = id;
       readingState = state;
+      restored = true;
       const savedPage = state.Page;
       console.log(`[阅读进度] 恢复: ${bookPath.value} - 第 ${savedPage} 页`);
       return savedPage;
@@ -208,7 +216,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   function finishReading() {
     if (closing) return closing;
     clearTimeout(saveProgressTimer);
-    const page = imported || !isPdfLoaded.value ? 0 : currentPage.value;
+    const page = !restored || imported || !isPdfLoaded.value ? 0 : currentPage.value;
     closing = Promise.all([opening, tracking]).then(async () => {
       if (token) await BookService.EndReading(token, page);
       token = '';

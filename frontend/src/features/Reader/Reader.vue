@@ -139,6 +139,7 @@ const deletingInlineIds = new Set();
 const {
   hasPendingInlineWork,
   active: inlineAsk,
+  recoveredDrafts, restoreDraft,
   markers: inlineMarkers,
   markersByPage: inlineMarkersByPage,
   toggleUnderline: toggleInlineUnderline,
@@ -820,6 +821,12 @@ defineExpose({
       👆 左键点击 PDF 页面放置大头针，右键取消
     </div>
     
+    <div v-if="!inlineAsk && recoveredDrafts.length" class="inline-draft-recovery" role="status" @click.stop>
+      <span>原地问已被对端删除</span>
+      <button v-for="(draft, index) in recoveredDrafts" :key="draft.key" type="button" @click="restoreDraft(draft)">
+        恢复第 {{ draft.anchor.pageNum }} 页草稿{{ recoveredDrafts.length > 1 ? ' ' + (index + 1) : '' }}
+      </button>
+    </div>
     <div v-if="loadError" class="note-load-error" role="alert">{{ loadError }}</div>
     <div v-if="highlightLoadError" class="note-load-error" role="alert">{{ highlightLoadError }}</div>
     <div v-if="inlineLoadError" class="note-load-error" role="alert">{{ inlineLoadError }}</div>
@@ -1141,6 +1148,34 @@ defineExpose({
   background: #525659;
   display: block; /* 改为 block，避免 flex 布局导致的居中问题 */
   padding: 20px;
+}
+
+.inline-draft-recovery {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 56px);
+  max-height: 25%;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: white;
+  color: #334155;
+  font-size: 13px;
+}
+
+.inline-draft-recovery button {
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
 }
 
 .note-load-error {

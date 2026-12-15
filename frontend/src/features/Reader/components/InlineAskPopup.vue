@@ -193,7 +193,7 @@ function handleKeydown(event) {
         <summary>论文摘录</summary>
         <blockquote>{{ conversation.anchor.quote }}</blockquote>
       </details>
-      <div v-if="conversation.loading" role="status">正在读取问答…</div>
+      <div v-if="conversation.loading && !conversation.loaded" role="status">正在读取问答…</div>
       <div v-else-if="!conversation.loaded" class="inline-error" role="alert">
         {{ conversation.error }}
         <button type="button" @click="emit('retry')">重试</button>
@@ -290,7 +290,7 @@ function handleKeydown(event) {
             @input="emit('update:question', $event.target.value)"
             @paste="conversation.pasteImage"
           />
-          <button class="inline-send" type="submit" :disabled="conversation.sending ? conversation.stopping : conversation.processingPaste">
+          <button class="inline-send" type="submit" :disabled="conversation.sending ? conversation.stopping : conversation.processingPaste || conversation.loading">
             {{ conversation.sending ? '停止' : '发送' }}
           </button>
         </form>

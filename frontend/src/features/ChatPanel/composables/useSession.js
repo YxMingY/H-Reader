@@ -83,12 +83,14 @@ const normalizeSessions = (result) => (Array.isArray(result) ? result : []);
  * - 组件初始化时
  * - 发送消息后同步最新状态
  */
+let listVersion = 0;
 const refreshSessions = async ({ background = false, onActiveDeleted } = {}) => {
+  const request = ++listVersion;
   const scope = props.bookKey;
   const scopeType = props.scopeType;
   const path = scopeBookPath.value;
-  const isCurrent = () => scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value;
-  if (!background) loadingSessions.value = true;
+  const isCurrent = () => request === listVersion && scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value;
+  loadingSessions.value = !background;
   errorMessage.value = '';
   try {
     const next = await ChatService.ListSessions(scopeType, path);
@@ -109,7 +111,7 @@ const refreshSessions = async ({ background = false, onActiveDeleted } = {}) => 
     errorMessage.value = `加载会话失败：${err?.message || err}`;
     return false;
   } finally {
-    if (isCurrent() && !background) loadingSessions.value = false;
+    if (request === listVersion) loadingSessions.value = false;
   }
 };
 

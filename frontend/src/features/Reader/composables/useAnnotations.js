@@ -15,6 +15,7 @@ import { v4 as uuidv4 } from 'uuid';
 export function useAnnotations(bookPathRef, emitNavigateToMessage) {
     const annotations = ref([]); // 所有大头针列表
     const isSelectingMode = ref(false); // 是否处于选择模式（等待用户点击 PDF）
+    let loadVersion = 0;
     const savingUnderlines = new Set();
     let pendingAnnotationData = null; // 待创建的大头针数据（在选择模式下暂存）
 
@@ -22,6 +23,7 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
      * 加载当前 PDF 的所有大头针
      */
     const loadAnnotations = async (retryOnFailure = false) => {
+        const request = ++loadVersion;
         if (!bookPathRef.value) {
             annotations.value = [];
             return;
@@ -30,12 +32,12 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
         const bookPath = bookPathRef.value;
         try {
             const result = await AnnotationService.GetAnnotations(bookPath);
-            if (bookPathRef.value !== bookPath) return;
+            if (request !== loadVersion || bookPathRef.value !== bookPath) return;
             annotations.value = result || [];
             console.log(`加载了 ${annotations.value.length} 个大头针`);
         } catch (err) {
             console.error('加载大头针失败:', err);
-            if (bookPathRef.value !== bookPath) return;
+            if (request !== loadVersion || bookPathRef.value !== bookPath) return;
             if (retryOnFailure) throw err;
             annotations.value = [];
         }
