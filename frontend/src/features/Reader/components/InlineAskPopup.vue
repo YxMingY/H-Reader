@@ -277,7 +277,7 @@ function handleKeydown(event) {
         <div v-if="conversation.pasteFeedback" role="status">{{ conversation.pasteFeedback }}</div>
         <div class="inline-pdf-options">
           <PdfReadingMode :disabled="conversation.sending" />
-          <label v-if="pdfToolsEnabled"><input v-model="conversation.pdfVision" type="checkbox" :disabled="conversation.sending"> 允许 AI 自行截图</label>
+          <label v-if="pdfToolsEnabled" class="inline-pdf-vision"><input v-model="conversation.pdfVision" type="checkbox" :disabled="conversation.sending"> 允许 AI 自行截图</label>
         </div>
         <form @submit.prevent="conversation.sending ? emit('stop') : emit('send')">
           <textarea
@@ -339,6 +339,22 @@ header,
   flex-wrap: wrap;
   gap: 4px 12px;
   font-size: 12px;
+}
+
+.inline-pdf-options {
+  align-items: center;
+}
+
+.inline-pdf-vision {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.inline-pdf-options input {
+  margin: 0;
+  accent-color: var(--accent-color);
 }
 
 .inline-answer-status {

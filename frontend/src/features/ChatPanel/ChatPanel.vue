@@ -120,7 +120,7 @@
           <PdfSelectionList :anchors="pdfDraftAnchors" compact removable @remove="removePdfSelection" />
           <div v-if="scopeType === 'book' && readerRef" class="pdf-chat-options">
             <PdfReadingMode />
-            <label v-if="pdfToolsEnabled"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
+            <label v-if="pdfToolsEnabled" class="pdf-vision-option"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
           </div>
         </template>
       </InputArea>
@@ -687,7 +687,7 @@ defineExpose({
   font-size: 12px;
 }
 
-.pdf-chat-options label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.pdf-vision-option { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
 .pdf-chat-options input { margin: 0; accent-color: var(--accent-color); }
 
 .chat-panel {

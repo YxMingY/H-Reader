@@ -5,6 +5,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { createRenderer, nextTick, ref, shallowRef } from 'vue'
 
 // Render the actual panel and dialog with isolated device state and no Wails calls.
+let mountID = 0
 async function mount(t, name, api, props = {}) {
   const { descriptor } = parse(readFileSync(new URL(name, import.meta.url), 'utf8'))
   const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
@@ -22,7 +23,7 @@ async function mount(t, name, api, props = {}) {
   const notice = ref('')
   const show = text => { notice.value = text }
   globalThis.testDevices = { api, state, syncDevice, error: ref(''), events, notice, show, poll: async () => {} }
-  const component = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+  const component = await import('data:text/javascript;base64,' + Buffer.from(code + `\n// mount ${++mountID}`).toString('base64'))
   delete globalThis.testDevices
   const node = (text = '') => ({ text, children: [], focus() {}, addEventListener() {} })
   const body = node()
@@ -131,3 +132,24 @@ test('设置齿轮只统计已连接的配对设备，动画期间可点击，�
   gear.onAnimationend()
   assert.equal(finished, 1)
 })
+
+for (const [peer, expected] of [
+  ['repair', '配对记录较旧，请重新配对以启用默认同步'],
+  ['unsupported', '对方版本不支持'],
+  ['offline', '对方离线'],
+  ['unknown', '对方状态未知'],
+  ['on', '对方开启'],
+]) {
+  test(`设备管理显示默认同步状态 ${peer}`, async t => {
+    // Each mount loads its own module and synthetic connection state.
+    const view = await mount(t, 'DevicePanel.vue', {
+      DefaultSyncStatus: async () => ({ Local: 'off', Peer: peer }),
+    })
+    if (peer === 'offline') view.state.value = { ...view.state.value, online: {} }
+    view.click('管理')
+    await nextTick()
+    await nextTick()
+    assert.match(view.text(), new RegExp(expected))
+    if (peer !== 'repair') assert.doesNotMatch(view.text(), /请重新配对/)
+  })
+}

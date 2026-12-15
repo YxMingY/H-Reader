@@ -88,15 +88,20 @@ func newChannel(ctx context.Context, c *websocket.Conn, secret []byte, preferred
 	}
 }
 
+var (
+	ErrDeviceOffline      = errors.New("设备已离线")
+	ErrPreviewUnsupported = errors.New("对方版本暂不支持同步预览")
+)
+
 func (m *Manager) PreviewChannel(id string) (*Channel, error) {
 	m.Lock()
 	defer m.Unlock()
 	link := m.online[id]
 	if link == nil {
-		return nil, errors.New("设备已离线")
+		return nil, ErrDeviceOffline
 	}
 	if link.rpc == nil {
-		return nil, errors.New("对方版本暂不支持同步预览")
+		return nil, ErrPreviewUnsupported
 	}
 	return link.rpc, nil
 }

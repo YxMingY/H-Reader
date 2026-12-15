@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"hreader/services/chat"
 	"hreader/services/database"
 	"hreader/services/exchange"
@@ -195,10 +196,17 @@ func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (sync
 	if s.err != nil {
 		return syncer.DefaultSyncStatus{}, s.err
 	}
-	if ch, err := s.manager.PreviewChannel(id); err == nil {
+	ch, connectionErr := s.manager.PreviewChannel(id)
+	if connectionErr == nil {
 		return s.sync.DefaultSyncStatus(ctx, ch), nil
 	}
 	status := syncer.DefaultSyncStatus{Local: "off", Peer: "unknown"}
+	switch {
+	case errors.Is(connectionErr, network.ErrDeviceOffline):
+		status.Peer = "offline"
+	case errors.Is(connectionErr, network.ErrPreviewUnsupported):
+		status.Peer = "unsupported"
+	}
 	err := s.manager.WithPairedPeer(id, func(local, generation string) error {
 		value, err := database.ReadSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation})
 		if err == nil {

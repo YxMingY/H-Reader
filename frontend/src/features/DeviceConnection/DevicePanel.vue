@@ -5,7 +5,7 @@ const name = ref(''), port = ref(0), publicAccess = ref(false)
 const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
 const defaults = ref(null), updatingDefault = ref(false)
-const defaultLabel = { on: '开启', off: '关闭', pending: '待核对', unknown: '状态未知', unsupported: '版本不支持' }
+const defaultLabel = { on: '开启', off: '关闭', pending: '待核对', unknown: '状态未知', unsupported: '版本不支持', offline: '离线', repair: '配对记录较旧' }
 // Device discovery polls every 800 ms. Reuse the displayed status between
 // checks, and refresh immediately after a connection or preview changes.
 let nextCheck = 0
@@ -109,6 +109,7 @@ async function remove(id) {
         </div>
         <template v-if="editing===id">
           <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
+          <p v-if="defaults?.Peer === 'repair'">配对记录较旧，请重新配对以启用默认同步。</p>
           <p v-if="defaults?.PendingUnknown">暂时无法核对待处理配置，稍后自动重试。</p>
           <p v-else-if="defaults?.Pending">
             {{ defaults.Pending }} 项配置待处理

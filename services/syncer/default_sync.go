@@ -20,8 +20,18 @@ type DefaultSyncStatus struct {
 
 var errDefaultSyncUnavailable = errors.New("当前设备连接无法核对默认同步设置")
 
+func defaultSyncConnectionStatus(version int, generation string) string {
+	if version < defaultSyncWriteVersion {
+		return "unsupported"
+	}
+	if generation == "" {
+		return "repair"
+	}
+	return ""
+}
+
 func defaultSyncCapable(ch *network.Channel) bool {
-	return ch != nil && ch.WriteVersion() >= defaultSyncWriteVersion && ch.PairingGeneration() != ""
+	return ch != nil && defaultSyncConnectionStatus(ch.WriteVersion(), ch.PairingGeneration()) == ""
 }
 
 func readDefaultSync(ctx context.Context, ch *network.Channel) (database.SyncDefault, error) {
@@ -98,8 +108,8 @@ func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) De
 	}
 	count, countErr := database.ReadSyncPendingCount(ctx, roundKey(ch, writeRef{}))
 	status.Pending, status.PendingUnknown = count, countErr != nil
-	if !defaultSyncCapable(ch) {
-		status.Peer = "unsupported"
+	if unavailable := defaultSyncConnectionStatus(ch.WriteVersion(), ch.PairingGeneration()); unavailable != "" {
+		status.Peer = unavailable
 		if local, err := database.ReadSyncDefault(ctx, roundKey(ch, writeRef{})); err == nil {
 			status.Local = DefaultSyncSetting(local)
 		}
