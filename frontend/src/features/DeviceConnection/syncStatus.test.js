@@ -5,7 +5,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { createRenderer, nextTick, ref, shallowRef } from 'vue'
 
 // Render the actual panel and dialog with isolated device state and no Wails calls.
-async function mount(t, name, api) {
+async function mount(t, name, api, props = {}) {
   const { descriptor } = parse(readFileSync(new URL(name, import.meta.url), 'utf8'))
   const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
     .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
@@ -40,13 +40,13 @@ async function mount(t, name, api) {
     setElementText(el, text) { el.text = text },
     setText(el, text) { el.text = text },
   })
-  const app = renderer.createApp(component.default)
+  const app = renderer.createApp(component.default, props)
   const previous = globalThis.document
   globalThis.document = { activeElement: null }
   t.after(() => { app.unmount(); globalThis.document = previous })
   app.mount(body)
   const all = el => [el, ...el.children.flatMap(all)]
-  return { state, syncDevice, click: text => all(body).find(el => el.text === text).onClick(),
+  return { state, syncDevice, body, click: text => all(body).find(el => el.text === text).onClick(),
     text: () => all(body).map(el => el.text).join(''),
     emit: (name, data) => listeners.get(name)({ data }) }
 }
@@ -89,7 +89,12 @@ test('管理面板复用状态，预览期间暂停查询，关闭后重新读�
 })
 
 test('自动同步提示区分确认完成、部分完成和待处理状态未知', async t => {
-  const view = await mount(t, 'PairDialog.vue', {})
+  let successes = 0
+  const view = await mount(t, 'PairDialog.vue', {}, { onAutoSynced: () => successes++ })
+  view.emit('sync:auto-result', { Peer: 'b', Pending: 0 })
+  await nextTick()
+  assert.equal(successes, 1)
+  assert.equal(view.text(), '')
   view.emit('sync:auto-result', { Peer: 'b', Pending: 0, PendingUnknown: true })
   await nextTick()
   assert.match(view.text(), /与 B 的同步已确认，待处理状态暂时未知/)
@@ -99,5 +104,30 @@ test('自动同步提示区分确认完成、部分完成和待处理状态未�
   assert.match(view.text(), /与 B 的同步部分完成，1 项配置待处理/)
   view.emit('sync:auto-result', { Peer: 'b', Pending: 0 })
   await nextTick()
-  assert.match(view.text(), /已与 B 完成同步/)
+  assert.equal(successes, 2)
+  assert.doesNotMatch(view.text(), /已与 B 完成同步/)
+  assert.match(view.text(), /1 项配置待处理/)
+})
+
+test('设置齿轮只统计已连接的配对设备，动画期间可点击，断线后更新', async t => {
+  let clicks = 0, finished = 0
+  const view = await mount(t, 'SettingsButton.vue', {}, {
+    syncFeedback: true, onClick: () => clicks++, onFeedbackEnd: () => finished++,
+  })
+  const button = view.body.children[0]
+  const gear = button.children[0]
+  assert.equal(button.title, '设置 · 已连接 1 台设备')
+  assert.match(gear.class, /online/)
+  assert.match(gear.class, /sync-feedback/)
+  button.onClick()
+  assert.equal(clicks, 1)
+  view.state.value = { peers: { a: {}, b: {} }, online: { a: true, b: true, unknown: true } }
+  await nextTick()
+  assert.equal(button.title, '设置 · 已连接 2 台设备')
+  view.state.value = { peers: { a: {}, b: {} }, online: {} }
+  await nextTick()
+  assert.doesNotMatch(gear.class, /online/)
+  assert.equal(button.title, '设置 · 已连接 0 台设备')
+  gear.onAnimationend()
+  assert.equal(finished, 1)
 })

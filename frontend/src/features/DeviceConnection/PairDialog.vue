@@ -3,6 +3,7 @@ import SyncPreview from './SyncPreview.vue'
 import { Events } from '@wailsio/runtime'
 import { computed, onMounted, onUnmounted } from 'vue'
 import { api, notice, poll, run, show, state } from './devices'
+const emit = defineEmits(['auto-synced'])
 const request = computed(() => state.value.pending)
 let timer, stopped = false
 async function refresh() {
@@ -16,7 +17,7 @@ onMounted(() => {
     const device = state.value.peers?.[data.Peer]?.Name || '另一台设备'
     if (data.PendingUnknown) show(`与 ${device} 的同步已确认，待处理状态暂时未知。`)
     else if (data.Pending) show(`与 ${device} 的同步部分完成，${data.Pending} 项配置待处理。`)
-    else show(`已与 ${device} 完成同步。`)
+    else emit('auto-synced')
   })
 })
 onUnmounted(() => { stopped = true; clearTimeout(timer); stopResults?.() })

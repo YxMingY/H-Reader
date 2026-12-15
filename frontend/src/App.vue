@@ -1,7 +1,7 @@
 <template>
   <div class="app-container">
     <ExportStatus />
-    <PairDialog />
+    <PairDialog @auto-synced="syncFeedback = true" />
     <!-- 顶部栏：现代简洁风格 -->
     <header class="header" :class="{ 'mac-header': isMac, 'mac-fullscreen': isMacFullscreen, 'reader-header': view === 'reader' }">
       <div class="header-left">
@@ -15,17 +15,11 @@
         <!-- 全局设置按钮：在所有页面都显示 -->
         <div class="toolbar global-toolbar">
           <div class="settings-anchor">
-            <button
-              class="btn-icon btn-square settings-btn"
+            <SettingsButton
+              :sync-feedback="syncFeedback"
+              @feedback-end="syncFeedback = false"
               @click="toggleSettings"
-              title="设置"
-              aria-label="设置"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/>
-                <path d="M9.7 2.8h4.6l.5 2.6 1.5.9 2.5-.9 2.3 4-2 1.7v1.8l2 1.7-2.3 4-2.5-.9-1.5.9-.5 2.6H9.7l-.5-2.6-1.5-.9-2.5.9-2.3-4 2-1.7v-1.8l-2-1.7 2.3-4 2.5.9 1.5-.9.5-2.6Z"/>
-              </svg>
-            </button>
+            />
             <SettingsMenu
               v-model:open="settingsOpen"
               :settings="apiSettings"
@@ -192,6 +186,7 @@ import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
 import { pdfReadingMode } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';
+import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
 import SettingsMenu from './features/SettingsMenu.vue';
@@ -224,6 +219,7 @@ import { BookService } from '../bindings/hreader/services/book';
 // ========================================
 
 const view = ref('library');
+const syncFeedback = ref(false);
 const currentBookTitle = ref('');
 
 /**
@@ -720,15 +716,6 @@ body {
 
 .btn-square {
   padding: 0;
-}
-
-.settings-btn svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: #66717d;
-  stroke-width: 1.65;
-  stroke-linejoin: round;
 }
 
 .reader-book-title {
