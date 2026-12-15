@@ -26,9 +26,15 @@ func init() {
 }
 
 func main() {
+	if err := runApp(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runApp() error {
 	chats := &chat.ChatService{}
 	devices := newNetworkService(chats)
-	defer database.Close()
+	defer closeDatabaseOnExit()
 	if devices.manager != nil {
 		defer devices.manager.Close()
 	}
@@ -49,11 +55,7 @@ func main() {
 				devices.manager.Close()
 			}
 			devices.stopAutomaticSync()
-			if _, err := database.Current(); err == nil {
-				if err := database.EndReading("", -1); err != nil {
-					log.Print("退出时保存阅读进度失败")
-				}
-			}
+			saveReadingOnExit()
 		},
 		Description: "A H File Reader",
 		Services: []application.Service{
@@ -102,10 +104,22 @@ func main() {
 	}()
 
 	// Run the application. This blocks until the application has been exited.
-	err := wailApp.Run()
+	return wailApp.Run()
+}
 
-	// If an error occurred while running the application, log it and exit.
-	if err != nil {
-		log.Fatal(err)
+func saveReadingOnExit() {
+	if _, err := database.Current(); err == nil {
+		if err := database.EndReading("", -1); err != nil {
+			log.Print("退出时保存阅读进度失败")
+		}
+	}
+}
+
+func closeDatabaseOnExit() {
+	// Closing the last Windows window can end the event loop without OnShutdown.
+	// EndReading consumes the token only after a successful save.
+	saveReadingOnExit()
+	if err := database.Close(); err != nil {
+		log.Print("退出时关闭数据库失败")
 	}
 }

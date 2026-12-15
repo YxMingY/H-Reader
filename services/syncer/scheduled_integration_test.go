@@ -472,6 +472,43 @@ func TestScheduledConflictMatchesManualAndFileChoice(t *testing.T) {
 	testDefaultStatus(t, b, pb, "on", "on")
 }
 
+func TestScheduledReadingExitSmallerPageAfterRestart(t *testing.T) {
+	a, b, pa, pb := openScheduledPair(t, "HREADER_SYNC_QA_READING_EXIT=1")
+	enableScheduledPair(t, a, pa)
+	ta := a.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+	tb := b.ask(t, fixtureRequest{Action: "begin-read"}).Write.ID
+	b.ask(t, fixtureRequest{Action: "track-read", Token: tb, Port: 3})
+	a.ask(t, fixtureRequest{Action: "end-read", Token: ta, Port: 7})
+	// Receiving the page precedes the final receipt. U02 closes B only
+	// after the previous automatic round has been confirmed by both sides.
+	eventuallyFixture(t, "A's earlier exit confirmed", func() bool {
+		for _, device := range []fixtureDevice{a, b} {
+			for _, trace := range pullAutomatic(device, t).AutoTraces {
+				if !trace.Failed && trace.Result.Local == database.RoundConfirmed &&
+					trace.Result.Peer == database.RoundConfirmed {
+					result := b.try(t, fixtureRequest{Action: "read-review"})
+					if result.Error == "" && result.Notes == 7 {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+	b.stop()
+	eventuallyFixture(t, "B disconnected", func() bool {
+		return !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa]
+	})
+	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
+	defer stop()
+	b = startPreviewFixture(t, ctx, b.root, testAutomationEnv)
+	eventuallyFixture(t, "B's later exit synced on reconnect", func() bool {
+		return b.ask(t, fixtureRequest{Action: "status"}).Status.Online[pb] &&
+			a.ask(t, fixtureRequest{Action: "read-review"}).Notes == 3 &&
+			b.ask(t, fixtureRequest{Action: "read-review"}).Notes == 3
+	})
+}
+
 func TestScheduledReadingExitCommitsLatestFinalPage(t *testing.T) {
 	a, b, pa, pb := openScheduledPair(t)
 	enableScheduledPair(t, a, pa)

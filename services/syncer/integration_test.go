@@ -124,6 +124,14 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
+	if os.Getenv("HREADER_SYNC_QA_READING_EXIT") == "1" {
+		// Simulate native exit after the network and scheduler have stopped.
+		defer func() {
+			if err := database.EndReading("", -1); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
 	svc := New()
 	chats := &chat.ChatService{}
 	svc.OnWrite(func(notice WriteNotice) {
@@ -941,6 +949,8 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		view, err := database.BeginReading(peerTestBook, "Test.pdf")
 		res.Write.ID = view.Token
 		return err
+	case "track-read":
+		return database.TrackReadingPage(req.Token, req.Port)
 	case "end-read":
 		return database.EndReading(req.Token, req.Port)
 	case "progress-review":
