@@ -1,9 +1,9 @@
 <template>
   <div class="book-grid" :class="{ 'list-view': listView }">
-    <div v-for="{ book, folder, filename, owner, attachments, author, year, pinned } in books" :key="JSON.stringify([book.path,book.version])" :draggable="editable"
-      @dragstart="$emit('drag', book, $event)" @dragend="$emit('drag', null)"
-      @keydown.f2.prevent="editable && startName(book)" v-progress="book.path" class="book-card"
-       :role="attachments?.length > 1 ? 'group' : 'button'" tabindex="0" :aria-label="folder ? folder + '/' + filename : filename"
+    <div v-for="{ book, folder, filename, owner, attachments, author, year, pinned } in books" :key="JSON.stringify([book.path,book.version])" draggable="false" @dragstart.prevent
+      @pointerdown="$emit('drag', book, $event)"
+      @keydown.f2.prevent="editable && !showItemTitle && startName(book)" v-progress="book.path" class="book-card"
+       :role="attachments?.length ? 'group' : 'button'" tabindex="0" :aria-label="folder ? folder + '/' + filename : filename"
       :aria-pressed="selected?.has(book.path)"
       @click="selected && $emit('toggle', book)"
       @contextmenu.prevent="openMenu($event, book)"
@@ -13,21 +13,24 @@
       <input v-if="selected" class="selection" type="checkbox" tabindex="-1" aria-hidden="true" :checked="selected.has(book.path)">
       <BookCover v-if="!listView" :path="book.path" :version="book.version" :cache="coverCache" />
       <div class="book-meta">
-        <form v-if="rename?.path === book.path" class="rename" @submit.prevent="submitName"
+        <form v-if="rename?.path === book.path && !rename.child" class="rename" @submit.prevent="submitName"
           @click.stop @dblclick.stop @contextmenu.stop @keydown.stop @keydown.esc.prevent="cancelName">
-          <input v-focus-name required v-model.trim="rename.name" aria-label="新文件名" :readonly="rename.busy" @blur="cancelName">
+          <input v-focus-name required v-model.trim="rename.name" :aria-label="showItemTitle ? '文献标题' : '新文件名'" :readonly="rename.busy" @blur="cancelName">
           <small v-if="rename.error" role="alert">{{ rename.error }}</small>
         </form>
         <div v-else class="title" :title="filename">{{ listView && !showItemTitle ? filename : book.title }}</div>
         <div v-if="listView && showItemTitle && book.title !== filename" class="book-folder">{{ filename }}</div>
         <div v-if="author || year" class="book-folder">{{ [author,year].filter(Boolean).join(' · ') }}</div>
-        <button v-if="attachments?.length > 1" class="attachments" :aria-expanded="expanded.has(owner)" @click.stop="toggle(owner)" @dblclick.stop @keydown.stop>
+        <button v-if="attachments?.length" class="attachments" :aria-expanded="expanded.has(owner)" @click.stop="toggle(owner)" @dblclick.stop @keydown.stop>
           {{ expanded.has(owner) ? '▾' : '▸' }} {{ attachments.length }} 份 PDF
         </button>
-        <div v-if="attachments?.length > 1 && expanded.has(owner)" class="children" @click.stop @dblclick.stop @keydown.stop>
-          <div v-for="item in attachments" :key="item.key + item.book.version" v-progress="item.book.path" @contextmenu.prevent.stop="openMenu($event,item.book)">
-            <button :title="item.filename" @click="$emit(selected ? 'toggle' : 'select', item.book)">
-              {{ selected?.has(item.book.path) ? '✓ ' : '' }}{{ item.filename }}
+        <div v-if="attachments?.length && expanded.has(owner)" class="children" @click.stop @dblclick.stop @keydown.stop>
+          <div v-for="item in attachments" :key="item.key + item.book.version" v-progress="item.book.path" @pointerdown.stop="$emit('drag',item.book,$event)" @contextmenu.prevent.stop="openMenu($event,item.book,true)">
+            <form v-if="rename?.child && rename.path===item.book.path" class="rename" @submit.prevent="submitName" @keydown.esc.prevent="cancelName">
+              <input v-focus-name v-model.trim="rename.name" required aria-label="附件标题" :readonly="rename.busy" @blur="cancelName">
+            </form>
+            <button v-else :title="item.filename" @click="$emit(selected ? 'toggle' : 'select', item.book)">
+              {{ selected?.has(item.book.path) ? '✓ ' : '' }}{{ item.attachmentTitle || item.filename }}
               <small v-if="pages.get(item.book.path) != null">{{ pages.get(item.book.path) ? '第 '+pages.get(item.book.path)+' 页' : '未读' }}</small>
             </button>
             <button :aria-label="(item.key === pinned ? '取消默认 ' : '设为默认 ') + item.filename" :title="item.key === pinned ? '取消默认' : '设为默认 PDF'" @click="$emit('pin',item)">{{ item.key === pinned ? '★' : '☆' }}</button>
@@ -55,8 +58,8 @@ function toggle(path) {
   if (expanded.value.has(path)) expanded.value.delete(path);
   else expanded.value.add(path);
 }
-function openMenu(event, book) {
-  emit('menu', event, book, startName);
+function openMenu(event, book, child=false) {
+  emit('menu', event, book, (b,save)=>startName(b,save,child), child);
 }
 const props = defineProps({
   editable: Boolean,
@@ -73,8 +76,8 @@ const { pages, vProgress } = useShelfProgress(props, BookService.ShelfState);
 
 const rename = ref(null);
 const vFocusName = { mounted(el) { el.focus(); el.select(); } };
-function startName(book) {
-  if (!rename.value?.busy) rename.value = { ...book, name: book.title, busy: false };
+function startName(book,save,child) {
+  if (!rename.value?.busy) rename.value = { ...book,save,child, name: book.title, busy: false };
 }
 function cancelName() {
   if (!rename.value?.busy) rename.value = null;
@@ -84,9 +87,10 @@ async function submitName() {
   if (item.busy) return;
   item.busy = true;
   try {
-    await BookService.ChangePDF(props.libraryId, item.path, item.version, 'rename', item.name);
+    if (item.save) await item.save(item.name);
+    else await BookService.ChangePDF(props.libraryId, item.path, item.version, 'rename', item.name);
     rename.value = null;
-    emit('changed');
+    if (!item.save) emit('changed');
   } catch (error) {
     item.error = String(error);
     item.busy = false;
@@ -96,6 +100,8 @@ const emit = defineEmits(['changed','menu','pin','drag','select', 'toggle', 'exp
 </script>
 
 <style scoped>
+.book-card { user-select:none; -webkit-user-select:none }
+.book-card :deep(img) { -webkit-user-drag:none }
 .rename { display:flex; flex-wrap:wrap; gap:5px; }
 .rename input { flex:1 0 100%; min-width:0; width:100%; box-sizing:border-box; }
 .rename input { padding:5px; border:1px solid var(--reader-line); border-radius:6px; background:var(--reader-surface); color:var(--reader-ink); }

@@ -1,3 +1,4 @@
+import { copyModifier } from './useShelfDrag.js';
 import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 
 const join = (parent, name) => parent ? parent + '/' + name : name;
@@ -129,22 +130,22 @@ export function useFileOperations(service, library, folders, active, expanded, s
     return dir + (dir.endsWith(separator.value) ? '' : separator.value) + name;
   }
   const same = (file,path) => append(parent(file),'') === append(absolute(path),'');
-  async function changeFiles(files,to,undo=false) {
+  async function changeFiles(files,to,undo=false,copy=false) {
     const id = library.value.id;
     const moved = [], errors = [];
     for (const file of files) {
       const dest = undo ? file.original : to;
       if (dest && append(parent(file),'') === append(dest,'')) continue;
       try {
-        await service.ChangePDF(id,file.path,file.version,dest?'move':'trash',dest || '');
+        await service.ChangePDF(id,file.path,file.version,copy?'copy':dest?'move':'trash',dest || '');
         const name = file.path.split(separator.value).at(-1);
         moved.push(dest ? {...file, original:append(parent(file),''), path:append(dest,name)} : file);
       } catch (e) { errors.push(e.message || String(e)); }
     }
     if (library.value?.id!==id) return;
-    const message = undo?'已撤销移动':to?'已移动 '+moved.length+' 份 PDF':moved.length+' 份 PDF 已移到回收站';
+    const message = copy?'已复制 '+moved.length+' 份 PDF':undo?'已撤销移动':to?'已移动 '+moved.length+' 份 PDF':moved.length+' 份 PDF 已移到回收站';
     notify(errors.length ? (moved.length ? message+' · ' : '')+errors.length+' 份失败，'+errors[0] : message,
-      !undo && to && moved.length ? ()=>perform(()=>changeFiles(moved,null,true)) : null);
+      !copy && !undo && to && moved.length ? ()=>perform(()=>changeFiles(moved,null,true)) : null);
   }
   const targets = files => destinations('',null,p=>files.every(f=>same(f,p)),p=>changeFiles(files,absolute(p)));
   function batch(action,event,files=selection.value) {
@@ -163,25 +164,23 @@ export function useFileOperations(service, library, folders, active, expanded, s
     if (editable.value) items.push(null,{label:'移到回收站',danger:true,icon:'trash',run:e=>batch('trash',e,files)});
     show(event,items);
   }
-  function drag(book,event) {
-    dragged.value=book;
+  function drag(book) {
+    dragged.value=null;
     over.value=null;
-    if (book) {
-      event.dataTransfer.effectAllowed='move';
-      event.dataTransfer.setData('text/plain',book.title);
-    }
+    if (!book || !editable.value) return;
+    const files=selected.value.has(book.path)?selection.value:[book];
+    if (!files.some(f=>f.protected)) dragged.value=files;
   }
   function dragOver(event,path) {
-    if (!dragged.value) return;
-    event.preventDefault();
+    if (!editable.value || !dragged.value || dragged.value.every(f=>same(f,path)) ||
+        folders.value.some(f=>f.path===path && f.protected)) return;
     over.value=path;
+    return copyModifier(event)?'copy':'move';
   }
-  function drop(path) {
-    const book=dragged.value;
+  function drop(path,event) {
+    const action=dragOver(event,path), files=dragged.value;
     drag(null);
-    if (!book) return;
-    const files = selected.value.has(book.path) ? selection.value : [book];
-    if (!files.every(f=>same(f,path))) void perform(()=>changeFiles(files,absolute(path)));
+    if (action) void perform(()=>changeFiles(files,absolute(path),false,action==='copy'));
   }
-  return { editable, popup, draft, notice, busy, over, begin, saveFolder, folderMenu, fileMenu, batch, drag, dragOver, drop, reset };
+  return { notify, editable, popup, draft, notice, busy, over, begin, saveFolder, folderMenu, fileMenu, batch, drag, dragOver, drop, reset };
 }

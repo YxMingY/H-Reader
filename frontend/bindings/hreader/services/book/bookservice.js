@@ -77,6 +77,19 @@ export function ChangePDF(id, path, version, action, target) {
 }
 
 /**
+ * @param {string} id
+ * @param {string} server
+ * @param {$models.ZoteroChange[]} changes
+ * @param {string} undo
+ * @returns {$CancellablePromise<$models.ZoteroResult>}
+ */
+export function ChangeZotero(id, server, changes, undo) {
+    return $Call.ByID(145020066, id, server, changes, undo).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
  * @returns {$CancellablePromise<string>}
  */
 export function ChooseDir() {
@@ -106,6 +119,15 @@ export function CoverCacheSize() {
 }
 
 /**
+ * @param {string} id
+ * @param {$models.BookInfo[]} books
+ * @returns {$CancellablePromise<void>}
+ */
+export function DragPDFs(id, books) {
+    return $Call.ByID(2951202144, id, books);
+}
+
+/**
  * @param {string} token
  * @param {number} page
  * @returns {$CancellablePromise<void>}
@@ -126,7 +148,7 @@ export function FindZoteroLibrary() {
  */
 export function GetLibraryList() {
     return $Call.ByID(2052447046).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType3($result);
     }));
 }
 
@@ -197,7 +219,7 @@ export function OpenInExplorer(path) {
  */
 export function ReadZoteroLibrary(dir) {
     return $Call.ByID(3282742493, dir).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -207,7 +229,7 @@ export function ReadZoteroLibrary(dir) {
  */
 export function ReadingState(bookPath) {
     return $Call.ByID(3901574508, bookPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -266,7 +288,7 @@ export function SaveReadingProgress(bookPath, page) {
  */
 export function SaveReadingState(bookPath, page, revision) {
     return $Call.ByID(3278898577, bookPath, page, revision).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -277,7 +299,7 @@ export function SaveReadingState(bookPath, page, revision) {
  */
 export function ScanBooks(dirPath) {
     return $Call.ByID(1419679738, dirPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType7($result);
     }));
 }
 
@@ -288,7 +310,7 @@ export function ScanBooks(dirPath) {
  */
 export function ScanShelf(dirPath) {
     return $Call.ByID(3896887468, dirPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType8($result);
     }));
 }
 
@@ -298,7 +320,7 @@ export function ScanShelf(dirPath) {
  */
 export function ShelfState(path) {
     return $Call.ByID(3997538788, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -324,9 +346,10 @@ export function TrackReadingPage(token, page) {
 // Private type creation functions
 const $$createType0 = config$0.LibraryEntry.createFrom;
 const $$createType1 = database$0.ReadingSession.createFrom;
-const $$createType2 = $models.LibraryList.createFrom;
-const $$createType3 = $models.ZoteroLibrary.createFrom;
-const $$createType4 = database$0.ReadingState.createFrom;
-const $$createType5 = $models.BookInfo.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.ShelfListing.createFrom;
+const $$createType2 = $models.ZoteroResult.createFrom;
+const $$createType3 = $models.LibraryList.createFrom;
+const $$createType4 = $models.ZoteroLibrary.createFrom;
+const $$createType5 = database$0.ReadingState.createFrom;
+const $$createType6 = $models.BookInfo.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $models.ShelfListing.createFrom;

@@ -24,7 +24,10 @@ export {
     ShelfDirectory,
     ShelfListing,
     VersionedNote,
+    ZoteroChange,
     ZoteroCollection,
     ZoteroLibrary,
-    ZoteroPDF
+    ZoteroPDF,
+    ZoteroResult,
+    ZoteroTarget
 } from "./models.js";

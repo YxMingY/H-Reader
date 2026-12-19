@@ -173,7 +173,10 @@ export function useLibrary(bookService) {
     if (disposed || source !== request || mode !== modeRequest) return;
     const next = zoteroMode.value ? result : result.books;
     if (!zoteroMode.value) directories.value = result.directories;
-    if (next?.localApiSetup && target.value?.pdfs) return;
+    if (next?.localApiSetup && target.value?.pdfs) {
+      if (target.value.server) target.value = { ...target.value, server: '' };
+      return;
+    }
     if (JSON.stringify(next) !== JSON.stringify(target.value)) target.value = next;
     if (zoteroMode.value) zoteroError.value = '';
   }

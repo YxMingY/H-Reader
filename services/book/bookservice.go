@@ -14,14 +14,16 @@ import (
 
 // BookInfo 书籍信息结构
 type BookInfo struct {
-	Version string `json:"version"`
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Path    string `json:"path"`
+	Protected bool   `json:"protected,omitempty"`
+	Version   string `json:"version"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Path      string `json:"path"`
 }
 
 // BookService 书籍服务
 type BookService struct {
+	editor  zoteroEditor
 	cache   shelfCache
 	changes libraryWatcher
 }
@@ -46,9 +48,10 @@ func (a *BookService) ScanBooks(dirPath string) ([]BookInfo, error) {
 }
 
 type ShelfDirectory struct {
-	Path    string `json:"path"`
-	Empty   bool   `json:"empty"`
-	Version string `json:"version"`
+	Protected bool   `json:"protected,omitempty"`
+	Path      string `json:"path"`
+	Empty     bool   `json:"empty"`
+	Version   string `json:"version"`
 }
 
 type ShelfListing struct {
@@ -63,6 +66,8 @@ func (a *BookService) ScanShelf(dirPath string) (ShelfListing, error) {
 		return listing, err
 	}
 	index := map[string]int{}
+	protected := map[string]bool{}
+	_, rootErr := safeFolder(dirPath)
 	err := filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
 		if i, ok := index[filepath.Dir(path)]; ok {
 			listing.Directories[i].Empty = false
@@ -73,18 +78,21 @@ func (a *BookService) ScanShelf(dirPath string) (ShelfListing, error) {
 			}
 			return nil
 		}
+		if info.IsDir() {
+			protected[path] = rootErr != nil || protected[filepath.Dir(path)] || a.HasZoteroLibrary(path)
+		}
 		if info.IsDir() && path != dirPath {
 			rel, err := filepath.Rel(dirPath, path)
 			if err != nil {
 				return err
 			}
 			index[path] = len(listing.Directories)
-			listing.Directories = append(listing.Directories, ShelfDirectory{Path: filepath.ToSlash(rel), Empty: true, Version: fileVersion(info)})
+			listing.Directories = append(listing.Directories, ShelfDirectory{Protected: protected[path], Path: filepath.ToSlash(rel), Empty: true, Version: fileVersion(info)})
 		}
 		if !info.IsDir() && strings.ToLower(filepath.Ext(path)) == ".pdf" {
 			title := strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))
 			listing.Books = append(listing.Books, BookInfo{
-				ID: path, Version: fileVersion(info),
+				Protected: protected[filepath.Dir(path)], ID: path, Version: fileVersion(info),
 				Title: title,
 				Path:  path,
 			})

@@ -1,9 +1,9 @@
 <template>
-  <div ref="panel" class="sheet confirmation" role="alertdialog" aria-label="移到回收站" @keydown.esc="$emit('close')">
+  <div ref="panel" class="sheet confirmation" role="alertdialog" :aria-label="confirm.action || '移到回收站'" @keydown.esc="$emit('close')">
     <div>{{ confirm.label }}</div>
     <footer>
       <button ref="cancel" @click="$emit('close')">取消</button>
-      <button class="danger" @click="$emit('close'); confirm.run()">移到回收站</button>
+      <button class="danger" @click="$emit('close'); confirm.run()">{{ confirm.action || '移到回收站' }}</button>
     </footer>
   </div>
 </template>

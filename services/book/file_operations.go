@@ -57,7 +57,7 @@ func (a *BookService) ChangePDF(id, path, version, action, target string) error 
 	switch action {
 	case "trash":
 		return trashPDF(src)
-	case "move":
+	case "move", "copy":
 		folder, err := safeFolder(target)
 		if err != nil {
 			return err
@@ -81,6 +81,9 @@ func (a *BookService) ChangePDF(id, path, version, action, target string) error 
 	if src == dest {
 		return nil
 	}
+	if action == "copy" {
+		return copyPDF(src, dest, info)
+	}
 	if err = movePDF(src, dest, info); err != nil {
 		return err
 	}
@@ -95,25 +98,9 @@ func (a *BookService) ChangePDF(id, path, version, action, target string) error 
 func movePDF(src, dest string, info os.FileInfo) error {
 	err := os.Link(src, dest)
 	if err != nil && !errors.Is(err, os.ErrExist) {
-		in, e := os.Open(src)
-		if e != nil {
-			return e
+		if err := copyPDF(src, dest, info); err != nil {
+			return err
 		}
-		defer in.Close()
-		out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-		if e != nil {
-			return e
-		}
-		n, e := io.Copy(out, in)
-		if e == nil {
-			e = out.Sync()
-		}
-		closeErr := out.Close()
-		if e != nil || closeErr != nil || n != info.Size() {
-			os.Remove(dest)
-			return errors.New("复制未完成，已保留源文件")
-		}
-		in.Close()
 	} else if err != nil {
 		return errors.New("目标文件已存在，未覆盖")
 	}
@@ -246,6 +233,28 @@ func (a *BookService) ChangeFolder(id, rel, version, action, target string) erro
 	if db, e := a.cache.open(); e == nil {
 		prefix := src + string(filepath.Separator)
 		_, _ = db.Exec("UPDATE OR REPLACE files SET path=? || substr(path,length(?)+1) WHERE substr(path,1,length(?))=?", dest, src, prefix, prefix)
+	}
+	return nil
+}
+
+func copyPDF(src, dest string, info os.FileInfo) error {
+	in, e := os.Open(src)
+	if e != nil {
+		return e
+	}
+	defer in.Close()
+	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if e != nil {
+		return e
+	}
+	n, e := io.Copy(out, in)
+	if e == nil {
+		e = out.Sync()
+	}
+	closeErr := out.Close()
+	if e != nil || closeErr != nil || n != info.Size() {
+		os.Remove(dest)
+		return errors.New("复制未完成，已保留源文件")
 	}
 	return nil
 }

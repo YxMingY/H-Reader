@@ -67,14 +67,14 @@
 
       <div v-else class="library-layout">
         <nav class="folder-nav" aria-label="书架目录" @contextmenu.self="folderMenu($event,activeFolder,true)">
-          <div v-if="editable" class="nav-head">
-            书架目录
-            <button type="button" title="新建文件夹" aria-label="新建文件夹" @click="begin(activeFolder)">
+          <div v-if="editable || canEditZotero" class="nav-head">
+            {{ zoteroMode ? '分类' : '书架目录' }}
+            <button type="button" :title="zoteroMode?'新建分类':'新建文件夹'" :aria-label="zoteroMode?'新建分类':'新建文件夹'" @click="begin(activeFolder)">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
             </button>
           </div>
           <button type="button" @contextmenu="folderMenu($event,'')" :class="{ 'drop-target':over==='' }"
-            @dragover="dragOver($event,'')" @dragleave="over=null" @drop.prevent="drop('')" :aria-current="!activeFolder ? 'true' : undefined"
+            data-shelf-path="" :aria-current="!activeFolder ? 'true' : undefined"
             @click="activeFolder = ''">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M4 4v16M9 4v16M14 4l5 16" />
@@ -84,7 +84,7 @@
           <template v-for="folder in navRows" :key="folder.path">
           <form v-if="folder.input && draft" class="folder-input" @submit.prevent="saveFolder"
             :style="{ paddingInlineStart: 10 + folder.depth * 12 + 'px' }">
-            <input v-folder-focus placeholder="新建文件夹" v-model.trim="draft.name" required :readonly="busy"
+            <input v-folder-focus :placeholder="zoteroMode?'新建分类':'新建文件夹'" v-model.trim="draft.name" required :readonly="busy"
               :aria-label="draft.folder ? '修改文件夹名称' : '新文件夹名称'"
               @keydown.esc.prevent="draft=null" @blur="!busy && (draft=null)">
           </form>
@@ -95,7 +95,7 @@
               @click="toggleFolder(folder.path)">{{ expandedFolders.has(folder.path) ? '▾' : '▸' }}</button>
             <span v-else class="folder-toggle"></span>
             <button type="button" :title="folder.label"
-              @dragover="dragOver($event,folder.path)" :class="{'drop-target':over===folder.path}" @dragleave="over=null" @drop.prevent="drop(folder.path)"
+              :data-shelf-path="folder.path" :class="{'drop-target':over===folder.path}"
               :aria-current="activeFolder === folder.path ? 'true' : undefined"
               @click="activeFolder = folder.path">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -113,6 +113,7 @@
             <label><input v-model="searchAll" type="checkbox"> 搜索全书架</label>
             <button type="button" :aria-pressed="listView" @click="listView = !listView">列表视图</button>
             <button type="button" :aria-pressed="selecting" @click="toggleSelection">{{ selecting ? '取消多选' : '多选' }}</button>
+            <button v-if="selecting && canEditZotero" :disabled="!selected.size || busy" @click="z.batch($event)">整理分类…</button>
             <template v-if="selecting && editable">
               <button :disabled="!selection.length" @click="batch('move',$event)">移动到…</button>
               <button :disabled="!selection.length" @click="batch('trash',$event)">移到回收站…</button>
@@ -125,11 +126,12 @@
             <span v-if="zoteroMode">{{ visibleBooks.length }} 条文献 · {{ attachmentCount }} 份 PDF</span>
             <span v-else>{{ visibleBooks.length }} 份</span>
           </div>
+          <p v-if="zoteroMode && busy" class="location" role="status">正在更新，请留意 Zotero 授权提示…</p>
           <p v-if="zoteroMode && zoteroLibrary?.missing" class="location">
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
           </p>
           <BookGrid v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
-            :library-id="activeLibrary?.id" @changed="changed" :editable="editable" @drag="drag" @menu="openFileMenu" @pin="pin"
+            :library-id="activeLibrary?.id" @changed="changed" :editable="editable || canEditZotero" @drag="drag" @menu="openFileMenu" @pin="pin"
             @toggle="toggleBook" @export="exportBooks([$event.path])" @select="selectBook" />
           <p v-else class="empty-msg">
             {{ searchTerm ? '没有匹配的 PDF' : zoteroMode ? '这里没有可打开的 PDF' : books.length ? '此目录下没有 PDF，可展开查看子目录' : '扫描目录中没有 PDF' }}
@@ -141,6 +143,7 @@
       <div v-if="popup" class="shelf-layer" @pointerdown.self="popup=null" @contextmenu.prevent.self="popup=null"
         @keydown.esc="popup=null" @keydown.tab.prevent="popup=null">
         <ContextMenu v-if="popup.items" :menu="popup" @close="popup=null" />
+        <ZoteroItemPicker v-else-if="popup.targets" :picker="popup" />
         <ConfirmPopover v-else :confirm="popup" @close="popup=null" />
       </div>
       <div v-if="notice && active" class="shelf-notice" role="status">
@@ -180,6 +183,9 @@ import { useLibrary } from './composables';
 import { BookService } from '../../../bindings/hreader/services/book';
 import { BookGrid } from './components';
 import OnboardingGuide from './OnboardingGuide.vue';
+import ZoteroItemPicker from './components/ZoteroItemPicker.vue';
+import { useShelfDrag } from './composables/useShelfDrag.js';
+import { useZoteroOperations } from './composables/useZoteroOperations.js';
 import ContextMenu from './components/ContextMenu.vue';
 import ConfirmPopover from './components/ConfirmPopover.vue';
 import { useFileOperations } from './composables/useFileOperations';
@@ -299,7 +305,7 @@ const zoteroFolders = computed(() => {
       const path = String(collection.id);
       const labels = [...names, collection.name];
       entries.push({
-        path, name: collection.name, label: labels.join(' › '), ancestors,
+        key:collection.key,version:collection.version,path, name: collection.name, label: labels.join(' › '), ancestors,
         hasChildren: children.has(collection.id),
       });
       append(collection.id, [...ancestors, path], labels);
@@ -346,7 +352,7 @@ const visibleBooks = computed(() => libraryBooks.value.filter(({ book, folderIds
     (searchTerm.value && folderByPath.value.get(path)?.ancestors.includes(activeFolder.value))
   );
   return inScope && (filename.toLowerCase().includes(searchTerm.value) ||
-    (zoteroMode.value && [book.title,author,...attachments.map(a => a.filename)].some(s => s?.toLowerCase().includes(searchTerm.value))));
+    (zoteroMode.value && [book.title,author,...attachments.flatMap(a => [a.filename,a.attachmentTitle])].some(s => s?.toLowerCase().includes(searchTerm.value))));
 }));
 
 const attachmentCount = computed(() => visibleBooks.value.reduce((n, item) => n + (item.attachments?.length || 1), 0));
@@ -362,9 +368,15 @@ const props = defineProps({
 
 const { update, refreshError } = useShelfUpdates(BookService, () => props.active, scanDir, zoteroMode,
   () => loading.value || zoteroLoading.value || sourceBusy.value, reconcile);
-const { editable, popup, draft, notice, busy, over, begin, saveFolder, folderMenu, fileMenu, batch, drag, dragOver, drop, reset } =
+const local =
   useFileOperations(BookService, activeLibrary, fileFolders, activeFolder, expandedFolders, selected, selection, update);
 
+const { editable, popup, draft, notice, busy, over, batch, reset } = local;
+const z = useZoteroOperations(BookService,local,activeLibrary,zoteroLibrary,folderByPath,activeFolder,expandedFolders,selected,searchingEverywhere,update);
+const canEditZotero = computed(()=>zoteroMode.value && z.allowed.value);
+const operation = name => (...args) => (zoteroMode.value ? z : local)[name](...args);
+const [begin, saveFolder, folderMenu, fileMenu] = ['begin','saveFolder','folderMenu','fileMenu'].map(operation);
+const drag=useShelfDrag(BookService,activeLibrary,zoteroMode,()=>props.active,selected,books,zoteroLibrary,local,z);
 const navRows = computed(() => {
   const rows = visibleFolders.value;
   const edit = draft.value;
@@ -372,15 +384,15 @@ const navRows = computed(() => {
   const index = edit.folder ? rows.findIndex(row => row.path === edit.folder.path) : edit.parent ? rows.findIndex(r => r.path === edit.parent) + 1 : 0;
   if (index < 0) return rows;
   const result = [...rows];
-  result.splice(index, edit.folder ? 1 : 0, { path:null, input:true, depth:edit.parent ? edit.parent.split('/').length : 0 });
+  result.splice(index, edit.folder ? 1 : 0, { path:null, input:true, depth:edit.parent ? (zoteroMode.value ? (folderByPath.value.get(edit.parent)?.ancestors.length || 0)+1 : edit.parent.split('/').length) : 0 });
   return result;
 });
 const vFolderFocus = { mounted(el) { el.focus(); el.select(); el.scrollIntoView({block:'nearest'}); } };
 function blankMenu(event) {
   if (!event.target.closest('button, input, label, .book-card')) folderMenu(event,activeFolder,true);
 }
-function openFileMenu(event,book,rename) {
-  fileMenu(event,book,rename,selectBook,exportBooks);
+function openFileMenu(event,book,rename,child) {
+  fileMenu(event,book,rename,selectBook,exportBooks,child);
 }
 watch(() => props.active, visible => { if (!visible) reset(); });
 watch([books,zoteroLibrary], () => {
@@ -659,4 +671,12 @@ button.folder-toggle { padding-inline: 4px; }
   color: var(--text-secondary);
   margin-top: 100px;
 }
+</style>
+
+<style>
+.shelf-ghost{position:fixed;top:0;left:0;pointer-events:none;z-index:10000;width:52px;height:68px;background:var(--reader-surface,#fff);color:var(--reader-ink,#333);display:grid;place-items:center;font-size:12px;border-radius:4px;box-shadow:0 3px 12px #0003}
+.shelf-ghost canvas{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.shelf-ghost[data-count]{box-shadow:3px 3px white,4px 4px #0003,7px 7px white,8px 8px 14px #0003}
+.shelf-ghost[data-count]::after,.shelf-ghost.copy::before{position:absolute;top:-7px;right:-7px;content:attr(data-count);padding:3px 6px;border-radius:12px;background:#3466ce;color:white}
+.shelf-ghost.copy::before{content:'+';left:-7px;right:auto;background:#238452}
 </style>

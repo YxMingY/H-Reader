@@ -26,6 +26,7 @@ var (
 const zoteroLocalLibraryURL = "http://127.0.0.1:23119/api/users/0"
 
 type zoteroLocalAPI struct {
+	server string
 	client *http.Client
 }
 
@@ -41,7 +42,8 @@ func newZoteroLocalAPI() zoteroLocalAPI {
 }
 
 type zoteroAPICollection struct {
-	Data struct {
+	Version int64 `json:"version"`
+	Data    struct {
 		Key              string `json:"key"`
 		Name             string `json:"name"`
 		ParentCollection any    `json:"parentCollection"`
@@ -53,7 +55,8 @@ type zoteroAPIItem struct {
 		CreatorSummary string
 		ParsedDate     string
 	} `json:"meta"`
-	Data struct {
+	Version int64 `json:"version"`
+	Data    struct {
 		Key         string          `json:"key"`
 		ItemType    string          `json:"itemType"`
 		ParentItem  any             `json:"parentItem"`
@@ -84,7 +87,7 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 		return ZoteroLibrary{}, err
 	}
 
-	library := ZoteroLibrary{Collections: []ZoteroCollection{}, PDFs: []ZoteroPDF{}}
+	library := ZoteroLibrary{Server: api.server, Collections: []ZoteroCollection{}, PDFs: []ZoteroPDF{}}
 	// Keep IDs stable across requests and distinct from positive SQLite IDs.
 	ids := make(map[string]int64, len(collections))
 	for _, collection := range collections {
@@ -99,7 +102,7 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 		data := collection.Data
 		parentKey, _ := data.ParentCollection.(string) // Zotero uses false for root collections.
 		library.Collections = append(library.Collections, ZoteroCollection{
-			ID: ids[data.Key], ParentID: ids[parentKey], Name: data.Name,
+			Key: data.Key, Version: collection.Version, ID: ids[data.Key], ParentID: ids[parentKey], Name: data.Name,
 		})
 	}
 	slices.SortStableFunc(library.Collections, func(a, b ZoteroCollection) int {
@@ -109,6 +112,10 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 	itemsByKey := make(map[string]zoteroAPIItem, len(items))
 	for _, item := range items {
 		itemsByKey[item.Data.Key] = item
+		d := item.Data
+		if api.server != "" && !zoteroItemDeleted(d.Deleted) && regularItem(d.ItemType) {
+			library.Targets = append(library.Targets, ZoteroTarget{d.Key, d.Title, item.Meta.CreatorSummary, item.Version})
+		}
 	}
 	for _, item := range items {
 		data := item.Data
@@ -139,8 +146,8 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 			title = data.Filename
 		}
 		pdf := ZoteroPDF{
-			Book:  BookInfo{Version: currentVersion(path), ID: path, Path: path, Title: title},
-			Owner: owner.Data.Key, Key: data.Key, Author: owner.Meta.CreatorSummary, Year: yearPattern.FindString(owner.Meta.ParsedDate), Filename: data.Filename, CollectionIDs: []int64{},
+			Book:            BookInfo{Version: currentVersion(path), ID: path, Path: path, Title: title},
+			AttachmentTitle: data.Title, AttachmentVersion: item.Version, OwnerVersion: owner.Version, Owner: owner.Data.Key, Key: data.Key, Author: owner.Meta.CreatorSummary, Year: yearPattern.FindString(owner.Meta.ParsedDate), Filename: data.Filename, CollectionIDs: []int64{},
 		}
 		for _, key := range owner.Data.Collections {
 			if id, ok := ids[key]; ok {
@@ -250,7 +257,14 @@ func (api zoteroLocalAPI) get(ctx context.Context, endpoint string) (*http.Respo
 		return nil, err
 	}
 	request.Header.Set("Zotero-API-Version", "3")
+	if api.server != "" {
+		request.Header.Set("Zotero-Server-ID", api.server)
+	}
 	response, err := api.client.Do(request)
+	if err == nil && api.server != "" && response.Header.Get("Zotero-Server-ID") != api.server {
+		response.Body.Close()
+		return nil, errZoteroChanged
+	}
 	if err != nil {
 		var networkErr *net.OpError
 		if errors.As(err, &networkErr) || errors.Is(err, context.DeadlineExceeded) {

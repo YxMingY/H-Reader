@@ -19,16 +19,21 @@ import (
 var yearPattern = regexp.MustCompile(`[12][0-9]{3}`)
 
 type ZoteroCollection struct {
+	Key      string `json:"key"`
+	Version  int64  `json:"version"`
 	ID       int64  `json:"id"`
 	ParentID int64  `json:"parentId"`
 	Name     string `json:"name"`
 }
 
 type ZoteroPDF struct {
-	Owner  string `json:"owner"`
-	Key    string `json:"key"`
-	Author string `json:"author"`
-	Year   string `json:"year"`
+	AttachmentTitle   string `json:"attachmentTitle"`
+	AttachmentVersion int64  `json:"attachmentVersion"`
+	OwnerVersion      int64  `json:"ownerVersion"`
+	Owner             string `json:"owner"`
+	Key               string `json:"key"`
+	Author            string `json:"author"`
+	Year              string `json:"year"`
 
 	Book          BookInfo `json:"book"`
 	Filename      string   `json:"filename"`
@@ -36,6 +41,8 @@ type ZoteroPDF struct {
 }
 
 type ZoteroLibrary struct {
+	Server        string             `json:"server"`
+	Targets       []ZoteroTarget     `json:"targets"`
 	Collections   []ZoteroCollection `json:"collections"`
 	PDFs          []ZoteroPDF        `json:"pdfs"`
 	Missing       int                `json:"missing"`
@@ -52,7 +59,23 @@ func (a *BookService) HasZoteroLibrary(dir string) bool {
 }
 
 func (a *BookService) ReadZoteroLibrary(dir string) (ZoteroLibrary, error) {
-	return readZoteroLibrary(dir, newZoteroLocalAPI())
+	api := newZoteroLocalAPI()
+	if id := zoteroIdentity(dir); id != "" {
+		api.server = id
+		lib, apiErr := api.readLibrary(dir)
+		if apiErr == nil {
+			return lib, nil
+		}
+		// Keep the instance guard on the locked-database fallback.
+		if lib, err := readZoteroSQLite(dir); err == nil {
+			return lib, nil
+		}
+		if errors.Is(apiErr, errZoteroLocalAPIDisabled) {
+			return ZoteroLibrary{LocalAPISetup: "disabled"}, nil
+		}
+		return ZoteroLibrary{LocalAPISetup: "unavailable"}, nil
+	}
+	return readZoteroLibrary(dir, api)
 }
 
 func readZoteroLibrary(dir string, api zoteroLocalAPI) (ZoteroLibrary, error) {

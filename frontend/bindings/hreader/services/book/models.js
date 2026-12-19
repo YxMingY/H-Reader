@@ -125,6 +125,13 @@ export class BookInfo {
      * @param {Partial<BookInfo>} [$$source = {}] - The source object to create the BookInfo.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["protected"] = undefined;
+        }
         if (!("version" in $$source)) {
             /**
              * @member
@@ -466,6 +473,13 @@ export class ShelfDirectory {
      * @param {Partial<ShelfDirectory>} [$$source = {}] - The source object to create the ShelfDirectory.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["protected"] = undefined;
+        }
         if (!("path" in $$source)) {
             /**
              * @member
@@ -647,12 +661,96 @@ export class VersionedNote {
     }
 }
 
+export class ZoteroChange {
+    /**
+     * Creates a new ZoteroChange instance.
+     * @param {Partial<ZoteroChange>} [$$source = {}] - The source object to create the ZoteroChange.
+     */
+    constructor($$source = {}) {
+        if (!("action" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["action"] = "";
+        }
+        if (!("key" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["key"] = "";
+        }
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["version"] = 0;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("source" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["source"] = "";
+        }
+        if (!("target" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["target"] = "";
+        }
+        if (!("targetVersion" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["targetVersion"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZoteroChange instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ZoteroChange}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZoteroChange(/** @type {Partial<ZoteroChange>} */($$parsedSource));
+    }
+}
+
 export class ZoteroCollection {
     /**
      * Creates a new ZoteroCollection instance.
      * @param {Partial<ZoteroCollection>} [$$source = {}] - The source object to create the ZoteroCollection.
      */
     constructor($$source = {}) {
+        if (!("key" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["key"] = "";
+        }
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["version"] = 0;
+        }
         if (!("id" in $$source)) {
             /**
              * @member
@@ -695,6 +793,20 @@ export class ZoteroLibrary {
      * @param {Partial<ZoteroLibrary>} [$$source = {}] - The source object to create the ZoteroLibrary.
      */
     constructor($$source = {}) {
+        if (!("server" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["server"] = "";
+        }
+        if (!("targets" in $$source)) {
+            /**
+             * @member
+             * @type {ZoteroTarget[]}
+             */
+            this["targets"] = [];
+        }
         if (!("collections" in $$source)) {
             /**
              * @member
@@ -733,14 +845,18 @@ export class ZoteroLibrary {
      * @returns {ZoteroLibrary}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType12;
-        const $$createField1_0 = $$createType14;
+        const $$createField1_0 = $$createType12;
+        const $$createField2_0 = $$createType14;
+        const $$createField3_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("targets" in $$parsedSource) {
+            $$parsedSource["targets"] = $$createField1_0($$parsedSource["targets"]);
+        }
         if ("collections" in $$parsedSource) {
-            $$parsedSource["collections"] = $$createField0_0($$parsedSource["collections"]);
+            $$parsedSource["collections"] = $$createField2_0($$parsedSource["collections"]);
         }
         if ("pdfs" in $$parsedSource) {
-            $$parsedSource["pdfs"] = $$createField1_0($$parsedSource["pdfs"]);
+            $$parsedSource["pdfs"] = $$createField3_0($$parsedSource["pdfs"]);
         }
         return new ZoteroLibrary(/** @type {Partial<ZoteroLibrary>} */($$parsedSource));
     }
@@ -752,6 +868,27 @@ export class ZoteroPDF {
      * @param {Partial<ZoteroPDF>} [$$source = {}] - The source object to create the ZoteroPDF.
      */
     constructor($$source = {}) {
+        if (!("attachmentTitle" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["attachmentTitle"] = "";
+        }
+        if (!("attachmentVersion" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["attachmentVersion"] = 0;
+        }
+        if (!("ownerVersion" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["ownerVersion"] = 0;
+        }
         if (!("owner" in $$source)) {
             /**
              * @member
@@ -811,16 +948,107 @@ export class ZoteroPDF {
      * @returns {ZoteroPDF}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType7;
-        const $$createField6_0 = $$createType15;
+        const $$createField7_0 = $$createType7;
+        const $$createField9_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("book" in $$parsedSource) {
-            $$parsedSource["book"] = $$createField4_0($$parsedSource["book"]);
+            $$parsedSource["book"] = $$createField7_0($$parsedSource["book"]);
         }
         if ("collectionIds" in $$parsedSource) {
-            $$parsedSource["collectionIds"] = $$createField6_0($$parsedSource["collectionIds"]);
+            $$parsedSource["collectionIds"] = $$createField9_0($$parsedSource["collectionIds"]);
         }
         return new ZoteroPDF(/** @type {Partial<ZoteroPDF>} */($$parsedSource));
+    }
+}
+
+export class ZoteroResult {
+    /**
+     * Creates a new ZoteroResult instance.
+     * @param {Partial<ZoteroResult>} [$$source = {}] - The source object to create the ZoteroResult.
+     */
+    constructor($$source = {}) {
+        if (!("done" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["done"] = 0;
+        }
+        if (!("problem" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["problem"] = "";
+        }
+        if (!("undo" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["undo"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZoteroResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ZoteroResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZoteroResult(/** @type {Partial<ZoteroResult>} */($$parsedSource));
+    }
+}
+
+export class ZoteroTarget {
+    /**
+     * Creates a new ZoteroTarget instance.
+     * @param {Partial<ZoteroTarget>} [$$source = {}] - The source object to create the ZoteroTarget.
+     */
+    constructor($$source = {}) {
+        if (!("key" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["key"] = "";
+        }
+        if (!("title" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("author" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["author"] = "";
+        }
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["version"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZoteroTarget instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ZoteroTarget}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZoteroTarget(/** @type {Partial<ZoteroTarget>} */($$parsedSource));
     }
 }
 
@@ -836,8 +1064,10 @@ const $$createType7 = BookInfo.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = ShelfDirectory.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = ZoteroCollection.createFrom;
+const $$createType11 = ZoteroTarget.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = ZoteroPDF.createFrom;
+const $$createType13 = ZoteroCollection.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Array($Create.Any);
+const $$createType15 = ZoteroPDF.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $Create.Array($Create.Any);
