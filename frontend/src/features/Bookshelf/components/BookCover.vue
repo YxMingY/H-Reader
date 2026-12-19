@@ -1,11 +1,12 @@
 <template>
   <div ref="cover" class="book-cover">
-    <img v-if="thumbnail" :src="thumbnail" alt="">
+    <img v-if="thumbnail" :src="thumbnail" alt="" @error="thumbnail = ''">
     <span v-else aria-hidden="true">PDF</span>
   </div>
 </template>
 
 <script>
+import { readCover } from './coverCache.js';
 import * as pdfjs from 'pdfjs-dist';
 import { BookService } from '../../../../bindings/hreader/services/book';
 
@@ -41,7 +42,13 @@ onMounted(() => {
 async function load() {
   const { path, version, cache } = props;
   const key = JSON.stringify([path, version]);
-  const hit = cache.get(key) || await BookService.CachedCover(path, version).catch(() => '');
+  let hit;
+  try {
+    hit = await readCover(cache, key, () => BookService.ShelfCover(path, version));
+  } catch {
+    // A stale file snapshot must not trigger a full PDF read.
+    return;
+  }
   if (!mounted) return;
   function show(image) {
     if (cache.size >= maxPreviews) cache.delete(cache.keys().next().value);
@@ -64,8 +71,8 @@ async function load() {
         const original = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: Math.min(260 / original.width, 280 / original.height) });
         const canvas = window.document.createElement('canvas');
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
+        canvas.width = Math.min(260, Math.ceil(viewport.width));
+        canvas.height = Math.min(280, Math.ceil(viewport.height));
         await page.render({ canvas, viewport }).promise;
         const image = canvas.toDataURL('image/jpeg', 0.82);
         show(image);

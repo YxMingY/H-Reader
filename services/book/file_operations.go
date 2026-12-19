@@ -82,14 +82,14 @@ func (a *BookService) ChangePDF(id, path, version, action, target string) error 
 		return nil
 	}
 	if action == "copy" {
-		return copyPDF(src, dest, info)
+		err = copyPDF(src, dest, info)
+	} else {
+		err = movePDF(src, dest, info)
 	}
-	if err = movePDF(src, dest, info); err != nil {
+	if err != nil {
 		return err
 	}
-	if db, e := a.cache.open(); e == nil {
-		_, _ = db.Exec("UPDATE OR REPLACE files SET path=?,version=? WHERE path=? AND version=?", dest, currentVersion(dest), src, version)
-	}
+	a.cache.transferPDF(src, dest, info, action == "copy")
 	return nil
 }
 
@@ -230,10 +230,7 @@ func (a *BookService) ChangeFolder(id, rel, version, action, target string) erro
 	if err = os.Rename(src, dest); err != nil {
 		return err
 	}
-	if db, e := a.cache.open(); e == nil {
-		prefix := src + string(filepath.Separator)
-		_, _ = db.Exec("UPDATE OR REPLACE files SET path=? || substr(path,length(?)+1) WHERE substr(path,1,length(?))=?", dest, src, prefix, prefix)
-	}
+	a.cache.transferFolder(src, dest)
 	return nil
 }
 

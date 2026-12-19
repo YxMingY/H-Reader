@@ -328,6 +328,17 @@ export function ScanShelf(dirPath) {
 }
 
 /**
+ * ShelfCover returns a bare JPEG base64 string. Only an empty success asks the
+ * caller to use PDF.js. Stale snapshots must never trigger a full PDF transfer.
+ * @param {string} path
+ * @param {string} version
+ * @returns {$CancellablePromise<string>}
+ */
+export function ShelfCover(path, version) {
+    return $Call.ByID(2819448570, path, version);
+}
+
+/**
  * @param {string} path
  * @returns {$CancellablePromise<database$0.ReadingState>}
  */

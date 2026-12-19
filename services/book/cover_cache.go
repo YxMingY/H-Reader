@@ -15,6 +15,7 @@ import (
 // Only bookshelf previews use the stat shortcut. Reader writes and exports
 // always identify PDFs from the actual contents.
 type shelfCache struct {
+	queue  coverQueue
 	mu     sync.Mutex
 	hashMu sync.Mutex
 	db     *sql.DB
@@ -95,12 +96,16 @@ func (a *BookService) shelfHash(path string) (string, error) {
 }
 
 func (a *BookService) CachedCover(path, version string) string {
+	return base64.StdEncoding.EncodeToString(a.cachedJPEG(cachePath(path), version))
+}
+
+func (a *BookService) cachedJPEG(path, version string) []byte {
 	db, err := a.cache.open()
 	var data []byte
-	if err != nil || db.QueryRow("SELECT jpeg FROM files JOIN covers USING(hash) WHERE path=? AND version=?", cachePath(path), version).Scan(&data) != nil {
-		return ""
+	if err != nil || db.QueryRow("SELECT jpeg FROM files JOIN covers USING(hash) WHERE path=? AND version=?", path, version).Scan(&data) != nil {
+		return nil
 	}
-	return base64.StdEncoding.EncodeToString(data)
+	return data
 }
 
 func (a *BookService) StoreCover(path, version, image string) error {
