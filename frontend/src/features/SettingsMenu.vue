@@ -24,6 +24,8 @@
               {{ theme.label }}
             </label>
           </div>
+          <h4>书架封面</h4>
+          <button class="settings-button" type="button" @click="clearCovers">清理封面缓存 · {{ coverSize }}</button>
           <h4>聊天快捷键</h4>
           <label class="settings-label" for="sidebar-send-shortcut">右侧栏发送键</label>
           <select id="sidebar-send-shortcut" v-model="sidebarSendShortcut" class="settings-select">
@@ -231,6 +233,18 @@ const routes = [
   { id: 'inline', label: '原地问' },
 ];
 const importBusy = ref(false);
+import { BookService } from '../../bindings/hreader/services/book';
+const coverSize = ref('读取中');
+watch(() => props.open, open => {
+  if (open) BookService.CoverCacheSize().then(bytes => coverSize.value = (bytes / 1048576).toFixed(1) + ' MB').catch(() => coverSize.value = '无法读取');
+});
+async function clearCovers() {
+  try {
+    await BookService.ClearCoverCache();
+    window.dispatchEvent(new Event('covers-cleared'));
+    coverSize.value = '0 MB';
+  } catch { coverSize.value = '清理失败'; }
+}
 const section = ref('general');
 const includeProviders = ref(true);
 const includePreferences = ref(false);

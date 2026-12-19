@@ -4,6 +4,7 @@ go 1.25
 
 require (
 	github.com/coder/websocket v1.8.14
+	github.com/fsnotify/fsnotify v1.9.0
 	github.com/google/uuid v1.6.0
 	github.com/sashabaranov/go-openai v1.41.2
 	github.com/wailsapp/wails/v3 v3.0.0-alpha.74

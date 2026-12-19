@@ -53,7 +53,7 @@ export function useShelfProgress(props, readState) {
     },
   };
 
-  watch([() => props.active, () => props.coverCache], () => {
+  watch([() => props.active, () => props.coverCache, () => props.books], () => {
     generation++;
     pages.clear();
     void drain();

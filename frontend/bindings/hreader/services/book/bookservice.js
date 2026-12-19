@@ -44,10 +44,50 @@ export function BeginReading(path) {
 }
 
 /**
+ * @param {string} path
+ * @param {string} version
+ * @returns {$CancellablePromise<string>}
+ */
+export function CachedCover(path, version) {
+    return $Call.ByID(616269546, path, version);
+}
+
+/**
+ * @param {string} id
+ * @param {string} rel
+ * @param {string} version
+ * @param {string} action
+ * @param {string} target
+ * @returns {$CancellablePromise<void>}
+ */
+export function ChangeFolder(id, rel, version, action, target) {
+    return $Call.ByID(216400709, id, rel, version, action, target);
+}
+
+/**
+ * @param {string} id
+ * @param {string} path
+ * @param {string} version
+ * @param {string} action
+ * @param {string} target
+ * @returns {$CancellablePromise<void>}
+ */
+export function ChangePDF(id, path, version, action, target) {
+    return $Call.ByID(2619546989, id, path, version, action, target);
+}
+
+/**
  * @returns {$CancellablePromise<string>}
  */
 export function ChooseDir() {
     return $Call.ByID(2269118919);
+}
+
+/**
+ * @returns {$CancellablePromise<void>}
+ */
+export function ClearCoverCache() {
+    return $Call.ByID(4096527473);
 }
 
 /**
@@ -56,6 +96,13 @@ export function ChooseDir() {
  */
 export function CopyScreenshotPNG(dataURL) {
     return $Call.ByID(343420551, dataURL);
+}
+
+/**
+ * @returns {$CancellablePromise<number>}
+ */
+export function CoverCacheSize() {
+    return $Call.ByID(3531584275);
 }
 
 /**
@@ -112,6 +159,16 @@ export function GetReadingProgress(bookPath) {
  */
 export function HasZoteroLibrary(dir) {
     return $Call.ByID(1642590123, dir);
+}
+
+/**
+ * One watcher for the active shelf. The UI also reconciles periodically for
+ * network volumes, missed events and platforms with low descriptor limits.
+ * @param {string} root
+ * @returns {$CancellablePromise<number>}
+ */
+export function LibraryRevision(root) {
+    return $Call.ByID(3919450773, root);
 }
 
 /**
@@ -225,6 +282,37 @@ export function ScanBooks(dirPath) {
 }
 
 /**
+ * Record directories during the existing PDF walk, including empty ones.
+ * @param {string} dirPath
+ * @returns {$CancellablePromise<$models.ShelfListing>}
+ */
+export function ScanShelf(dirPath) {
+    return $Call.ByID(3896887468, dirPath).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType7($result);
+    }));
+}
+
+/**
+ * @param {string} path
+ * @returns {$CancellablePromise<database$0.ReadingState>}
+ */
+export function ShelfState(path) {
+    return $Call.ByID(3997538788, path).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType4($result);
+    }));
+}
+
+/**
+ * @param {string} path
+ * @param {string} version
+ * @param {string} image
+ * @returns {$CancellablePromise<void>}
+ */
+export function StoreCover(path, version, image) {
+    return $Call.ByID(3650078717, path, version, image);
+}
+
+/**
  * @param {string} token
  * @param {number} page
  * @returns {$CancellablePromise<void>}
@@ -241,3 +329,4 @@ const $$createType3 = $models.ZoteroLibrary.createFrom;
 const $$createType4 = database$0.ReadingState.createFrom;
 const $$createType5 = $models.BookInfo.createFrom;
 const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.ShelfListing.createFrom;

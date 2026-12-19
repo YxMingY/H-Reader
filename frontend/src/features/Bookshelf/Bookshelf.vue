@@ -1,5 +1,6 @@
 <template>
   <div class="library-view">
+    <p v-if="refreshError" class="source-error" role="alert">{{ refreshError }}</p>
     <p v-if="sourceError" class="source-error" role="alert">{{ sourceError }}</p>
     <div v-if="!initialized" class="loading-state" role="status">正在加载书架…</div>
     <!-- 首次启动引导界面 -->
@@ -65,21 +66,36 @@
       <p v-else-if="zoteroMode && zoteroError" class="empty-msg" role="alert">{{ zoteroError }}</p>
 
       <div v-else class="library-layout">
-        <nav class="folder-nav" aria-label="书架目录">
-          <button type="button" :aria-current="!activeFolder ? 'true' : undefined"
+        <nav class="folder-nav" aria-label="书架目录" @contextmenu.self="folderMenu($event,activeFolder,true)">
+          <div v-if="editable" class="nav-head">
+            书架目录
+            <button type="button" title="新建文件夹" aria-label="新建文件夹" @click="begin(activeFolder)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+            </button>
+          </div>
+          <button type="button" @contextmenu="folderMenu($event,'')" :class="{ 'drop-target':over==='' }"
+            @dragover="dragOver($event,'')" @dragleave="over=null" @drop.prevent="drop('')" :aria-current="!activeFolder ? 'true' : undefined"
             @click="activeFolder = ''">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M4 4v16M9 4v16M14 4l5 16" />
             </svg>
-            全部 PDF
+            {{ allLabel }}
           </button>
-          <div v-for="folder in visibleFolders" :key="folder.path" class="folder-row"
+          <template v-for="folder in navRows" :key="folder.path">
+          <form v-if="folder.input && draft" class="folder-input" @submit.prevent="saveFolder"
+            :style="{ paddingInlineStart: 10 + folder.depth * 12 + 'px' }">
+            <input v-folder-focus placeholder="新建文件夹" v-model.trim="draft.name" required :readonly="busy"
+              :aria-label="draft.folder ? '修改文件夹名称' : '新文件夹名称'"
+              @keydown.esc.prevent="draft=null" @blur="!busy && (draft=null)">
+          </form>
+          <div v-else class="folder-row" @contextmenu="folderMenu($event,folder.path)"
             :style="{ paddingInlineStart: (folder.ancestors.length) * 12 + 'px' }">
             <button v-if="folder.hasChildren" type="button" class="folder-toggle"
               :aria-expanded="expandedFolders.has(folder.path)" :aria-label="folder.name + '的子目录'"
               @click="toggleFolder(folder.path)">{{ expandedFolders.has(folder.path) ? '▾' : '▸' }}</button>
             <span v-else class="folder-toggle"></span>
             <button type="button" :title="folder.label"
+              @dragover="dragOver($event,folder.path)" :class="{'drop-target':over===folder.path}" @dragleave="over=null" @drop.prevent="drop(folder.path)"
               :aria-current="activeFolder === folder.path ? 'true' : undefined"
               @click="activeFolder = folder.path">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -88,25 +104,32 @@
               <span>{{ folder.name }}</span>
             </button>
           </div>
+          </template>
         </nav>
 
-        <section class="library-results" aria-label="书架结果">
+        <section class="library-results" aria-label="书架结果" @contextmenu="blankMenu">
           <div class="library-tools">
             <input v-model="query" type="search" :aria-label="searchLabel" :placeholder="searchLabel">
             <label><input v-model="searchAll" type="checkbox"> 搜索全书架</label>
             <button type="button" :aria-pressed="listView" @click="listView = !listView">列表视图</button>
             <button type="button" :aria-pressed="selecting" @click="toggleSelection">{{ selecting ? '取消多选' : '多选' }}</button>
+            <template v-if="selecting && editable">
+              <button :disabled="!selection.length" @click="batch('move',$event)">移动到…</button>
+              <button :disabled="!selection.length" @click="batch('trash',$event)">移到回收站…</button>
+            </template>
             <button v-if="selecting" type="button" :disabled="exporting || !selected.size" @click="exportBooks([...selected])">导出阅读数据（{{ selected.size }}）</button>
           </div>
-          <p v-if="selecting" class="location">仅导出所选书籍的阅读数据和聊天图片，不含 PDF、供应商和 API Key。</p>
+          <p v-if="selecting" class="location"><template v-if="editable">可批量管理所选文件。</template>导出只包含阅读记录和聊天图片。</p>
           <div class="shelf-heading" aria-live="polite">
-            <h2>{{ searchingEverywhere ? '全部 PDF' : activeFolderLabel }}</h2>
-            <span>{{ visibleBooks.length }} 份</span>
+            <h2>{{ searchingEverywhere ? allLabel : activeFolderLabel }}</h2>
+            <span v-if="zoteroMode">{{ visibleBooks.length }} 条文献 · {{ attachmentCount }} 份 PDF</span>
+            <span v-else>{{ visibleBooks.length }} 份</span>
           </div>
           <p v-if="zoteroMode && zoteroLibrary?.missing" class="location">
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
           </p>
           <BookGrid v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
+            :library-id="activeLibrary?.id" @changed="changed" :editable="editable" @drag="drag" @menu="openFileMenu" @pin="pin"
             @toggle="toggleBook" @export="exportBooks([$event.path])" @select="selectBook" />
           <p v-else class="empty-msg">
             {{ searchTerm ? '没有匹配的 PDF' : zoteroMode ? '这里没有可打开的 PDF' : books.length ? '此目录下没有 PDF，可展开查看子目录' : '扫描目录中没有 PDF' }}
@@ -114,6 +137,17 @@
         </section>
       </div>
     </template>
+    <Teleport to="body">
+      <div v-if="popup" class="shelf-layer" @pointerdown.self="popup=null" @contextmenu.prevent.self="popup=null"
+        @keydown.esc="popup=null" @keydown.tab.prevent="popup=null">
+        <ContextMenu v-if="popup.items" :menu="popup" @close="popup=null" />
+        <ConfirmPopover v-else :confirm="popup" @close="popup=null" />
+      </div>
+      <div v-if="notice && active" class="shelf-notice" role="status">
+        {{ notice.message }}
+        <button v-if="notice.undo" @click="notice.undo">撤销</button>
+      </div>
+    </Teleport>
     <LibrarySources
       :open="managerOpen || Boolean(onboardingZotero)"
       :discovered-path="onboardingZotero"
@@ -140,17 +174,22 @@
  * - 显示图书卡片
  * - 双击打开图书
  */
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
 import { exporting, exportData } from '../DataManagement/export.js';
 import { useLibrary } from './composables';
 import { BookService } from '../../../bindings/hreader/services/book';
 import { BookGrid } from './components';
 import OnboardingGuide from './OnboardingGuide.vue';
+import ContextMenu from './components/ContextMenu.vue';
+import ConfirmPopover from './components/ConfirmPopover.vue';
+import { useFileOperations } from './composables/useFileOperations';
+import { groupPDFs } from './composables/zoteroGroups';
+import { useShelfUpdates } from './composables/useShelfUpdates';
 import LibrarySources from './components/LibrarySources.vue';
 
 // 使用图书库管理 composable
 const {
-  books, loading, scanDir, showOnboarding, chooseDir, loadLibrary, hasZotero, zoteroMode, zoteroLibrary,
+  reconcile, books, directories, loading, scanDir, showOnboarding, chooseDir, loadLibrary, hasZotero, zoteroMode, zoteroLibrary,
   zoteroLoading, zoteroError, setZoteroMode, refreshZotero,
   initialized, libraries, activeLibrary, onboardingZotero, sourceBusy, sourceError,
   chooseFolder, openLibrary, removeLibrary, answerZoteroOffer,
@@ -179,9 +218,28 @@ async function openSavedLibrary(entry) {
 }
 
 const previewCache = shallowRef(new Map());
-watch([books, zoteroLibrary], () => {
-  previewCache.value = new Map();
+const clearMemory = () => previewCache.value.clear();
+onMounted(() => window.addEventListener('covers-cleared',clearMemory));
+onBeforeUnmount(() => window.removeEventListener('covers-cleared',clearMemory));
+const preferences = ref({});
+const preferenceKey = computed(() => 'attachments/' + activeLibrary.value?.id);
+watch(preferenceKey, key => {
+  try { preferences.value = JSON.parse(localStorage.getItem(key) || '{}'); }
+  catch { preferences.value = {}; }
 });
+function remember(item, field, key) {
+  preferences.value[item.owner] = { ...preferences.value[item.owner], [field]:key };
+  try { localStorage.setItem(preferenceKey.value, JSON.stringify(preferences.value)); } catch {}
+}
+function pin(item) {
+  remember(item, 'pinned', preferences.value[item.owner]?.pinned === item.key ? null : item.key);
+}
+const selection = computed(() => books.value.filter(b => selected.value.has(b.path)));
+function changed() {
+  selected.value.clear();
+  void update();
+}
+
 
 const activeFolder = ref('');
 const expandedFolders = ref(new Set());
@@ -191,7 +249,7 @@ const listView = ref(false);
 const searchTerm = computed(() => query.value.trim().toLowerCase());
 const searchingEverywhere = computed(() => Boolean(searchTerm.value && searchAll.value));
 
-const searchLabel = computed(() => zoteroMode.value ? '搜索 Zotero 标题或文件名' : '搜索 PDF 文件名');
+const searchLabel = computed(() => zoteroMode.value ? '搜索标题、作者或附件' : '搜索 PDF 文件名');
 
 watch([scanDir, zoteroMode], () => {
   if (selecting.value) toggleSelection();
@@ -216,12 +274,13 @@ const fileBooks = computed(() => {
 
 const fileFolders = computed(() => {
   const entries = new Map();
-  for (const { parts } of fileBooks.value) {
-    parts.forEach((name, index) => {
-      const ancestors = parts.slice(0, index).map((_, depth) => parts.slice(0, depth + 1).join('/'));
-      const path = parts.slice(0, index + 1).join('/');
-      entries.set(path, { name, path, label: path, ancestors, hasChildren: index < parts.length - 1 || entries.get(path)?.hasChildren });
-    });
+  for (const dir of directories.value) {
+    const parts = dir.path.split('/');
+    const name = parts.pop();
+    const parent = entries.get(parts.join('/'));
+    if (parent) parent.hasChildren = true;
+    const ancestors = parent ? [...parent.ancestors, parent.path] : [];
+    entries.set(dir.path, { ...dir, name, label: dir.path, ancestors, hasChildren: false });
   }
   return [...entries.values()];
 });
@@ -252,7 +311,8 @@ const zoteroFolders = computed(() => {
 
 const folders = computed(() => zoteroMode.value ? zoteroFolders.value : fileFolders.value);
 const folderByPath = computed(() => new Map(folders.value.map(folder => [folder.path, folder])));
-const activeFolderLabel = computed(() => folderByPath.value.get(activeFolder.value)?.label || '全部 PDF');
+const allLabel = computed(() => zoteroMode.value ? '全部文献' : '全部 PDF');
+const activeFolderLabel = computed(() => folderByPath.value.get(activeFolder.value)?.label || allLabel.value);
 watch(folders, () => {
   if (!folderByPath.value.has(activeFolder.value)) activeFolder.value = '';
 });
@@ -271,22 +331,25 @@ const libraryBooks = computed(() => {
   if (!zoteroMode.value) {
     return fileBooks.value.map(entry => ({ ...entry, folderIds: [entry.folder] }));
   }
-  return (zoteroLibrary.value?.pdfs || []).map(({ book, filename, collectionIds }) => {
+  return groupPDFs(zoteroLibrary.value?.pdfs || [], preferences.value).map(item => {
+    const { collectionIds } = item;
     const folderIds = collectionIds.map(String).filter(path => folderByPath.value.has(path));
     if (!folderIds.length) folderIds.push(unfiled);
     const labels = folderIds.map(path => folderByPath.value.get(path).label);
-    return { book, filename, folderIds, folder: labels.join(' · ') };
+    return { ...item, folderIds, folder: labels.join(' · ') };
   });
 });
 
-const visibleBooks = computed(() => libraryBooks.value.filter(({ book, folderIds, filename }) => {
+const visibleBooks = computed(() => libraryBooks.value.filter(({ book, folderIds, filename, attachments, author }) => {
   const inScope = !activeFolder.value || searchingEverywhere.value || folderIds.some(path =>
     path === activeFolder.value ||
     (searchTerm.value && folderByPath.value.get(path)?.ancestors.includes(activeFolder.value))
   );
   return inScope && (filename.toLowerCase().includes(searchTerm.value) ||
-    (zoteroMode.value && book.title.toLowerCase().includes(searchTerm.value)));
+    (zoteroMode.value && [book.title,author,...attachments.map(a => a.filename)].some(s => s?.toLowerCase().includes(searchTerm.value))));
 }));
+
+const attachmentCount = computed(() => visibleBooks.value.reduce((n, item) => n + (item.attachments?.length || 1), 0));
 
 const props = defineProps({
   active: { type: Boolean, default: true },
@@ -297,6 +360,33 @@ const props = defineProps({
   }
 });
 
+const { update, refreshError } = useShelfUpdates(BookService, () => props.active, scanDir, zoteroMode,
+  () => loading.value || zoteroLoading.value || sourceBusy.value, reconcile);
+const { editable, popup, draft, notice, busy, over, begin, saveFolder, folderMenu, fileMenu, batch, drag, dragOver, drop, reset } =
+  useFileOperations(BookService, activeLibrary, fileFolders, activeFolder, expandedFolders, selected, selection, update);
+
+const navRows = computed(() => {
+  const rows = visibleFolders.value;
+  const edit = draft.value;
+  if (!edit) return rows;
+  const index = edit.folder ? rows.findIndex(row => row.path === edit.folder.path) : edit.parent ? rows.findIndex(r => r.path === edit.parent) + 1 : 0;
+  if (index < 0) return rows;
+  const result = [...rows];
+  result.splice(index, edit.folder ? 1 : 0, { path:null, input:true, depth:edit.parent ? edit.parent.split('/').length : 0 });
+  return result;
+});
+const vFolderFocus = { mounted(el) { el.focus(); el.select(); el.scrollIntoView({block:'nearest'}); } };
+function blankMenu(event) {
+  if (!event.target.closest('button, input, label, .book-card')) folderMenu(event,activeFolder,true);
+}
+function openFileMenu(event,book,rename) {
+  fileMenu(event,book,rename,selectBook,exportBooks);
+}
+watch(() => props.active, visible => { if (!visible) reset(); });
+watch([books,zoteroLibrary], () => {
+  const available = new Set(zoteroMode.value ? zoteroLibrary.value?.pdfs?.map(p => p.book.path) : books.value.map(b => b.path));
+  for (const path of selected.value) if (!available.has(path)) selected.value.delete(path);
+});
 const emit = defineEmits(['select', 'settings-opened']);
 
 /**
@@ -318,6 +408,10 @@ const openSettings = () => {
  * @param {Object} book - 选中的图书记录
  */
 const selectBook = (book) => {
+  if (zoteroMode.value) {
+    const item = zoteroLibrary.value.pdfs.find(a => a.book.path === book.path);
+    if (item) remember(item,'recent',item.key);
+  }
   emit('select', book);
 };
 
@@ -329,6 +423,23 @@ defineExpose({
 </script>
 
 <style scoped>
+.shelf-layer { position:fixed; inset:0; z-index:5000; }
+.shelf-layer :deep(.sheet), .shelf-notice {
+  position:fixed; box-sizing:border-box; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px);
+  background:var(--reader-surface); border:1px solid var(--reader-line); border-radius:10px;
+  color:var(--reader-ink); font:400 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  box-shadow:var(--reader-popover-shadow); animation:shelf-fade .12s ease-out;
+}
+@keyframes shelf-fade { from { opacity:0 } }
+.shelf-notice { z-index:4900; bottom:24px; left:50%; transform:translateX(-50%); padding:9px 14px; overflow-wrap:anywhere; }
+.shelf-notice button { border:0; background:none; color:var(--reader-accent); cursor:pointer; margin-left:8px; font:inherit; }
+.nav-head { display:flex; justify-content:space-between; align-items:center; color:var(--text-secondary); font-size:12px; padding:0 3px 5px 9px; }
+.folder-nav .nav-head button:not(.folder-toggle) { width:auto; min-width:0; padding:5px; color:var(--reader-accent); }
+.folder-input { margin:4px 0; }
+.folder-input input { box-sizing:border-box; padding:6px; width:100%; color:var(--reader-ink); background:var(--reader-surface); border:1px solid var(--reader-accent); border-radius:6px; outline:none; font-size:13px; }
+.folder-nav button.drop-target { background:var(--reader-tint); outline:1px solid var(--reader-accent); }
+.folder-nav button > * { pointer-events:none; }
+
 /* --- 书架样式 --- */
 .library-view { 
   height: 100%; 

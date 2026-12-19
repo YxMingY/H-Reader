@@ -10,7 +10,8 @@ import * as pdfjs from 'pdfjs-dist';
 import { BookService } from '../../../../bindings/hreader/services/book';
 
 // Limit concurrent full-file reads and keep only a bounded set of previews.
-let previewQueue = Promise.resolve();
+const queues = [Promise.resolve(), Promise.resolve()];
+let nextQueue = 0;
 const maxPreviews = 200;
 </script>
 
@@ -18,6 +19,7 @@ const maxPreviews = 200;
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
 const props = defineProps({
+  version: String,
   path: { type: String, required: true },
   cache: { type: Map, required: true },
 });
@@ -31,15 +33,25 @@ onMounted(() => {
   observer = new IntersectionObserver(entries => {
     if (!entries.some(entry => entry.isIntersecting)) return;
     observer.disconnect();
-    previewQueue = previewQueue.then(async () => {
+    void load();
+  }, { rootMargin: '160px' });
+  observer.observe(cover.value);
+});
+
+async function load() {
+  const { path, version, cache } = props;
+  const key = JSON.stringify([path, version]);
+  const hit = cache.get(key) || await BookService.CachedCover(path, version).catch(() => '');
+  if (!mounted) return;
+  function show(image) {
+    if (cache.size >= maxPreviews) cache.delete(cache.keys().next().value);
+    cache.set(key, image);
+    if (mounted) thumbnail.value = image;
+  }
+  if (hit) return show(hit);
+  const slot = nextQueue++ % queues.length;
+  queues[slot] = queues[slot].then(async () => {
       if (!mounted) return;
-
-      const { path, cache } = props;
-      if (cache.has(path)) {
-        thumbnail.value = cache.get(path);
-        return;
-      }
-
       let task;
       try {
         const encoded = await BookService.LoadPDF(path);
@@ -56,18 +68,15 @@ onMounted(() => {
         canvas.height = Math.ceil(viewport.height);
         await page.render({ canvas, viewport }).promise;
         const image = canvas.toDataURL('image/jpeg', 0.82);
-        if (cache.size >= maxPreviews) cache.delete(cache.keys().next().value);
-        cache.set(path, image);
-        if (mounted) thumbnail.value = image;
+        show(image);
+        await BookService.StoreCover(path, version, image.split(',')[1]);
       } catch {
         // The file card remains usable when the first page cannot be rendered.
       } finally {
         await task?.destroy().catch(() => {});
       }
-    });
-  }, { rootMargin: '160px' });
-  observer.observe(cover.value);
-});
+  });
+}
 
 onBeforeUnmount(() => {
   mounted = false;

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"hreader/services/database"
@@ -13,13 +14,17 @@ import (
 
 // BookInfo 书籍信息结构
 type BookInfo struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Path  string `json:"path"`
+	Version string `json:"version"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Path    string `json:"path"`
 }
 
 // BookService 书籍服务
-type BookService struct{}
+type BookService struct {
+	cache   shelfCache
+	changes libraryWatcher
+}
 
 func (a *BookService) ChooseDir() (string, error) {
 	path, err := application.Get().Dialog.OpenFile().
@@ -36,21 +41,50 @@ func (a *BookService) ChooseDir() (string, error) {
 
 // ScanBooks: 扫描文件夹
 func (a *BookService) ScanBooks(dirPath string) ([]BookInfo, error) {
+	s, err := a.ScanShelf(dirPath)
+	return s.Books, err
+}
+
+type ShelfDirectory struct {
+	Path    string `json:"path"`
+	Empty   bool   `json:"empty"`
+	Version string `json:"version"`
+}
+
+type ShelfListing struct {
+	Books       []BookInfo       `json:"books"`
+	Directories []ShelfDirectory `json:"directories"`
+}
+
+// Record directories during the existing PDF walk, including empty ones.
+func (a *BookService) ScanShelf(dirPath string) (ShelfListing, error) {
+	listing := ShelfListing{Books: []BookInfo{}, Directories: []ShelfDirectory{}}
 	if err := checkLibraryFolder(dirPath); err != nil {
-		return nil, err
+		return listing, err
 	}
-	books := []BookInfo{}
+	index := map[string]int{}
 	err := filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
+		if i, ok := index[filepath.Dir(path)]; ok {
+			listing.Directories[i].Empty = false
+		}
 		if err != nil {
 			if path == dirPath {
 				return err
 			}
 			return nil
 		}
+		if info.IsDir() && path != dirPath {
+			rel, err := filepath.Rel(dirPath, path)
+			if err != nil {
+				return err
+			}
+			index[path] = len(listing.Directories)
+			listing.Directories = append(listing.Directories, ShelfDirectory{Path: filepath.ToSlash(rel), Empty: true, Version: fileVersion(info)})
+		}
 		if !info.IsDir() && strings.ToLower(filepath.Ext(path)) == ".pdf" {
 			title := strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))
-			books = append(books, BookInfo{
-				ID:    path,
+			listing.Books = append(listing.Books, BookInfo{
+				ID: path, Version: fileVersion(info),
 				Title: title,
 				Path:  path,
 			})
@@ -58,7 +92,7 @@ func (a *BookService) ScanBooks(dirPath string) ([]BookInfo, error) {
 		return nil
 	})
 
-	return books, err
+	return listing, err
 }
 
 // LoadPDF: 读取文件内容返回给前端
@@ -68,8 +102,16 @@ func (a *BookService) LoadPDF(path string) ([]byte, error) {
 
 // OpenInExplorer: 在资源管理器中打开文件所在目录
 func (a *BookService) OpenInExplorer(path string) {
-	cmd := exec.Command("explorer.exe", "/select,", path) // Windows 专用
-	cmd.Start()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", "-R", path)
+	case "windows":
+		cmd = exec.Command("explorer.exe", "/select,", path)
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(path))
+	}
+	_ = cmd.Run()
 }
 
 // SaveReadingProgress: 保存阅读进度（对外 API）

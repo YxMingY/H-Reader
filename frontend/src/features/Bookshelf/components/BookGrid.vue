@@ -1,7 +1,9 @@
 <template>
   <div class="book-grid" :class="{ 'list-view': listView }">
-    <div v-for="{ book, folder, filename } in books" :key="book.path" v-progress="book.path" class="book-card"
-      role="button" tabindex="0" :aria-label="folder ? folder + '/' + filename : filename"
+    <div v-for="{ book, folder, filename, owner, attachments, author, year, pinned } in books" :key="JSON.stringify([book.path,book.version])" :draggable="editable"
+      @dragstart="$emit('drag', book, $event)" @dragend="$emit('drag', null)"
+      @keydown.f2.prevent="editable && startName(book)" v-progress="book.path" class="book-card"
+       :role="attachments?.length > 1 ? 'group' : 'button'" tabindex="0" :aria-label="folder ? folder + '/' + filename : filename"
       :aria-pressed="selected?.has(book.path)"
       @click="selected && $emit('toggle', book)"
       @contextmenu.prevent="openMenu($event, book)"
@@ -9,10 +11,28 @@
       @keydown.enter.prevent="$emit(selected ? 'toggle' : 'select', book)"
       @keydown.space.prevent="$emit(selected ? 'toggle' : 'select', book)">
       <input v-if="selected" class="selection" type="checkbox" tabindex="-1" aria-hidden="true" :checked="selected.has(book.path)">
-      <BookCover v-if="!listView" :path="book.path" :cache="coverCache" />
+      <BookCover v-if="!listView" :path="book.path" :version="book.version" :cache="coverCache" />
       <div class="book-meta">
-        <div class="title" :title="filename">{{ listView && !showItemTitle ? filename : book.title }}</div>
+        <form v-if="rename?.path === book.path" class="rename" @submit.prevent="submitName"
+          @click.stop @dblclick.stop @contextmenu.stop @keydown.stop @keydown.esc.prevent="cancelName">
+          <input v-focus-name required v-model.trim="rename.name" aria-label="新文件名" :readonly="rename.busy" @blur="cancelName">
+          <small v-if="rename.error" role="alert">{{ rename.error }}</small>
+        </form>
+        <div v-else class="title" :title="filename">{{ listView && !showItemTitle ? filename : book.title }}</div>
         <div v-if="listView && showItemTitle && book.title !== filename" class="book-folder">{{ filename }}</div>
+        <div v-if="author || year" class="book-folder">{{ [author,year].filter(Boolean).join(' · ') }}</div>
+        <button v-if="attachments?.length > 1" class="attachments" :aria-expanded="expanded.has(owner)" @click.stop="toggle(owner)" @dblclick.stop @keydown.stop>
+          {{ expanded.has(owner) ? '▾' : '▸' }} {{ attachments.length }} 份 PDF
+        </button>
+        <div v-if="attachments?.length > 1 && expanded.has(owner)" class="children" @click.stop @dblclick.stop @keydown.stop>
+          <div v-for="item in attachments" :key="item.key + item.book.version" v-progress="item.book.path" @contextmenu.prevent.stop="openMenu($event,item.book)">
+            <button :title="item.filename" @click="$emit(selected ? 'toggle' : 'select', item.book)">
+              {{ selected?.has(item.book.path) ? '✓ ' : '' }}{{ item.filename }}
+              <small v-if="pages.get(item.book.path) != null">{{ pages.get(item.book.path) ? '第 '+pages.get(item.book.path)+' 页' : '未读' }}</small>
+            </button>
+            <button :aria-label="(item.key === pinned ? '取消默认 ' : '设为默认 ') + item.filename" :title="item.key === pinned ? '取消默认' : '设为默认 PDF'" @click="$emit('pin',item)">{{ item.key === pinned ? '★' : '☆' }}</button>
+          </div>
+        </div>
         <div class="book-details">
           <span class="book-folder" :title="folder">{{ folder || '扫描根目录' }}</span>
           <span v-if="pages.get(book.path) != null" class="progress">
@@ -22,27 +42,25 @@
       </div>
     </div>
   </div>
-  <Teleport to="body">
-    <div v-if="menu" class="menu-layer" @click="menu = null" @contextmenu.prevent="menu = null" @keydown.esc="menu = null">
-      <button ref="menuButton" type="button" :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
-        @click="$emit('export', menu.book)">导出阅读数据</button>
-    </div>
-  </Teleport>
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue';
+import { ref } from 'vue';
 import { BookService } from '../../../../bindings/hreader/services/book';
 import { useShelfProgress } from '../composables/useShelfProgress.js';
 import BookCover from './BookCover.vue';
 
-const menu = ref(null);
-const menuButton = ref(null);
+const expanded = ref(new Set());
+function toggle(path) {
+  if (expanded.value.has(path)) expanded.value.delete(path);
+  else expanded.value.add(path);
+}
 function openMenu(event, book) {
-  menu.value = { book, x: Math.min(event.clientX, window.innerWidth - 170), y: Math.min(event.clientY, window.innerHeight - 52) };
-  nextTick(() => menuButton.value?.focus());
+  emit('menu', event, book, startName);
 }
 const props = defineProps({
+  editable: Boolean,
+  libraryId: String,
   active: { type: Boolean, default: true },
   selected: { type: Set, default: null },
   books: { type: Array, required: true },
@@ -51,24 +69,48 @@ const props = defineProps({
   listView: { type: Boolean, default: false },
 });
 
-const { pages, vProgress } = useShelfProgress(props, BookService.ReadingState);
+const { pages, vProgress } = useShelfProgress(props, BookService.ShelfState);
 
-defineEmits(['select', 'toggle', 'export']);
+const rename = ref(null);
+const vFocusName = { mounted(el) { el.focus(); el.select(); } };
+function startName(book) {
+  if (!rename.value?.busy) rename.value = { ...book, name: book.title, busy: false };
+}
+function cancelName() {
+  if (!rename.value?.busy) rename.value = null;
+}
+async function submitName() {
+  const item = rename.value;
+  if (item.busy) return;
+  item.busy = true;
+  try {
+    await BookService.ChangePDF(props.libraryId, item.path, item.version, 'rename', item.name);
+    rename.value = null;
+    emit('changed');
+  } catch (error) {
+    item.error = String(error);
+    item.busy = false;
+  }
+}
+const emit = defineEmits(['changed','menu','pin','drag','select', 'toggle', 'export']);
 </script>
 
 <style scoped>
+.rename { display:flex; flex-wrap:wrap; gap:5px; }
+.rename input { flex:1 0 100%; min-width:0; width:100%; box-sizing:border-box; }
+.rename input { padding:5px; border:1px solid var(--reader-line); border-radius:6px; background:var(--reader-surface); color:var(--reader-ink); }
+.rename input:focus { outline:1px solid var(--reader-accent); }
+.rename small { color:#bf5043; overflow-wrap:anywhere; }
 .book-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(155px, 100%), 1fr));
   gap: 22px 16px;
 }
 
-.menu-layer { position: fixed; inset: 0; z-index: 5000; }
-.menu-layer button {
-  position: absolute; padding: 12px 24px; background: var(--reader-surface); color: var(--reader-ink);
-  cursor: pointer; border: 1px solid var(--reader-line); border-radius: 8px; box-shadow: 0 3px 16px #20304720;
-}
-.menu-layer button:hover { background: var(--reader-tint); }
+
+.children > div{display:flex;align-items:center;border-top:1px solid var(--reader-line)}
+.children button,.attachments{font:inherit;font-size:13px;color:var(--reader-accent);cursor:pointer;background:transparent;border:0;padding:6px 2px;text-align:left;overflow-wrap:anywhere}
+.children button:first-child{flex:1}
 .selection {
   position: absolute;
   top: 8px;

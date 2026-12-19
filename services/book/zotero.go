@@ -8,12 +8,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
+
+var yearPattern = regexp.MustCompile(`[12][0-9]{3}`)
 
 type ZoteroCollection struct {
 	ID       int64  `json:"id"`
@@ -22,6 +25,11 @@ type ZoteroCollection struct {
 }
 
 type ZoteroPDF struct {
+	Owner  string `json:"owner"`
+	Key    string `json:"key"`
+	Author string `json:"author"`
+	Year   string `json:"year"`
+
 	Book          BookInfo `json:"book"`
 	Filename      string   `json:"filename"`
 	CollectionIDs []int64  `json:"collectionIds"`
@@ -128,10 +136,11 @@ func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection,
 
 func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, int, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT i.itemID, i.key, a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
+		SELECT i.itemID, i.key, owner.key, a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
 		FROM itemAttachments a
 		JOIN items i USING (itemID)
-		JOIN libraries l USING (libraryID)
+		JOIN items owner ON owner.itemID=COALESCE(a.parentItemID,i.itemID)
+		JOIN libraries l ON l.libraryID=i.libraryID
 		LEFT JOIN itemData d ON d.itemID = COALESCE(a.parentItemID, i.itemID)
 			AND d.fieldID = (SELECT fieldID FROM fieldsCombined WHERE fieldName = 'title')
 		LEFT JOIN itemDataValues title USING (valueID)
@@ -152,8 +161,8 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 	var pdf *ZoteroPDF
 	for rows.Next() {
 		var id, collectionID int64
-		var key, storedPath, title string
-		if err := rows.Scan(&id, &key, &storedPath, &title, &collectionID); err != nil {
+		var owner, key, storedPath, title string
+		if err := rows.Scan(&id, &key, &owner, &storedPath, &title, &collectionID); err != nil {
 			return nil, 0, err
 		}
 		if id != previousID {
@@ -173,8 +182,8 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 				title = filename
 			}
 			pdfs = append(pdfs, ZoteroPDF{
-				Book:     BookInfo{ID: path, Path: path, Title: title},
-				Filename: filename, CollectionIDs: []int64{},
+				Book:  BookInfo{Version: fileVersion(info), ID: path, Path: path, Title: title},
+				Owner: owner, Key: key, Filename: filename, CollectionIDs: []int64{},
 			})
 			pdf = &pdfs[len(pdfs)-1]
 		}
@@ -182,7 +191,32 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 			pdf.CollectionIDs = append(pdf.CollectionIDs, collectionID)
 		}
 	}
-	return pdfs, missing, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	// Older libraries can lack creator metadata.
+	meta, err := tx.QueryContext(ctx, `SELECT i.key, COALESCE(c.lastName,''),COALESCE(v.value,'')
+ FROM items i LEFT JOIN itemCreators ic ON ic.itemID=i.itemID AND ic.orderIndex=0
+ LEFT JOIN creators c ON c.creatorID=ic.creatorID
+ LEFT JOIN itemData d ON d.itemID=i.itemID AND d.fieldID=(SELECT fieldID FROM fieldsCombined WHERE fieldName='date')
+ LEFT JOIN itemDataValues v ON v.valueID=d.valueID WHERE i.libraryID IN (SELECT libraryID FROM libraries WHERE type='user')
+ AND i.itemID IN (SELECT COALESCE(parentItemID,itemID) FROM itemAttachments)`)
+	if err == nil {
+		defer meta.Close()
+		byKey := map[string][2]string{}
+		for meta.Next() {
+			var k, author, date string
+			if meta.Scan(&k, &author, &date) == nil {
+				byKey[k] = [2]string{author, yearPattern.FindString(date)}
+			}
+		}
+		for i := range pdfs {
+			m := byKey[pdfs[i].Owner]
+			pdfs[i].Author = m[0]
+			pdfs[i].Year = m[1]
+		}
+	}
+	return pdfs, missing, nil
 }
 
 func zoteroPathSegment(value string) bool {

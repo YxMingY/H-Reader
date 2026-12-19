@@ -9,6 +9,11 @@ export function useLibrary(bookService) {
   const onboardingZotero = ref('');
   const scanDir = ref('');
   const books = ref([]);
+  const directories = ref([]);
+  async function scan(path) {
+    if (bookService.ScanShelf) return bookService.ScanShelf(path);
+    return { books: await bookService.ScanBooks(path) || [], directories: [] };
+  }
   const hasZotero = ref(false);
   const zoteroMode = ref(false);
   const zoteroLibrary = ref(null);
@@ -43,6 +48,7 @@ export function useLibrary(bookService) {
     activeLibrary.value = null;
     scanDir.value = '';
     books.value = [];
+    directories.value = [];
     hasZotero.value = false;
     zoteroMode.value = false;
     zoteroLibrary.value = null;
@@ -75,26 +81,27 @@ export function useLibrary(bookService) {
         if (current !== request || disposed) return false;
         libraries.value = libraries.value.map(item => item.id === entry.id ? entry : item);
       }
-      let nextBooks = [];
+      let listing = { books: [], directories: [] };
       let nextZotero = null;
       let nextError = '';
       if (entry.kind === 'zotero') {
         // Read ordinary PDFs as well, preserving the folder-mode escape hatch.
-        const [scan, read] = await Promise.allSettled([
-          bookService.ScanBooks(entry.path),
+        const [files, read] = await Promise.allSettled([
+          scan(entry.path),
           bookService.ReadZoteroLibrary(entry.path),
         ]);
-        if (scan.status === 'fulfilled') nextBooks = scan.value || [];
+        if (files.status === 'fulfilled') listing = files.value;
         if (read.status === 'fulfilled') nextZotero = read.value;
         else nextError = message(read.reason);
-        if (scan.status === 'rejected' && read.status === 'rejected') throw read.reason;
+        if (files.status === 'rejected' && read.status === 'rejected') throw read.reason;
       } else {
-        nextBooks = await bookService.ScanBooks(entry.path) || [];
+        listing = await scan(entry.path);
       }
       if (current !== request || disposed) return false;
       activeLibrary.value = entry;
       scanDir.value = entry.path;
-      books.value = nextBooks;
+      books.value = listing.books;
+      directories.value = listing.directories;
       hasZotero.value = entry.kind === 'zotero';
       zoteroMode.value = hasZotero.value;
       zoteroLibrary.value = nextZotero;
@@ -125,9 +132,10 @@ export function useLibrary(bookService) {
     if (!zoteroMode.value) {
       // Re-scan on fallback: files may have appeared since the Zotero read.
       try {
-        const result = await bookService.ScanBooks(scanDir.value);
+        const result = await scan(scanDir.value);
         if (source !== request || current !== modeRequest || disposed) return;
-        books.value = result || [];
+        books.value = result.books;
+        directories.value = result.directories;
         sourceError.value = '';
         await remember(activeLibrary.value);
         showOnboarding.value = false;
@@ -154,6 +162,20 @@ export function useLibrary(bookService) {
     } finally {
       if (source === request && current === modeRequest) zoteroLoading.value = false;
     }
+  }
+
+  async function reconcile() {
+    const source = request, mode = modeRequest;
+    const target = zoteroMode.value ? zoteroLibrary : books;
+    const result = zoteroMode.value
+      ? await bookService.ReadZoteroLibrary(scanDir.value)
+      : await scan(scanDir.value);
+    if (disposed || source !== request || mode !== modeRequest) return;
+    const next = zoteroMode.value ? result : result.books;
+    if (!zoteroMode.value) directories.value = result.directories;
+    if (next?.localApiSetup && target.value?.pdfs) return;
+    if (JSON.stringify(next) !== JSON.stringify(target.value)) target.value = next;
+    if (zoteroMode.value) zoteroError.value = '';
   }
 
   async function addLibrary(kind, path) {
@@ -231,9 +253,9 @@ export function useLibrary(bookService) {
 
   return {
     initialized, showOnboarding, libraries, activeLibrary, onboardingZotero,
-    scanDir, books, hasZotero, zoteroMode, zoteroLibrary, zoteroError,
+    scanDir, books, directories, hasZotero, zoteroMode, zoteroLibrary, zoteroError,
     loading, zoteroLoading, sourceBusy, sourceError,
-    chooseFolder, chooseDir, openLibrary, closeLibrary, removeLibrary,
+    reconcile, chooseFolder, chooseDir, openLibrary, closeLibrary, removeLibrary,
     answerZoteroOffer, openOnboardingFolder: chooseDir, loadLibrary,
     setZoteroMode, refreshZotero: () => setZoteroMode(true),
     refreshLibrary: () => loadLibrary(),

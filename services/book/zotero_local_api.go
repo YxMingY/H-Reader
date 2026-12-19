@@ -49,6 +49,10 @@ type zoteroAPICollection struct {
 }
 
 type zoteroAPIItem struct {
+	Meta struct {
+		CreatorSummary string
+		ParsedDate     string
+	} `json:"meta"`
 	Data struct {
 		Key         string          `json:"key"`
 		ItemType    string          `json:"itemType"`
@@ -135,8 +139,8 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 			title = data.Filename
 		}
 		pdf := ZoteroPDF{
-			Book:     BookInfo{ID: path, Path: path, Title: title},
-			Filename: data.Filename, CollectionIDs: []int64{},
+			Book:  BookInfo{Version: currentVersion(path), ID: path, Path: path, Title: title},
+			Owner: owner.Data.Key, Key: data.Key, Author: owner.Meta.CreatorSummary, Year: yearPattern.FindString(owner.Meta.ParsedDate), Filename: data.Filename, CollectionIDs: []int64{},
 		}
 		for _, key := range owner.Data.Collections {
 			if id, ok := ids[key]; ok {
