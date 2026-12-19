@@ -284,6 +284,55 @@ export class HighlightRect {
     }
 }
 
+export class ImportResult {
+    /**
+     * Creates a new ImportResult instance.
+     * @param {Partial<ImportResult>} [$$source = {}] - The source object to create the ImportResult.
+     */
+    constructor($$source = {}) {
+        if (!("done" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["done"] = 0;
+        }
+        if (!("skipped" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["skipped"] = 0;
+        }
+        if (!("problem" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["problem"] = "";
+        }
+        if (!("undo" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["undo"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ImportResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ImportResult(/** @type {Partial<ImportResult>} */($$parsedSource));
+    }
+}
+
 export class LibraryList {
     /**
      * Creates a new LibraryList instance.

@@ -74,7 +74,7 @@
             </button>
           </div>
           <button type="button" @contextmenu="folderMenu($event,'')" :class="{ 'drop-target':over==='' }"
-            data-shelf-path="" :aria-current="!activeFolder ? 'true' : undefined"
+            data-shelf-path="" v-bind="dropTarget('')" :aria-current="!activeFolder ? 'true' : undefined"
             @click="activeFolder = ''">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="M4 4v16M9 4v16M14 4l5 16" />
@@ -95,7 +95,7 @@
               @click="toggleFolder(folder.path)">{{ expandedFolders.has(folder.path) ? '▾' : '▸' }}</button>
             <span v-else class="folder-toggle"></span>
             <button type="button" :title="folder.label"
-              :data-shelf-path="folder.path" :class="{'drop-target':over===folder.path}"
+              :data-shelf-path="folder.path" v-bind="dropTarget(folder.path)" :class="{'drop-target':over===folder.path}"
               :aria-current="activeFolder === folder.path ? 'true' : undefined"
               @click="activeFolder = folder.path">
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -107,7 +107,7 @@
           </template>
         </nav>
 
-        <section class="library-results" aria-label="书架结果" @contextmenu="blankMenu">
+        <section v-bind="dropTarget(searchingEverywhere ? '' : activeFolder)" class="library-results" aria-label="书架结果" @contextmenu="blankMenu">
           <div class="library-tools">
             <input v-model="query" type="search" :aria-label="searchLabel" :placeholder="searchLabel">
             <label><input v-model="searchAll" type="checkbox"> 搜索全书架</label>
@@ -184,6 +184,7 @@ import { BookService } from '../../../bindings/hreader/services/book';
 import { BookGrid } from './components';
 import OnboardingGuide from './OnboardingGuide.vue';
 import ZoteroItemPicker from './components/ZoteroItemPicker.vue';
+import { useShelfImport } from './composables/useShelfImport.js';
 import { useShelfDrag } from './composables/useShelfDrag.js';
 import { useZoteroOperations } from './composables/useZoteroOperations.js';
 import ContextMenu from './components/ContextMenu.vue';
@@ -377,6 +378,9 @@ const canEditZotero = computed(()=>zoteroMode.value && z.allowed.value);
 const operation = name => (...args) => (zoteroMode.value ? z : local)[name](...args);
 const [begin, saveFolder, folderMenu, fileMenu] = ['begin','saveFolder','folderMenu','fileMenu'].map(operation);
 const drag=useShelfDrag(BookService,activeLibrary,zoteroMode,()=>props.active,selected,books,zoteroLibrary,local,z);
+const dropTarget = useShelfImport(BookService, local, update, activeLibrary, zoteroMode, zoteroLibrary, folderByPath,
+  () => props.active && !managerOpen.value && !onboardingZotero.value && !sourceBusy.value && !loading.value &&
+    !zoteroLoading.value && !popup.value && !draft.value && !busy.value);
 const navRows = computed(() => {
   const rows = visibleFolders.value;
   const edit = draft.value;
@@ -449,6 +453,12 @@ defineExpose({
 .folder-nav .nav-head button:not(.folder-toggle) { width:auto; min-width:0; padding:5px; color:var(--reader-accent); }
 .folder-input { margin:4px 0; }
 .folder-input input { box-sizing:border-box; padding:6px; width:100%; color:var(--reader-ink); background:var(--reader-surface); border:1px solid var(--reader-accent); border-radius:6px; outline:none; font-size:13px; }
+.library-results.file-drop-target-active, .folder-nav button.file-drop-target-active {
+  outline: 1px dashed var(--reader-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--reader-accent) 7%, transparent);
+  border-radius: 8px;
+}
 .folder-nav button.drop-target { background:var(--reader-tint); outline:1px solid var(--reader-accent); }
 .folder-nav button > * { pointer-events:none; }
 

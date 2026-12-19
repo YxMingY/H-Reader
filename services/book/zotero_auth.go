@@ -56,7 +56,7 @@ func (e *zoteroEditor) send(api zoteroLocalAPI, path string, body any, out any) 
 		endpoint = strings.TrimSuffix(zoteroLocalLibraryURL, "/users/0") + path
 		client.Timeout = 90 * time.Second
 		method = "POST"
-	} else if path == "/collections" {
+	} else if path == "/collections" || path == "/items" {
 		method = "POST"
 	}
 	b, err := json.Marshal(body)
@@ -68,9 +68,12 @@ func (e *zoteroEditor) send(api zoteroLocalAPI, path string, body any, out any) 
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return e.request(api, client, req, !auth, out)
+}
+func (e *zoteroEditor) request(api zoteroLocalAPI, client http.Client, req *http.Request, authenticated bool, out any) error {
 	req.Header.Set("Zotero-Server-ID", api.server)
 	req.Header.Set("Zotero-API-Version", "3")
-	if !auth {
+	if authenticated {
 		req.Header.Set("Zotero-API-Key", e.token)
 		if !e.remember {
 			e.token = ""
@@ -88,8 +91,11 @@ func (e *zoteroEditor) send(api zoteroLocalAPI, path string, body any, out any) 
 	case 412, 428:
 		return errZoteroChanged
 	case 429:
+		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && seconds > 0 {
+			return fmt.Errorf("Zotero 授权次数已达上限，请在 %d 秒后重试", seconds)
+		}
 		return errors.New("授权请求过于频繁，请稍后再试")
-	case 200, 204:
+	case 200, 201, 204:
 	default:
 		if res.StatusCode >= 500 {
 			return errUncertain

@@ -23,6 +23,7 @@ type BookInfo struct {
 
 // BookService 书籍服务
 type BookService struct {
+	imports importHistory
 	editor  zoteroEditor
 	cache   shelfCache
 	changes libraryWatcher

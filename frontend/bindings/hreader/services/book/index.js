@@ -18,6 +18,7 @@ export {
     BookInfo,
     Highlight,
     HighlightRect,
+    ImportResult,
     LibraryList,
     Note,
     SelectionRegion,
