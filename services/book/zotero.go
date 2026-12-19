@@ -132,12 +132,37 @@ func readZoteroSQLite(root string) (ZoteroLibrary, error) {
 	if err != nil {
 		return library, err
 	}
+	// The shelf uses these IDs for selection and expanded ancestors. Keep them
+	// identical when Zotero starts or stops and the read source changes.
+	ids := make(map[int64]int64, len(collections))
+	for i, c := range collections {
+		id, err := zoteroCollectionID(c.Key)
+		if err != nil {
+			return library, err
+		}
+		ids[c.ID] = id
+		collections[i].ID = id
+	}
+	for i, c := range collections {
+		if c.ParentID != 0 {
+			if parent, ok := ids[c.ParentID]; ok {
+				collections[i].ParentID = parent
+			}
+		}
+	}
+	for _, pdf := range pdfs {
+		for j, id := range pdf.CollectionIDs {
+			if mapped, ok := ids[id]; ok {
+				pdf.CollectionIDs[j] = mapped
+			}
+		}
+	}
 	return ZoteroLibrary{Collections: collections, PDFs: pdfs, Missing: missing}, nil
 }
 
 func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName
+		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName, c.key
 		FROM collections c JOIN libraries l USING (libraryID)
 		WHERE l.type = 'user'
 			AND NOT EXISTS (SELECT 1 FROM deletedCollections x WHERE x.collectionID = c.collectionID)
@@ -149,7 +174,7 @@ func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection,
 	collections := []ZoteroCollection{}
 	for rows.Next() {
 		var collection ZoteroCollection
-		if err := rows.Scan(&collection.ID, &collection.ParentID, &collection.Name); err != nil {
+		if err := rows.Scan(&collection.ID, &collection.ParentID, &collection.Name, &collection.Key); err != nil {
 			return nil, err
 		}
 		collections = append(collections, collection)

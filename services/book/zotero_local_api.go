@@ -92,11 +92,11 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 	ids := make(map[string]int64, len(collections))
 	for _, collection := range collections {
 		// Zotero collection keys fit in 52 bits when decoded as base 36.
-		id, err := strconv.ParseUint(collection.Data.Key, 36, 52)
-		if err != nil || id == 0 {
-			return ZoteroLibrary{}, fmt.Errorf("Zotero 本地 API 返回了无效的集合 ID")
+		id, err := zoteroCollectionID(collection.Data.Key)
+		if err != nil {
+			return ZoteroLibrary{}, err
 		}
-		ids[collection.Data.Key] = -int64(id)
+		ids[collection.Data.Key] = id
 	}
 	for _, collection := range collections {
 		data := collection.Data
@@ -280,4 +280,12 @@ func zoteroAPIStatus(status int) error {
 		return errZoteroLocalAPIDisabled
 	}
 	return fmt.Errorf("数据库已锁定，Zotero 本地 API 返回 HTTP %d", status)
+}
+
+func zoteroCollectionID(key string) (int64, error) {
+	id, err := strconv.ParseUint(key, 36, 52)
+	if err != nil || id == 0 {
+		return 0, fmt.Errorf("Zotero 返回了无效的集合 ID")
+	}
+	return -int64(id), nil
 }

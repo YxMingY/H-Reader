@@ -88,19 +88,15 @@ func (e *zoteroEditor) importAttachment(api zoteroLocalAPI, root, target, src st
 	if err = e.authorize(api); err != nil {
 		return item, err
 	}
-	var reply struct{ Success map[string]string }
+	var reply attachmentCreateReply
 	name := filepath.Base(src)
-	data := map[string]any{
-		"itemType": "attachment", "linkMode": "imported_file",
-		"title": strings.TrimSuffix(name, filepath.Ext(name)), "filename": name,
-		"contentType": "application/pdf", "collections": collections,
-	}
+	data := newPDFAttachment(name, collections)
 	if err = e.send(api, "/items", []any{data}, &reply); err != nil {
 		return item, err
 	}
-	key := reply.Success["0"]
-	if !zKey.MatchString(key) {
-		return item, errors.New("Zotero 未创建附件")
+	key, err := reply.createdKey()
+	if err != nil {
+		return item, err
 	}
 	if err = e.uploadPDF(api, key, f, info, fmt.Sprintf("%x", hash.Sum(nil))); err != nil {
 		return item, fmt.Errorf("%w，请在 Zotero 核对附件 %s（%s）", err, name, key)
@@ -118,4 +114,48 @@ func (e *zoteroEditor) importAttachment(api zoteroLocalAPI, root, target, src st
 		return item, errUncertain
 	}
 	return importedPDF{path: path, info: saved, key: key, version: *obj.Version}, nil
+}
+
+// Zotero v3 returns saved objects; older responses may only include keys.
+type attachmentCreateReply struct {
+	Successful map[string]struct{ Key string }
+	Success    map[string]string
+	Failed     map[string]struct {
+		Code    int
+		Message string
+	}
+}
+
+func (r attachmentCreateReply) createdKey() (string, error) {
+	if failure, ok := r.Failed["0"]; ok {
+		msg := strings.Join(strings.Fields(failure.Message), " ")
+		if msg == "" {
+			msg = "请检查目标分类和写入权限"
+		}
+		return "", fmt.Errorf("Zotero 拒绝创建附件（%d）：%.240s", failure.Code, msg)
+	}
+	key := r.Successful["0"].Key
+	legacy := r.Success["0"]
+	if key == "" {
+		key = legacy
+	}
+	if !zKey.MatchString(key) || (legacy != "" && legacy != key) {
+		return "", errors.New("无法确认附件是否已创建，请先在 Zotero 中核对")
+	}
+	return key, nil
+}
+
+// Zotero processes filename as a path, so linkMode must precede it on the wire.
+// A map would serialize filename first in alphabetical order.
+type pdfAttachmentRequest struct {
+	ItemType    string   `json:"itemType"`
+	LinkMode    string   `json:"linkMode"`
+	Filename    string   `json:"filename"`
+	Title       string   `json:"title"`
+	ContentType string   `json:"contentType"`
+	Collections []string `json:"collections"`
+}
+
+func newPDFAttachment(name string, collections []string) pdfAttachmentRequest {
+	return pdfAttachmentRequest{ItemType: "attachment", LinkMode: "imported_file", Filename: name, Title: strings.TrimSuffix(name, filepath.Ext(name)), ContentType: "application/pdf", Collections: collections}
 }

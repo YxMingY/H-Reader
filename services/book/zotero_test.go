@@ -17,7 +17,7 @@ func TestReadZoteroLibrary(t *testing.T) {
 	}
 	_, err = db.Exec(`
 		CREATE TABLE libraries (libraryID INTEGER PRIMARY KEY, type TEXT);
-		CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, parentCollectionID INTEGER, collectionName TEXT, libraryID INTEGER);
+		CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, parentCollectionID INTEGER, collectionName TEXT, libraryID INTEGER, key TEXT);
 		CREATE TABLE items (itemID INTEGER PRIMARY KEY, key TEXT, libraryID INTEGER);
 		CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INTEGER, path TEXT, linkMode INTEGER, contentType TEXT);
 		CREATE TABLE collectionItems (collectionID INTEGER, itemID INTEGER);
@@ -27,7 +27,7 @@ func TestReadZoteroLibrary(t *testing.T) {
 		CREATE TABLE deletedCollections (collectionID INTEGER);
 		CREATE TABLE deletedItems (itemID INTEGER);
 		INSERT INTO libraries VALUES (1, 'user'), (2, 'group');
-		INSERT INTO collections VALUES (1, NULL, 'Papers', 1), (2, 1, 'Papers', 1), (3, NULL, 'Group', 2);
+		INSERT INTO collections VALUES (1, NULL, 'Papers', 1, 'ABCD2345'), (2, 1, 'Papers', 1, 'BCDE3456'), (3, NULL, 'Group', 2, 'CDEF4567');
 		INSERT INTO items VALUES (10, 'PARENT00', 1), (11, 'ATTACH01', 1), (12, 'ATTACH02', 1),
 			(13, 'ATTACH03', 1), (14, 'ATTACH04', 1), (15, 'ATTACH05', 2), (16, 'PARENT01', 1), (17, 'ATTACH07', 1);
 		INSERT INTO itemAttachments VALUES
@@ -69,7 +69,9 @@ func TestReadZoteroLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedCollections := []ZoteroCollection{{ID: 1, Name: "Papers"}, {ID: 2, ParentID: 1, Name: "Papers"}}
+	// Same base-36 IDs as the local API, independent of SQLite row numbers.
+	const parentID, childID = -808333773125, -888936913338
+	expectedCollections := []ZoteroCollection{{ID: parentID, Key: "ABCD2345", Name: "Papers"}, {ID: childID, ParentID: parentID, Key: "BCDE3456", Name: "Papers"}}
 	if !reflect.DeepEqual(library.Collections, expectedCollections) {
 		t.Fatalf("unexpected collections: %+v", library.Collections)
 	}
@@ -77,7 +79,7 @@ func TestReadZoteroLibrary(t *testing.T) {
 		t.Fatalf("want two local PDFs and one missing file: %+v", library)
 	}
 	paper := library.PDFs[0]
-	if paper.Book.Title != "Zotero title" || paper.Filename != "Paper.pdf" || !reflect.DeepEqual(paper.CollectionIDs, []int64{1, 2}) {
+	if paper.Book.Title != "Zotero title" || paper.Filename != "Paper.pdf" || !reflect.DeepEqual(paper.CollectionIDs, []int64{parentID, childID}) {
 		t.Fatalf("unexpected collection PDF: %+v", paper)
 	}
 	standalone := library.PDFs[1]
