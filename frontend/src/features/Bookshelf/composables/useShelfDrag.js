@@ -4,8 +4,15 @@ export function copyModifier(event,platform=navigator.platform) {
   return /Mac/.test(platform) ? event.altKey : event.ctrlKey;
 }
 
-// Keep pointer capture until the pointer crosses the WebView boundary.
-// Native file drags then take over, without issuing an internal move.
+// The WebView may stop sending moves before reporting an outside coordinate.
+// Hand off within the edge strip only while moving toward that edge.
+const edge = 8;
+function leavingView(x,y,previousX,previousY) {
+  return x<0 || y<0 || x>=innerWidth || y>=innerHeight ||
+    (x<=edge && x<previousX) || (x>=innerWidth-edge && x>previousX) ||
+    (y<=edge && y<previousY) || (y>=innerHeight-edge && y>previousY);
+}
+
 export function useShelfDrag(service,library,mode,active,selected,books,zotero,local,z) {
   let cancel=()=>{};
   onBeforeUnmount(()=>cancel());
@@ -20,6 +27,7 @@ export function useShelfDrag(service,library,mode,active,selected,books,zotero,l
     const list=mode.value ? zotero.value.pdfs.map(p=>p.book) : books.value;
     const files=selected.value.has(book.path)?list.filter(b=>selected.value.has(b.path)):[book];
     let ghost,started=false;
+    let previousX=event.clientX, previousY=event.clientY;
     const controller=new AbortController();
     const listen=(name,fn)=>window.addEventListener(name,fn,{capture:true,signal:controller.signal});
     function finish(){
@@ -32,10 +40,29 @@ export function useShelfDrag(service,library,mode,active,selected,books,zotero,l
     cancel=finish;
 
     const target=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-shelf-path]')?.dataset.shelfPath;
+    function handOff(){
+      finish();
+      service.DragPDFs(lib,files).catch(err=>local.notify(err.message||String(err)));
+    }
+    // A fast flick can leave the WebView before even the first pointermove.
+    // Ignore transitions between elements, including pointer capture changes.
+    function leave(e){
+      if(e.relatedTarget!=null || !(e.buttons&1))return;
+      if(e.pointerId!==undefined && e.pointerId!==id)return;
+      if(!started && Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<5)return;
+      handOff();
+    }
+    listen('pointerout',leave);
+    listen('mouseout',leave);
     function move(e){
       if(e.pointerId!==id)return;
+      if(!(e.buttons&1)){finish();return;}
+      if(!started && Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<5)return;
+      if(leavingView(e.clientX,e.clientY,previousX,previousY)){
+        handOff();
+        return;
+      }
       if(!started){
-        if(Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<5)return;
         started=true;
         node.setPointerCapture(id);
         ops.drag(book);
@@ -55,11 +82,8 @@ export function useShelfDrag(service,library,mode,active,selected,books,zotero,l
         window.addEventListener('click',block,{once:true,capture:true});
         controller.signal.addEventListener('abort',()=>setTimeout(()=>window.removeEventListener('click',block,true),0));
       }
-      if(e.clientX<0 || e.clientY<0 || e.clientX>=innerWidth || e.clientY>=innerHeight){
-        finish();
-        service.DragPDFs(lib,files).catch(err=>local.notify(err.message||String(err)));
-        return;
-      }
+      previousX=e.clientX;
+      previousY=e.clientY;
       ghost.style.transform=`translate(${e.clientX+12}px,${e.clientY+10}px)`;
       const path=target(e);
       local.over.value=null;
