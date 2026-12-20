@@ -182,6 +182,9 @@ func (a *BookService) ChangeZotero(id, server string, changes []ZoteroChange, un
 		return ZoteroResult{}, err
 	}
 	for _, entry := range settings.Libraries {
+		if settings.LastLibraryID == id && entry.ID == id && entry.Kind == zoteroSource && server == "offline" {
+			return e.offlineChange(id, entry.Path, changes, undo)
+		}
 		if settings.LastLibraryID == id && entry.ID == id && entry.Kind == zoteroSource && server != "" && zoteroIdentity(entry.Path) == server {
 			api := newZoteroLocalAPI()
 			api.server = server

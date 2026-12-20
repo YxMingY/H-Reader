@@ -9,7 +9,7 @@ export function useShelfImport(service, local, refresh, library, mode, zotero, f
     if (path && (!folder || folder.protected)) return {};
     let target = path, server = '';
     if (mode.value) {
-      server = zotero.value?.server;
+      server = zotero.value?.offline ? 'offline' : zotero.value?.server;
       if (entry.kind !== 'zotero' || !server) return {};
       const unfiled = !path || path === 'zotero:unfiled';
       if (!unfiled && !folder.key) return {};
@@ -43,11 +43,11 @@ export function useShelfImport(service, local, refresh, library, mode, zotero, f
     return run(id, async () => {
       const result = await service.ImportPDFs(id, server, target, data.files);
       const parts = [];
-      if (result.done) parts.push(`已导入 ${result.done} 份 PDF`);
+      if (result.done) parts.push(server === 'offline' ? `已暂存 ${result.done} 份 PDF，待同步` : `已导入 ${result.done} 份 PDF`);
       if (result.skipped) parts.push(`已跳过 ${result.skipped} 项`);
       if (result.problem) parts.push(result.problem);
       const undo = () => run(id, async () => {
-        const count = await service.UndoImport(id, result.undo);
+        const count = server === 'offline' ? (await service.ChangeZotero(id,server,[],result.undo)).done : await service.UndoImport(id, result.undo);
         return [count === result.done ? '已撤销导入' : `已撤销 ${count} 份，其余文件请核对`];
       });
       return [parts.join('，'), result.undo ? undo : undefined];

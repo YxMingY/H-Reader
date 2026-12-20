@@ -41,6 +41,9 @@ type ZoteroPDF struct {
 }
 
 type ZoteroLibrary struct {
+	Pending       []string           `json:"pending"`
+	SyncError     string             `json:"syncError"`
+	Offline       bool               `json:"offline"`
 	Server        string             `json:"server"`
 	Targets       []ZoteroTarget     `json:"targets"`
 	Collections   []ZoteroCollection `json:"collections"`
@@ -58,7 +61,7 @@ func (a *BookService) HasZoteroLibrary(dir string) bool {
 	return os.IsPermission(err) || (err == nil && info.Mode().IsRegular())
 }
 
-func (a *BookService) ReadZoteroLibrary(dir string) (ZoteroLibrary, error) {
+func readBaseZotero(dir string) (ZoteroLibrary, error) {
 	api := newZoteroLocalAPI()
 	if id := zoteroIdentity(dir); id != "" {
 		api.server = id
@@ -157,12 +160,20 @@ func readZoteroSQLite(root string) (ZoteroLibrary, error) {
 			}
 		}
 	}
-	return ZoteroLibrary{Collections: collections, PDFs: pdfs, Missing: missing}, nil
+	lib := ZoteroLibrary{Offline: true, Collections: collections, PDFs: pdfs, Missing: missing}
+	seen := map[string]bool{}
+	for _, p := range pdfs {
+		if p.Owner != p.Key && !seen[p.Owner] {
+			lib.Targets = append(lib.Targets, ZoteroTarget{Key: p.Owner, Title: p.Book.Title, Version: p.OwnerVersion})
+			seen[p.Owner] = true
+		}
+	}
+	return lib, nil
 }
 
 func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName, c.key
+		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName, c.key,c.version
 		FROM collections c JOIN libraries l USING (libraryID)
 		WHERE l.type = 'user'
 			AND NOT EXISTS (SELECT 1 FROM deletedCollections x WHERE x.collectionID = c.collectionID)
@@ -174,7 +185,7 @@ func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection,
 	collections := []ZoteroCollection{}
 	for rows.Next() {
 		var collection ZoteroCollection
-		if err := rows.Scan(&collection.ID, &collection.ParentID, &collection.Name, &collection.Key); err != nil {
+		if err := rows.Scan(&collection.ID, &collection.ParentID, &collection.Name, &collection.Key, &collection.Version); err != nil {
 			return nil, err
 		}
 		collections = append(collections, collection)
@@ -184,7 +195,7 @@ func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection,
 
 func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, int, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT i.itemID, i.key, owner.key, a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
+		SELECT i.itemID, i.key, owner.key,i.version,owner.version, COALESCE((SELECT v.value FROM itemData ad JOIN itemDataValues v USING(valueID) WHERE ad.itemID=i.itemID AND ad.fieldID=(SELECT fieldID FROM fieldsCombined WHERE fieldName='title')),''), a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
 		FROM itemAttachments a
 		JOIN items i USING (itemID)
 		JOIN items owner ON owner.itemID=COALESCE(a.parentItemID,i.itemID)
@@ -208,9 +219,10 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 	var previousID int64
 	var pdf *ZoteroPDF
 	for rows.Next() {
-		var id, collectionID int64
+		var id, collectionID, av, ov int64
+		var at string
 		var owner, key, storedPath, title string
-		if err := rows.Scan(&id, &key, &owner, &storedPath, &title, &collectionID); err != nil {
+		if err := rows.Scan(&id, &key, &owner, &av, &ov, &at, &storedPath, &title, &collectionID); err != nil {
 			return nil, 0, err
 		}
 		if id != previousID {
@@ -230,8 +242,8 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 				title = filename
 			}
 			pdfs = append(pdfs, ZoteroPDF{
-				Book:  BookInfo{Version: fileVersion(info), ID: path, Path: path, Title: title},
-				Owner: owner, Key: key, Filename: filename, CollectionIDs: []int64{},
+				Book:            BookInfo{Version: fileVersion(info), ID: path, Path: path, Title: title},
+				AttachmentTitle: at, AttachmentVersion: av, OwnerVersion: ov, Owner: owner, Key: key, Filename: filename, CollectionIDs: []int64{},
 			})
 			pdf = &pdfs[len(pdfs)-1]
 		}

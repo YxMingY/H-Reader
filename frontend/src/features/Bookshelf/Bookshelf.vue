@@ -30,8 +30,16 @@
 
       <div class="folder-bar">
         <button class="library-switch" type="button" :disabled="sourceBusy || loading" @click="managerOpen = true" aria-haspopup="dialog">书库</button>
-        <div class="folder-path" :title="scanDir || '未选择文件夹'">
-          {{ scanDir || '未选择文件夹' }}
+        <div class="folder-location">
+          <div class="folder-path" :title="scanDir || '未选择文件夹'">
+            {{ scanDir || '未选择文件夹' }}
+          </div>
+          <span v-if="zoteroMode && zoteroLibrary && !zoteroLibrary.localApiSetup"
+            class="connection-status" tabindex="0" role="img" :aria-label="zoteroStatusLabel"
+            aria-describedby="zotero-status-tooltip" @mouseenter="positionZoteroTooltip" @focus="positionZoteroTooltip">
+            <span class="connection-dot" :class="{ connected: zoteroLibrary.server, warning: zoteroLibrary.syncError || queueError }" aria-hidden="true"></span>
+            <span id="zotero-status-tooltip" class="connection-tooltip" :style="zoteroTooltipStyle" role="tooltip">{{ zoteroStatusLabel }}</span>
+          </span>
         </div>
         <div v-if="hasZotero" class="library-tools" role="group" aria-label="书架模式">
           <button type="button" :disabled="loading || sourceBusy" :aria-pressed="!zoteroMode" @click="setZoteroMode(false)">文件夹</button>
@@ -39,7 +47,6 @@
           <button v-if="zoteroMode" type="button" :disabled="zoteroLoading" @click="refreshZotero">刷新</button>
         </div>
       </div>
-
       <div v-if="hasZotero && !zoteroMode" class="zotero-notice" aria-live="polite">
         <p><strong>已检测到 Zotero 文库</strong>，可以按 Zotero 的集合浏览本地 PDF。</p>
         <button type="button" class="folder-btn" @click="setZoteroMode(true)">切换到 Zotero 模式</button>
@@ -126,7 +133,7 @@
             <span v-if="zoteroMode">{{ visibleBooks.length }} 条文献 · {{ attachmentCount }} 份 PDF</span>
             <span v-else>{{ visibleBooks.length }} 份</span>
           </div>
-          <p v-if="zoteroMode && busy" class="location" role="status">正在更新，请留意 Zotero 授权提示…</p>
+          <p v-if="zoteroMode && busy && !syncing" class="location" role="status">正在更新，请留意 Zotero 授权提示…</p>
           <p v-if="zoteroMode && zoteroLibrary?.missing" class="location">
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
           </p>
@@ -374,6 +381,44 @@ const local =
 
 const { editable, popup, draft, notice, busy, over, batch, reset } = local;
 const z = useZoteroOperations(BookService,local,activeLibrary,zoteroLibrary,folderByPath,activeFolder,expandedFolders,selected,searchingEverywhere,update);
+const syncing = ref(false);
+const queueError = ref('');
+const zoteroTooltipStyle = ref({});
+function positionZoteroTooltip(event) {
+  const anchor = event.currentTarget.getBoundingClientRect();
+  const width = Math.min(300, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
+  zoteroTooltipStyle.value = { left: `${left}px`, top: `${anchor.bottom + 4}px`, maxWidth: `${width}px` };
+}
+const zoteroStatusLabel = computed(() => {
+  const error = zoteroLibrary.value?.syncError || queueError.value;
+  if (error) return `Zotero 同步暂停：${error}`;
+  return zoteroLibrary.value?.server ? 'Zotero 已连接' : 'Zotero 离线';
+});
+async function syncQueue() {
+  const id = activeLibrary.value?.id;
+  if (!id || syncing.value || local.busy.value || !zoteroLibrary.value?.server) return;
+  syncing.value = true;
+  local.busy.value = true;
+  queueError.value = '';
+  try {
+    const result = await BookService.ChangeZotero(id,'offline',[],'sync');
+    if (id === activeLibrary.value?.id) queueError.value = result.problem || '';
+  } catch (err) {
+    if (id === activeLibrary.value?.id) queueError.value = err.message || String(err);
+  } finally {
+    local.busy.value = false;
+    await update();
+    syncing.value = false;
+  }
+}
+watch(() => activeLibrary.value?.id, () => { queueError.value = ''; });
+watch(() => zoteroLibrary.value, library => {
+  if (library && !library.pending?.length && !library.syncError) queueError.value = '';
+});
+watch([() => zoteroLibrary.value?.server, () => zoteroLibrary.value?.pending?.length, zoteroMode, () => props.active], ([server,count,enabled,visible]) => {
+  if (server && count && enabled && visible && !zoteroLibrary.value.syncError) void syncQueue();
+}, {flush:'post'});
 const canEditZotero = computed(()=>zoteroMode.value && z.allowed.value);
 const operation = name => (...args) => (zoteroMode.value ? z : local)[name](...args);
 const [begin, saveFolder, folderMenu, fileMenu] = ['begin','saveFolder','folderMenu','fileMenu'].map(operation);
@@ -538,8 +583,15 @@ button:disabled { opacity: .5; cursor: default; }
   border-bottom: 1px solid var(--reader-line);
 }
 
-.folder-path {
+.folder-location {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-path {
   min-width: 0;
   font-size: 13px;
   color: var(--text-secondary);
@@ -601,6 +653,46 @@ button:disabled { opacity: .5; cursor: default; }
 .zotero-setup { max-width: 640px; }
 .zotero-setup h2 { font-size: 16px; margin: 0 0 6px; }
 .zotero-setup ol { margin: 10px 0 14px; padding-inline-start: 24px; }
+
+.connection-status {
+  position: relative;
+  flex: 0 0 18px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  cursor: help;
+}
+.connection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+.connection-dot.connected { background: #43866b; }
+.connection-dot.warning { background: #b97930; }
+.connection-tooltip {
+  position: fixed;
+  z-index: 20;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  background: var(--reader-surface);
+  box-shadow: var(--reader-popover-shadow);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.connection-status:hover .connection-tooltip,
+.connection-status:focus .connection-tooltip {
+  visibility: visible;
+  opacity: 1;
+}
 
 .library-layout {
   display: grid;

@@ -95,6 +95,16 @@ func (a *BookService) ImportPDFs(id, server, target string, files []string) (Imp
 	if id == "" || id != settings.LastLibraryID {
 		return r, errors.New("当前书库已切换")
 	}
+	if server == "offline" {
+		for _, entry := range settings.Libraries {
+			if entry.ID == id && entry.Kind == zoteroSource {
+				a.editor.Lock()
+				defer a.editor.Unlock()
+				return stagePDFs(id, entry.Path, target, files)
+			}
+		}
+		return r, errZoteroChanged
+	}
 	var save func(string, os.FileInfo) (importedPDF, error)
 	if server == "" {
 		root, err := a.folderRoot(id)

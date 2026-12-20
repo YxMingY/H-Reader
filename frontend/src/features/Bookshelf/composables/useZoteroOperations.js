@@ -3,7 +3,7 @@ import { computed, watch } from 'vue';
 
 export function useZoteroOperations(service, local, library, data, folders, active, expanded, selected, globalSearch, refresh) {
   const { popup, draft, busy, over, notify } = local;
-  const server = computed(() => data.value?.server);
+  const server = computed(() => data.value?.offline ? 'offline' : data.value?.server);
   const allowed = computed(() => !!server.value);
   let dragged;
   watch([server, () => library.value?.id], () => { dragged = null; local.reset(); });
@@ -26,7 +26,7 @@ export function useZoteroOperations(service, local, library, data, folders, acti
       const result = await service.ChangeZotero(id, instance, changes, undo);
       if (library.value?.id !== id || instance !== server.value) return;
       const message = result.problem ? (result.done ? `已完成 ${result.done} 项。` : '') + result.problem
-        : undo ? '已撤销' : `已在 Zotero 更新 ${result.done} 项`;
+        : undo ? '已撤销' : instance==='offline' ? `已暂存 ${result.done} 项，待同步` : `已在 Zotero 更新 ${result.done} 项`;
       notify(message, result.undo ? () => save([], result.undo) : null);
       if (result.done) selected.value.clear();
     } catch (error) { notify(error.message || String(error)); }

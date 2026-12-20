@@ -842,6 +842,27 @@ export class ZoteroLibrary {
      * @param {Partial<ZoteroLibrary>} [$$source = {}] - The source object to create the ZoteroLibrary.
      */
     constructor($$source = {}) {
+        if (!("pending" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["pending"] = [];
+        }
+        if (!("syncError" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["syncError"] = "";
+        }
+        if (!("offline" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["offline"] = false;
+        }
         if (!("server" in $$source)) {
             /**
              * @member
@@ -894,18 +915,22 @@ export class ZoteroLibrary {
      * @returns {ZoteroLibrary}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType12;
-        const $$createField2_0 = $$createType14;
-        const $$createField3_0 = $$createType16;
+        const $$createField0_0 = $$createType11;
+        const $$createField4_0 = $$createType13;
+        const $$createField5_0 = $$createType15;
+        const $$createField6_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("pending" in $$parsedSource) {
+            $$parsedSource["pending"] = $$createField0_0($$parsedSource["pending"]);
+        }
         if ("targets" in $$parsedSource) {
-            $$parsedSource["targets"] = $$createField1_0($$parsedSource["targets"]);
+            $$parsedSource["targets"] = $$createField4_0($$parsedSource["targets"]);
         }
         if ("collections" in $$parsedSource) {
-            $$parsedSource["collections"] = $$createField2_0($$parsedSource["collections"]);
+            $$parsedSource["collections"] = $$createField5_0($$parsedSource["collections"]);
         }
         if ("pdfs" in $$parsedSource) {
-            $$parsedSource["pdfs"] = $$createField3_0($$parsedSource["pdfs"]);
+            $$parsedSource["pdfs"] = $$createField6_0($$parsedSource["pdfs"]);
         }
         return new ZoteroLibrary(/** @type {Partial<ZoteroLibrary>} */($$parsedSource));
     }
@@ -998,7 +1023,7 @@ export class ZoteroPDF {
      */
     static createFrom($$source = {}) {
         const $$createField7_0 = $$createType7;
-        const $$createField9_0 = $$createType17;
+        const $$createField9_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("book" in $$parsedSource) {
             $$parsedSource["book"] = $$createField7_0($$parsedSource["book"]);
@@ -1113,10 +1138,11 @@ const $$createType7 = BookInfo.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = ShelfDirectory.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = ZoteroTarget.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = ZoteroCollection.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = ZoteroPDF.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = $Create.Array($Create.Any);
+const $$createType11 = $Create.Array($Create.Any);
+const $$createType12 = ZoteroTarget.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = ZoteroCollection.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = ZoteroPDF.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = $Create.Array($Create.Any);

@@ -44,9 +44,10 @@ func newZoteroLocalAPI() zoteroLocalAPI {
 type zoteroAPICollection struct {
 	Version int64 `json:"version"`
 	Data    struct {
-		Key              string `json:"key"`
-		Name             string `json:"name"`
-		ParentCollection any    `json:"parentCollection"`
+		Key              string          `json:"key"`
+		Name             string          `json:"name"`
+		ParentCollection any             `json:"parentCollection"`
+		Deleted          json.RawMessage `json:"deleted"`
 	} `json:"data"`
 }
 
@@ -91,6 +92,9 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 	// Keep IDs stable across requests and distinct from positive SQLite IDs.
 	ids := make(map[string]int64, len(collections))
 	for _, collection := range collections {
+		if zoteroItemDeleted(collection.Data.Deleted) {
+			continue
+		}
 		// Zotero collection keys fit in 52 bits when decoded as base 36.
 		id, err := zoteroCollectionID(collection.Data.Key)
 		if err != nil {
@@ -100,6 +104,9 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 	}
 	for _, collection := range collections {
 		data := collection.Data
+		if zoteroItemDeleted(data.Deleted) {
+			continue
+		}
 		parentKey, _ := data.ParentCollection.(string) // Zotero uses false for root collections.
 		library.Collections = append(library.Collections, ZoteroCollection{
 			Key: data.Key, Version: collection.Version, ID: ids[data.Key], ParentID: ids[parentKey], Name: data.Name,
