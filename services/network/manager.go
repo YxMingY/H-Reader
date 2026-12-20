@@ -394,15 +394,15 @@ func (m *Manager) ShareLibrary(id, library string, enabled bool) error {
 		return errors.New("设备或书库不存在")
 	}
 	var ids []string
-	for _, x := range strings.Split(p.Shared, ",") {
+	for _, x := range strings.Split(p.Excluded, ",") {
 		if x != "" && x != library {
 			ids = append(ids, x)
 		}
 	}
-	if enabled {
+	if !enabled {
 		ids = append(ids, library)
 	}
-	p.Shared = strings.Join(ids, ",")
+	p.Excluded = strings.Join(ids, ",")
 	return m.savePeer(id, p)
 }
 
@@ -411,10 +411,16 @@ func (c *Channel) Shares(id string) bool {
 	if id == "" || !c.SupportsLibraries() || c.shares == nil {
 		return false
 	}
-	for _, x := range strings.Split(c.shares(), ",") {
+	return c.shares(id)
+}
+
+// Old identity files only stored Shared. Ignoring that field defaults all
+// existing peers to sharing, while subsequent opt-outs survive restarts.
+func (p Peer) sharesLibrary(id string) bool {
+	for _, x := range strings.Split(p.Excluded, ",") {
 		if x == id {
-			return true
+			return false
 		}
 	}
-	return false
+	return true
 }

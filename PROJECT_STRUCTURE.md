@@ -5,12 +5,19 @@
 ```text
 hreader/
 ├── main.go                     # 注册 Wails 服务、创建桌面窗口并嵌入前端构建产物
+├── network_service.go          # 设备连接、同步调度和提交事件
+├── library_service.go          # 共享授权、远程目录、PDF 下载与附件补齐
 ├── greetservice.go             # Wails 示例服务
 ├── services/
 │   ├── book/                   # 书架、阅读进度、大头针、笔记、截图剪贴板
 │   ├── chat/                   # 侧栏与页内对话、PDF 工具桥接、上下文统计、会话存储
 │   ├── config/                 # 应用设置、API 供应商及模型配置
 │   ├── database/               # SQLite 业务数据、附件、变更日志与 V2 升级
+│   ├── backup/                 # 备份归档与恢复
+│   ├── network/                # 设备发现、配对、加密通道与书库访问权限
+│   ├── remotelibrary/          # 远程书库快照、封面和 PDF 分块传输
+│   ├── exchange/               # 比较和应用同步记录
+│   ├── syncer/                 # 同步预览、提交和自动调度
 │   ├── storage/                # 路径、版本、原子写入和旧版 JSON 迁移
 │   └── dictionary/             # 内置 ECDICT 词库和离线查询
 ├── llmkit/                     # 模型请求、工具注册与执行、统一历史、窗口与摘要管理
@@ -20,6 +27,7 @@ hreader/
 │   │   ├── App.vue             # 书架、阅读器、聊天侧栏和设置的组装
 │   │   ├── features/
 │   │   │   ├── Bookshelf/      # 文件夹与 Zotero 书架、网格和列表、首次启动引导
+│   │   │   ├── DeviceConnection/ # 配对、共享管理和同步预览
 │   │   │   ├── Reader/         # PDF 阅读器、选文菜单和页内交互
 │   │   │   ├── ChatPanel/      # 侧栏会话列表、消息展示和输入
 │   │   │   └── SettingsMenu.vue # 应用设置及 AI 供应商和模型选择
@@ -109,6 +117,18 @@ hreader/
 - **Zotero 模式**在所选目录含有 `zotero.sqlite` 时自动启用，也可手动切回文件夹模式。Go 服务读取个人文库的集合、父子关系和附件归属，并定位 `storage/` 中已下载的 PDF。数据库锁定时，服务改用 Zotero 的本机 API。API 未启用或无法连接时，书架显示设置引导，并允许重试或切回文件夹模式。
 - 两种模式都将本地 PDF 路径交给现有阅读器。网格按需读取 PDF 首页，并在内存中缓存缩略图。
 
+### 自动更新与跨设备进度
+
+- `useShelfUpdates.js` 负责本地书架变更检查，`useLibrary.js` 的 `reconcile()` 比较扫描结果。远程书架可见时，`useRemoteLibraries.js` 每 15 秒检查共享来源，并按目录版本更新当前书库和匹配的 Zotero 文库。
+- 同步提交后，`network_service.go` 发出 `sync:committed`。`App.vue` 将 `books` 和 `reading_progress` 记录的书籍哈希经 `Bookshelf.vue`、`BookGrid.vue` 传给 `useShelfProgress.js`。可见行通过 `BookService.ShelfState` 更新页码，屏幕外的行等进入视口再读取。漏收通知时重新核对进度，无需重新加载书库。
+
+### 远程书库与 Zotero 写入
+
+1. `DeviceConnection/DevicePanel.vue` 按设备管理共享。新旧设备默认共享全部现有和新增书库。旧版 `Shared` 字段不再参与授权，`Peer.Excluded` 保存取消共享的书库 ID。服务端通过 `Channel.Shares` 检查当前连接、配对及排除项。
+2. `library_service.go` 将书库请求交给 `services/remotelibrary/server.go`。`client.go` 分块下载并校验文件。直接阅读使用缓存，下载副本使用用户选择的目录。`LibrarySources.vue` 提供远程入口，分组标题通过 `--title-font` 跟随雾蓝和暖砂主题。
+3. `services/book/sharing.go` 读取 Zotero 个人账号 ID，生成仅用于当前连接的匹配凭据。`remoteCatalog.js` 按附件键整合匹配文库，优先保留本地 PDF。浏览和阅读不写入 Zotero。
+4. 用户确认补齐后，`zotero_restore.go` 核对已有附件记录和文件状态，通过 Zotero 本地 API 写入。`zotero_queue.go` 暂存离线操作。离线读取条目和集合时，`zotero.go` 优先取 `clientVersion` 与本地 API 版本比较，旧表缺少该列时回退到 `version`。真实版本冲突会阻止覆盖。
+
 ## 本地数据
 
 所有路径相对于 `os.UserConfigDir()/hreader/`。macOS 为 `~/Library/Application Support/hreader/`，Windows 为 `%AppData%\hreader\`，Linux 默认为 `~/.config/hreader/` 并遵循 `XDG_CONFIG_HOME`。
@@ -118,7 +138,10 @@ hreader/
 | `manifest.json` | 存储版本。版本 2 表示已启用 SQLite。 |
 | `config/settings.json` | 设备上的书库路径、来源、上次选择和引导状态。 |
 | `config/preferences.json` | WebView 首次初始化时导入旧阅读模式、发送快捷键及提示次数。以后以此文件为准。 |
-| `data/providers.json` | 供应商、模型选择及明文 API Key，一起纳入未来的同步范围。 |
+| `data/providers.json` | 供应商、模型选择及明文 API Key，可随设备同步传输。 |
+| `network/identity.json` | 本机身份密钥、配对记录和每台设备的共享排除项。 |
+| `cache/remote/` | 远程 PDF 缓存和未完成的分块下载。 |
+| `data/zotero-queue/` | 按书库隔离的待提交操作和暂存附件。 |
 | `data/hreader.db` | SQLite 业务数据库，启用 WAL，运行时可能有同名的 `-wal` 和 `-shm` 文件。 |
 | `data/assets/<前两位>/<SHA-256>` | 聊天消息和模型上下文中可解码的内嵌图片。数据库保存引用，加载时校验并还原。 |
 | `backups/legacy/` | 从最早版本升级时保留的旧文件副本，可能含明文 API Key。 |
@@ -132,7 +155,7 @@ hreader/
 - `books` 按 PDF 内容的 SHA-1 标识书籍。`reading_progress` 保存页码和更新时间。`notes`、`highlights` 和 `annotations` 以书籍哈希和记录 ID 为复合主键，每行保存一条记录的 JSON。
 - `chat_sessions` 区分书架、单书和原地问。`chat_messages` 每条消息占一行，按会话内位置排序。`inline_anchors` 保存原地问位置。删除原地问和解除关联笔记链接在同一事务中完成。
 - `assets` 和 `session_assets` 记录附件及引用关系。删除会话只清除引用，暂不自动清理无引用的图片。旧的文件路径和远程 URL 保持原样。
-- `devices` 保存本机 ID。业务表的触发器在同一事务中写入 `change_log`，记录序号、变更 ID、设备、记录 ID、修订号、操作和时间。删除事件保留，日志不复制消息正文。`sync_peers` 预留给未来的同步进度。目录清单版本仍为 2，SQLite user_version 为 3。origin_seq 记录来源序号，record_versions 包括删除标记。供应商和偏好 JSON 保留原路径，settings 仅追踪可交换项的摘要。网络同步尚未启用。
+- `devices` 保存本机 ID。业务表的触发器在同一事务中写入 `change_log`，记录序号、变更 ID、设备、记录 ID、修订号、操作和时间。删除事件保留，日志不复制消息正文。`origin_seq` 记录来源序号，`record_versions` 包括删除标记。供应商和偏好 JSON 保留原路径，`settings` 仅追踪可交换项的摘要。
 
 ### 启动和迁移
 
@@ -140,7 +163,7 @@ hreader/
 2. V1 从 `data/books/` 和 `data/library/` 按文件逐个读入同盘临时数据库，核对记录数、会话索引、外键和 SQLite 完整性。验证成功后通过硬链接发布数据库，最后写入 V2 版本。若中断发生在这两步之间，重启时比对 V1 输入摘要，避免重复导入。迁移冲突时保留文件，按错误路径检查后重试。
 3. V2 直接打开已有数据库。旧版文件和 V1 目录作为升级前副本留在原位，不再参与日常读写。旧版后续修改不会自动合并。首次升级应预留足够空间存放新数据与副本。不要删除版本文件来重新导入。
 
-数据库处于 WAL 模式时，不能仅复制运行中的主文件作为完整备份。`export_service.go` 负责原生保存对话框、进度和取消。`services/database/snapshot.go` 通过独立连接读取一致性快照，`services/backup/` 生成带校验清单的 .hreader 文件。完整备份默认包含供应商和明文 Key，可在设置的数据管理页取消。书架的单书及多书导出仅包含对应记录和关联附件。PDF 保留在原位置。Zotero 数据库和附件仍由 Zotero 管理，H-Reader 以只读方式访问。
+数据库处于 WAL 模式时，不能仅复制运行中的主文件作为完整备份。`export_service.go` 负责原生保存对话框、进度和取消。`services/database/snapshot.go` 通过独立连接读取一致性快照，`services/backup/` 生成带校验清单的 .hreader 文件。完整备份默认包含供应商和明文 Key，可在设置的数据管理页取消。书架的单书及多书导出仅包含对应记录和关联附件。PDF 保留在原位置。Zotero 数据库和附件仍由 Zotero 管理，H-Reader 只读查询 SQLite，编辑和补齐通过授权的本地 API 提交。
 
 ## 回归测试与构建
 
@@ -151,7 +174,7 @@ node --test $(rg --files frontend/src -g '*.test.js')
 go test ./...
 ```
 
-前端测试覆盖分栏、整页与半页读取、搜索、引用定位、上下文估算和状态显示。Go 测试通过本地模拟接口检查工具循环、历史保存、摘要、调用上限与缓存统计。
+前端测试覆盖共享复选框、进度局部更新、分栏、整页与半页读取、搜索、引用定位、上下文估算和状态显示。Go 测试通过本地模拟接口检查工具循环、历史保存、摘要、调用上限与缓存统计。`services/network/library_test.go` 验证旧配置默认共享、双端授权与取消后的持久化。`services/book/zotero_version_test.go` 验证离线版本比较。
 
 ```sh
 wails3 generate bindings -clean=true

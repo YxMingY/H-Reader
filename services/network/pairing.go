@@ -198,13 +198,14 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		l.rpc.writeVersion = negotiatedWrite(me, other)
 		l.rpc.generation = p.Generation
 		l.rpc.library = version >= 3 && me.Library == 1 && other.Library == 1
-		l.rpc.shares = func() string {
+		l.rpc.shares = func(library string) bool {
 			m.Lock()
 			defer m.Unlock()
-			if m.online[id] != l || ctx.Err() != nil || m.cfg.Peers[id].Generation != p.Generation {
-				return ""
+			peer, paired := m.cfg.Peers[id]
+			if !paired || m.online[id] != l || ctx.Err() != nil || peer.Generation != p.Generation {
+				return false
 			}
-			return m.cfg.Peers[id].Shared
+			return peer.sharesLibrary(library)
 		}
 		l.rpc.writeAuthorized = func(apply func() error) error {
 			m.Lock()
@@ -357,7 +358,6 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 	peer := m.cfg.Peers[id]
 	peer.Name = name
 	peer.Address = a
-	peer.Shared = ""
 	peer.Generation = generation
 	if err = m.savePeer(id, peer); err != nil {
 		m.pending = nil

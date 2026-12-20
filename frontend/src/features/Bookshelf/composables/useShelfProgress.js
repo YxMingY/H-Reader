@@ -4,6 +4,8 @@ import { onScopeDispose, shallowReactive, watch } from 'vue';
 // second hash while the previous one is still reading the file.
 export function useShelfProgress(props, readState) {
   const pages = shallowReactive(new Map());
+  const hashes = new Map();
+  const dirty = new Set();
   const visible = new Map();
   const paths = new WeakMap();
   let generation = 0;
@@ -17,20 +19,35 @@ export function useShelfProgress(props, readState) {
     try {
       for (const path of visible.values()) {
         if (disposed || !props.active) break;
-        if (pages.has(path)) continue;
+        if (pages.has(path) && !dirty.has(path)) continue;
         try {
           const state = await readState(path);
-          if (request === generation) pages.set(path, (state.Revision || state.Page > 1) ? state.Page : 0);
+          if (request === generation) {
+            hashes.set(path, state.BookHash);
+            pages.set(path, (state.Revision || state.Page > 1) ? state.Page : 0);
+          }
         } catch {
           // An inaccessible file has unknown progress, not an unread record.
           if (request === generation) pages.set(path, null);
         }
         if (request !== generation) break;
+        dirty.delete(path);
       }
     } finally {
       running = false;
       if (request !== generation) void drain();
     }
+  }
+
+  // Keep the displayed page until its replacement arrives. Offscreen rows
+  // stay dirty until visible. A missed notice invalidates all cached pages.
+  function refreshProgress(changed) {
+    for (const path of pages.keys()) {
+      const hash = hashes.get(path);
+      if (!changed || !hash || changed.has(hash)) dirty.add(path);
+    }
+    generation++;
+    void drain();
   }
 
   const observer = new IntersectionObserver(entries => {
@@ -56,6 +73,8 @@ export function useShelfProgress(props, readState) {
   watch([() => props.active, () => props.coverCache, () => props.books], () => {
     generation++;
     pages.clear();
+    hashes.clear();
+    dirty.clear();
     void drain();
   });
   onScopeDispose(() => {
@@ -64,5 +83,5 @@ export function useShelfProgress(props, readState) {
     observer.disconnect();
     visible.clear();
   });
-  return { pages, vProgress };
+  return { pages, vProgress, refreshProgress };
 }

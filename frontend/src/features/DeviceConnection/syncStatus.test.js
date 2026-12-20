@@ -168,6 +168,12 @@ test('书库授权只修改当前管理的设备和书库', async t => {
   const checkbox = walk(view.body).find(el=>el.parent?.children.some(node=>node.text.includes('Test PDF')) && el.onChange)
   assert.ok(checkbox)
   assert.equal(grant,undefined)
+  view.state.value = {...view.state.value, peers:{b:{Name:'B',Shared:'older-library'}}}
+  await nextTick()
+  assert.equal(checkbox.checked,true)
+  view.state.value = {...view.state.value, peers:{b:{Name:'B',Excluded:'library-a'}}}
+  await nextTick()
+  assert.equal(checkbox.checked,false)
   await checkbox.onChange({target:{checked:true}})
   assert.deepEqual(grant,['b','library-a',true])
 })

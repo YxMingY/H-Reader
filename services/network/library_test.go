@@ -19,14 +19,36 @@ func TestPeerLibraryGrant(t *testing.T) {
 			t.Fatalf("wanted %t got %t err %v", want, got, err)
 		}
 	}
-	check(left, false)
-	if err := b.ShareLibrary(a.id, "qa", true); err != nil {
-		t.Fatal(err)
-	}
 	check(left, true)
-	check(right, false)
 	if err := b.ShareLibrary(a.id, "qa", false); err != nil {
 		t.Fatal(err)
 	}
 	check(left, false)
+	check(right, true)
+	b.Lock()
+	cfg, _, err := load(b.path)
+	b.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := cfg.Peers[a.id]
+	if peer.sharesLibrary("qa") || !peer.sharesLibrary("new") {
+		t.Fatal(peer)
+	}
+	if err := b.ShareLibrary(a.id, "qa", true); err != nil {
+		t.Fatal(err)
+	}
+	check(left, true)
+}
+
+func TestLegacyLibraryDefaults(t *testing.T) {
+	for _, raw := range []string{`{"Name":"none"}`, `{"Name":"some","Shared":"qa"}`} {
+		var peer Peer
+		if err := json.Unmarshal([]byte(raw), &peer); err != nil {
+			t.Fatal(err)
+		}
+		if !peer.sharesLibrary("qa") || !peer.sharesLibrary("private") {
+			t.Fatal(peer)
+		}
+	}
 }

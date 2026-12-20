@@ -47,7 +47,7 @@ type TransferStats struct {
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
 	library           bool
-	shares            func() string
+	shares            func(string) bool
 	ctx               context.Context
 	conn              *websocket.Conn
 	secret            []byte

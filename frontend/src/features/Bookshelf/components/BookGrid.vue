@@ -73,7 +73,8 @@ const props = defineProps({
   listView: { type: Boolean, default: false },
 });
 
-const { pages, vProgress } = useShelfProgress(props, BookService.ShelfState);
+const { pages, vProgress, refreshProgress } = useShelfProgress(props, BookService.ShelfState);
+defineExpose({ refreshProgress });
 
 const rename = ref(null);
 const vFocusName = { mounted(el) { el.focus(); el.select(); } };

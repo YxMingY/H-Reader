@@ -39,7 +39,7 @@
               <ul class="sources-list">
                 <li v-for="source in remote" :key="source.id" class="source-row" :class="{active:activeId===source.id}">
                   <button class="source-open" :disabled="busy" @click="emit('remoteOpen',source)">
-                    <strong>{{source.Name}}</strong>
+                    <span class="source-heading"><strong>{{source.Name}}</strong></span>
                     <span class="source-path">{{source.device}} · {{source.Kind==='zotero'?'Zotero':'PDF 文件夹'}}{{source.Local?' · 同账号':''}}</span>
                   </button>
                   <button class="text-button" :disabled="busy" @click="emit('download',source)">下载整库</button>
@@ -124,6 +124,7 @@ onBeforeUnmount(() => {
 .sources-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; }
 .sources-symbol { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-color); color: var(--accent-color); }
 .sources-symbol svg { width: 22px; height: 22px; }
+h3 { margin: 18px 0 6px; font-family: var(--title-font, inherit); font-size: 12px; font-weight: 500; line-height: 1.5; color: var(--text-secondary); }
 h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.3px; }
 .description { margin: 9px 0 22px; color: var(--text-secondary); line-height: 1.7; }
 .icon-button { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 22px; cursor: pointer; }

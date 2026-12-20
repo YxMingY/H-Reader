@@ -33,7 +33,7 @@ function decide(yes) {
         <h3>与 {{ request.Name }} 配对</h3>
         <p>请核对两台设备上的验证码，只有完全一致时才在双方确认。</p>
         <strong>{{ request.Code }}</strong>
-        <p>配对不会传输阅读数据。后续同步将包含 API Key，任一端均可为双方开启默认同步。</p>
+        <p>配对后默认共享现有和新增书库，对方可阅读和下载 PDF。可在设备管理中取消共享。后续同步将包含 API Key，任一端均可为双方开启默认同步。</p>
         <footer>
           <button @click="decide(false)">拒绝</button>
           <button :disabled="request.Confirmed" @click="decide(true)">{{ request.Confirmed ? '等待对方确认' : '确认配对' }} · {{ Math.max(0, Math.ceil((request.Expires - Date.now()) / 1000)) }} 秒</button>

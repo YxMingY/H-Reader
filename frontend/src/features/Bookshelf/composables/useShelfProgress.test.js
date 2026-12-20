@@ -15,14 +15,14 @@ function shelf(t, read) {
   };
   const props = shallowReactive({ active: true, coverCache: new Map() });
   const scope = effectScope();
-  const { pages, vProgress } = scope.run(() => useShelfProgress(props, read));
+  const { pages, vProgress, refreshProgress } = scope.run(() => useShelfProgress(props, read));
   t.after(() => {
     scope.stop();
     if (original) globalThis.IntersectionObserver = original;
     else delete globalThis.IntersectionObserver;
   });
   return {
-    props, pages,
+    props, pages, refreshProgress,
     add(path) {
       const target = {};
       vProgress.mounted(target, { value: path });
@@ -75,4 +75,23 @@ test('stale lookup cannot replace new progress after returning or reloading the 
   pending.shift()({ Page: 9 });
   await setImmediate();
   assert.equal(view.pages.get('paper'), 9);
+});
+
+test('sync replaces only matching progress without clearing displayed pages', async t => {
+  const calls = [];
+  const view = shelf(t, async path => {
+    calls.push(path);
+    return { BookHash: path + '-hash', Page: calls.length + 1 };
+  });
+  view.add('a').show();
+  view.add('b').show();
+  await setImmediate();
+  view.refreshProgress(new Set(['a-hash']));
+  assert.equal(view.pages.get('a'), 2);
+  await setImmediate();
+  assert.deepEqual(calls, ['a', 'b', 'a']);
+  assert.equal(view.pages.get('a'), 4);
+  view.refreshProgress(null);
+  await setImmediate();
+  assert.deepEqual(calls, ['a', 'b', 'a', 'a', 'b']);
 });

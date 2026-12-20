@@ -387,9 +387,10 @@ async function refreshSynchronizedData(records) {
     })());
   }
   if (view.value === 'library' && (!records || records.some(k => k.Entity === 'books' || k.Entity === 'reading_progress'))) {
-    work.push((async () => {
-      if (await bookshelfRef.value?.loadLibrary() === false) throw new Error('读取书架失败');
-    })());
+    const hashes = records && new Set(records
+      .filter(k => k.Entity === 'books' || k.Entity === 'reading_progress')
+      .map(k => k.ID));
+    bookshelfRef.value?.refreshProgress(hashes);
   }
   const results = await Promise.allSettled(work);
   const failure = results.find(result => result.status === 'rejected');

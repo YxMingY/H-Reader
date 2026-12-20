@@ -158,7 +158,7 @@
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
             <button v-if="available.length" class="btn-link" :disabled="!!job" @click="remote.prepare(available,'restore')">从已连接设备补齐 {{ available.length }} 份…</button>
           </p>
-          <BookGrid v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
+          <BookGrid ref="bookGrid" v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
             :library-id="activeLibrary?.id" @changed="changed" :editable="editable || canEditZotero" @drag="(b,e)=>!b.remote && drag(b,e)" @menu="openFileMenu" @pin="pin"
             @toggle="toggleBook" @export="exportBooks([$event.path])" @select="selectBook" />
           <p v-else class="empty-msg">
@@ -235,7 +235,7 @@ const props = defineProps({
 
 const shelf = useLibrary(BookService);
 const {
-  reconcile, loading, showOnboarding, chooseDir, loadLibrary,
+  reconcile, loading, showOnboarding, chooseDir,
   zoteroLoading, zoteroError, setZoteroMode, refreshZotero,
   initialized, libraries, onboardingZotero, sourceBusy, sourceError,
   chooseFolder, openLibrary, removeLibrary, answerZoteroOffer,
@@ -550,10 +550,10 @@ const selectBook = (book) => {
   emit('select', book);
 };
 
-// 暴露方法供外部调用
+const bookGrid = ref(null);
 defineExpose({
   chooseDir,
-  loadLibrary       // 暴露加载图书的方法
+  refreshProgress: hashes => bookGrid.value?.refreshProgress(hashes),
 });
 </script>
 

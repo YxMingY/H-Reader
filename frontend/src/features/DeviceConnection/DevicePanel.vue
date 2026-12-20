@@ -115,7 +115,7 @@ async function remove(id) {
           <p>共享给此设备的书库 · 对方可阅读和下载 PDF，已下载的副本会保留。</p>
           <p v-if="state.online[id] && !state.libraries?.[id]">对方需升级 H-Reader 才能访问书库。</p>
           <label v-for="entry in sources" :key="entry.id" style="display:block" :title="entry.path">
-            <input type="checkbox" :checked="peer.Shared?.split(',').includes(entry.id)"
+            <input type="checkbox" :checked="!peer.Excluded?.split(',').includes(entry.id)"
               @change="run(()=>api.ShareLibrary(id,entry.id,$event.target.checked))">
             {{entry.name}} · {{entry.kind==='zotero'?'Zotero':entry.path}}
           </label>
