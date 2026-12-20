@@ -1,5 +1,14 @@
 <template>
   <div class="library-view">
+    <p v-if="remoteError" class="source-error">{{remoteError}}</p>
+    <div v-if="pending" class="transfer" role="region">
+      <strong>{{pending.action==='restore'?'补齐到本机 Zotero':'下载到本地'}} · {{pending.files.length}} 份 PDF · {{pending.size<1048576 ? Math.ceil(pending.size/1024)+' KB' : (pending.size/1048576).toFixed(1)+' MB'}}</strong>
+      <span>{{pending.action==='restore'?'将写入已有附件，离线时暂存，Zotero 可能继续同步这些文件。':'同名不同内容将保留两份。'+(pending.whole?'所选目录将添加为本地书库。':'')}}</span>
+      <button @click="pending=null">取消</button>
+      <button @click="remote.run(pending)">{{pending.action==='restore'?'确认补齐':'选择保存目录…'}}</button>
+    </div>
+    <div v-if="job" class="transfer" role="status">{{job.label}} {{progress}} <button @click="remote.cancel">{{job.saving?'暂停':'取消'}}</button></div>
+    <div v-if="failure" class="transfer" role="status">{{failure}} <button v-if="resumePlan && !job" @click="remote.run(resumePlan)">继续下载</button><button @click="failure='';resumePlan=null">关闭</button></div>
     <p v-if="refreshError" class="source-error" role="alert">{{ refreshError }}</p>
     <p v-if="sourceError" class="source-error" role="alert">{{ sourceError }}</p>
     <div v-if="!initialized" class="loading-state" role="status">正在加载书架…</div>
@@ -9,7 +18,7 @@
       :has-api-key="hasApiKey"
       :default-folder="scanDir"
       :busy="sourceBusy || loading"
-      :has-libraries="libraries.length > 0"
+      :has-libraries="libraries.length > 0 || sources.length > 0"
       @settings-opened="openSettings"
       @choose-folder="chooseDir"
       @manage-libraries="managerOpen = true"
@@ -34,12 +43,16 @@
           <div class="folder-path" :title="scanDir || '未选择文件夹'">
             {{ scanDir || '未选择文件夹' }}
           </div>
-          <span v-if="zoteroMode && zoteroLibrary && !zoteroLibrary.localApiSetup"
+          <span v-if="!current && zoteroMode && zoteroLibrary && !zoteroLibrary.localApiSetup"
             class="connection-status" tabindex="0" role="img" :aria-label="zoteroStatusLabel"
             aria-describedby="zotero-status-tooltip" @mouseenter="positionZoteroTooltip" @focus="positionZoteroTooltip">
             <span class="connection-dot" :class="{ connected: zoteroLibrary.server, warning: zoteroLibrary.syncError || queueError }" aria-hidden="true"></span>
             <span id="zotero-status-tooltip" class="connection-tooltip" :style="zoteroTooltipStyle" role="tooltip">{{ zoteroStatusLabel }}</span>
           </span>
+        </div>
+        <div v-if="current" class="library-tools">
+          <button :disabled="job || !remotePDFs.length" @click="remote.prepare(remotePDFs,'save',true)">下载整个书库</button>
+          <button @click="remote.refresh">刷新</button>
         </div>
         <div v-if="hasZotero" class="library-tools" role="group" aria-label="书架模式">
           <button type="button" :disabled="loading || sourceBusy" :aria-pressed="!zoteroMode" @click="setZoteroMode(false)">文件夹</button>
@@ -70,7 +83,7 @@
           <button type="button" class="btn-link" @click="setZoteroMode(false)">返回文件夹模式</button>
         </div>
       </section>
-      <p v-else-if="zoteroMode && zoteroError" class="empty-msg" role="alert">{{ zoteroError }}</p>
+      <p v-else-if="!current && zoteroMode && zoteroError" class="empty-msg" role="alert">{{ zoteroError }}</p>
 
       <div v-else class="library-layout">
         <nav class="folder-nav" aria-label="书架目录" @contextmenu.self="folderMenu($event,activeFolder,true)">
@@ -120,25 +133,33 @@
             <label><input v-model="searchAll" type="checkbox"> 搜索全书架</label>
             <button type="button" :aria-pressed="listView" @click="listView = !listView">列表视图</button>
             <button type="button" :aria-pressed="selecting" @click="toggleSelection">{{ selecting ? '取消多选' : '多选' }}</button>
-            <button v-if="selecting && canEditZotero" :disabled="!selected.size || busy" @click="z.batch($event)">整理分类…</button>
+            <button v-if="selecting && canEditZotero && !remoteSelection.length" :disabled="!selected.size || busy" @click="z.batch($event)">整理分类…</button>
             <template v-if="selecting && editable">
               <button :disabled="!selection.length" @click="batch('move',$event)">移动到…</button>
               <button :disabled="!selection.length" @click="batch('trash',$event)">移到回收站…</button>
             </template>
-            <button v-if="selecting" type="button" :disabled="exporting || !selected.size" @click="exportBooks([...selected])">导出阅读数据（{{ selected.size }}）</button>
+            <button v-if="selecting && remoteSelection.length" :disabled="!!job" @click="remote.prepare(remoteSelection,'save')">下载所选 PDF（{{remoteSelection.length}}）</button>
+            <button v-if="selecting && !current && !remoteSelection.length" type="button" :disabled="exporting || !selected.size" @click="exportBooks([...selected])">导出阅读数据（{{ selected.size }}）</button>
           </div>
-          <p v-if="selecting" class="location"><template v-if="editable">可批量管理所选文件。</template>导出只包含阅读记录和聊天图片。</p>
+          <p v-if="selecting && !current" class="location"><template v-if="editable">可批量管理所选文件。</template>导出只包含阅读记录和聊天图片。</p>
           <div class="shelf-heading" aria-live="polite">
             <h2>{{ searchingEverywhere ? allLabel : activeFolderLabel }}</h2>
             <span v-if="zoteroMode">{{ visibleBooks.length }} 条文献 · {{ attachmentCount }} 份 PDF</span>
             <span v-else>{{ visibleBooks.length }} 份</span>
           </div>
           <p v-if="zoteroMode && busy && !syncing" class="location" role="status">正在更新，请留意 Zotero 授权提示…</p>
+          <div v-if="zoteroMode && !current && zoteroLibrary?.pending?.length" class="location">
+            待同步 {{ zoteroLibrary.pending.length }} 项 · {{ zoteroLibrary.pending.at(-1) }}
+            <span v-if="zoteroLibrary.syncError || queueError">{{ zoteroLibrary.syncError || queueError }}</span>
+            <button class="btn-link" v-if="zoteroLibrary.server && queueError" :disabled="busy" @click="syncQueue">重试</button>
+            <button class="btn-link" :disabled="busy" @click="undoLastBatch">撤销最后一批…</button>
+          </div>
           <p v-if="zoteroMode && zoteroLibrary?.missing" class="location">
             文库中有 {{ zoteroLibrary.missing }} 份 PDF 缺少本地文件
+            <button v-if="available.length" class="btn-link" :disabled="!!job" @click="remote.prepare(available,'restore')">从已连接设备补齐 {{ available.length }} 份…</button>
           </p>
           <BookGrid v-if="visibleBooks.length" :active="active" :books="visibleBooks" :cover-cache="previewCache" :list-view="listView" :show-item-title="zoteroMode"  :selected="selecting ? selected : null"
-            :library-id="activeLibrary?.id" @changed="changed" :editable="editable || canEditZotero" @drag="drag" @menu="openFileMenu" @pin="pin"
+            :library-id="activeLibrary?.id" @changed="changed" :editable="editable || canEditZotero" @drag="(b,e)=>!b.remote && drag(b,e)" @menu="openFileMenu" @pin="pin"
             @toggle="toggleBook" @export="exportBooks([$event.path])" @select="selectBook" />
           <p v-else class="empty-msg">
             {{ searchTerm ? '没有匹配的 PDF' : zoteroMode ? '这里没有可打开的 PDF' : books.length ? '此目录下没有 PDF，可展开查看子目录' : '扫描目录中没有 PDF' }}
@@ -161,7 +182,7 @@
     <LibrarySources
       :open="managerOpen || Boolean(onboardingZotero)"
       :discovered-path="onboardingZotero"
-      :entries="libraries"
+      :entries="libraries" :remote="sources" @remote-open="remote.open" @download="downloadSource"
       :active-id="activeLibrary?.id || ''"
       :busy="sourceBusy || loading"
       :error="sourceError"
@@ -198,16 +219,27 @@ import ContextMenu from './components/ContextMenu.vue';
 import ConfirmPopover from './components/ConfirmPopover.vue';
 import { useFileOperations } from './composables/useFileOperations';
 import { groupPDFs } from './composables/zoteroGroups';
+import { useRemoteLibraries } from './composables/useRemoteLibraries';
 import { useShelfUpdates } from './composables/useShelfUpdates';
 import LibrarySources from './components/LibrarySources.vue';
 
 // 使用图书库管理 composable
+const props = defineProps({
+  active: { type: Boolean, default: true },
+  /** API Key 是否已设置 */
+  hasApiKey: {
+    type: Boolean,
+    default: false
+  }
+});
+
+const shelf = useLibrary(BookService);
 const {
-  reconcile, books, directories, loading, scanDir, showOnboarding, chooseDir, loadLibrary, hasZotero, zoteroMode, zoteroLibrary,
+  reconcile, loading, showOnboarding, chooseDir, loadLibrary,
   zoteroLoading, zoteroError, setZoteroMode, refreshZotero,
-  initialized, libraries, activeLibrary, onboardingZotero, sourceBusy, sourceError,
+  initialized, libraries, onboardingZotero, sourceBusy, sourceError,
   chooseFolder, openLibrary, removeLibrary, answerZoteroOffer,
-} = useLibrary(BookService);
+} = shelf;
 
 const selecting = ref(false);
 const selected = ref(new Set());
@@ -223,12 +255,24 @@ async function exportBooks(paths) {
   if (await exportData({ paths, full: false, providers: false, preferences: false }) && selecting.value) toggleSelection();
 }
 const managerOpen = ref(false);
+const remote = useRemoteLibraries(shelf, BookService, () => props.active, managerOpen);
+const { current, sources, scanDir, activeLibrary, books, directories, zoteroMode, zoteroLibrary,
+  pending, failure, resumePlan, job, progress, error:remoteError } = remote;
+const hasZotero = computed(()=>!current.value && shelf.hasZotero.value);
+const remotePDFs = computed(()=>current.value ? remote.rows.value?.pdfs || [] : (zoteroLibrary.value?.pdfs || []).filter(p=>p.book.remote));
+const available = computed(()=>remotePDFs.value.filter(p=>p.book.remote.target));
+const remoteSelection = computed(()=>remotePDFs.value.filter(p=>selected.value.has(p.book.path)));
+async function downloadSource(source) {
+  await remote.open(source);
+  if (current.value===source && !managerOpen.value) remote.prepare(remotePDFs.value,'save',true);
+}
+
 function closeSources() {
   managerOpen.value = false;
   if (onboardingZotero.value) void answerZoteroOffer(false);
 }
 async function openSavedLibrary(entry) {
-  if (await openLibrary(entry)) managerOpen.value = false;
+  if (await openLibrary(entry)) { current.value=null; managerOpen.value=false; }
 }
 
 const previewCache = shallowRef(new Map());
@@ -275,6 +319,7 @@ watch([scanDir, zoteroMode], () => {
 
 const fileBooks = computed(() => {
   // Use the native path separator so Unix filenames can contain backslashes.
+  if (current.value) return remotePDFs.value.map(({book,filename})=>({book,filename,folder:book.remote.relative.split('/').slice(0,-1).join('/')}));
   const separator = books.value[0]?.path.startsWith('/') ? '/' : '\\';
   const normalizedRoot = separator === '/' ? scanDir.value : scanDir.value.replaceAll('/', separator);
   const root = normalizedRoot.endsWith(separator) ? normalizedRoot : normalizedRoot + separator;
@@ -313,7 +358,7 @@ const zoteroFolders = computed(() => {
       const path = String(collection.id);
       const labels = [...names, collection.name];
       entries.push({
-        key:collection.key,version:collection.version,path, name: collection.name, label: labels.join(' › '), ancestors,
+        remote:collection.remote,key:collection.remote?'':collection.key,version:collection.version,path, name: collection.name, label: labels.join(' › '), ancestors,
         hasChildren: children.has(collection.id),
       });
       append(collection.id, [...ancestors, path], labels);
@@ -365,22 +410,13 @@ const visibleBooks = computed(() => libraryBooks.value.filter(({ book, folderIds
 
 const attachmentCount = computed(() => visibleBooks.value.reduce((n, item) => n + (item.attachments?.length || 1), 0));
 
-const props = defineProps({
-  active: { type: Boolean, default: true },
-  /** API Key 是否已设置 */
-  hasApiKey: {
-    type: Boolean,
-    default: false
-  }
-});
-
-const { update, refreshError } = useShelfUpdates(BookService, () => props.active, scanDir, zoteroMode,
+const { update, refreshError } = useShelfUpdates(BookService, () => props.active && !current.value, shelf.scanDir, shelf.zoteroMode,
   () => loading.value || zoteroLoading.value || sourceBusy.value, reconcile);
 const local =
   useFileOperations(BookService, activeLibrary, fileFolders, activeFolder, expandedFolders, selected, selection, update);
 
 const { editable, popup, draft, notice, busy, over, batch, reset } = local;
-const z = useZoteroOperations(BookService,local,activeLibrary,zoteroLibrary,folderByPath,activeFolder,expandedFolders,selected,searchingEverywhere,update);
+const z = useZoteroOperations(BookService,local,activeLibrary,computed(()=>current.value ? null : shelf.zoteroLibrary.value),folderByPath,activeFolder,expandedFolders,selected,searchingEverywhere,update);
 const syncing = ref(false);
 const queueError = ref('');
 const zoteroTooltipStyle = ref({});
@@ -395,6 +431,20 @@ const zoteroStatusLabel = computed(() => {
   if (error) return `Zotero 同步暂停：${error}`;
   return zoteroLibrary.value?.server ? 'Zotero 已连接' : 'Zotero 离线';
 });
+function undoLastBatch(event) {
+  const id = activeLibrary.value.id;
+  popup.value = { x:event.clientX, y:event.clientY, label:'撤销最后一批待同步操作？已写入 Zotero 的修改会保留。', action:'撤销',
+    run:async () => {
+      if (busy.value || activeLibrary.value?.id !== id) return;
+      busy.value = true;
+      try {
+        await BookService.ChangeZotero(id,'offline',[],'last');
+        queueError.value = '';
+      } catch(e) { local.notify(String(e)); }
+      finally { busy.value = false; await update(); }
+    },
+  };
+}
 async function syncQueue() {
   const id = activeLibrary.value?.id;
   if (!id || syncing.value || local.busy.value || !zoteroLibrary.value?.server) return;
@@ -417,12 +467,22 @@ watch(() => zoteroLibrary.value, library => {
   if (library && !library.pending?.length && !library.syncError) queueError.value = '';
 });
 watch([() => zoteroLibrary.value?.server, () => zoteroLibrary.value?.pending?.length, zoteroMode, () => props.active], ([server,count,enabled,visible]) => {
-  if (server && count && enabled && visible && !zoteroLibrary.value.syncError) void syncQueue();
+  if (!current.value && server && count && enabled && visible && !zoteroLibrary.value.syncError) void syncQueue();
 }, {flush:'post'});
-const canEditZotero = computed(()=>zoteroMode.value && z.allowed.value);
-const operation = name => (...args) => (zoteroMode.value ? z : local)[name](...args);
+const canEditZotero = computed(()=>!current.value && zoteroMode.value && z.allowed.value);
+const operation = name => (...args) => {
+  if (!current.value && name==='folderMenu' && folderByPath.value.get(args[1])?.remote) return;
+  if (!current.value) return (zoteroMode.value ? z : local)[name](...args);
+  if (name==='folderMenu') {
+    const [event,path]=args;
+    const pdfs=remotePDFs.value.filter(p=>!path || (zoteroMode.value ?
+      (path===unfiled?!p.collectionIds.length:p.collectionIds.some(id=>String(id)===path || folderByPath.value.get(String(id))?.ancestors.includes(path))) :
+      p.book.remote.relative.startsWith(path+'/')));
+    if(pdfs.length)popup.value={x:event.clientX,y:event.clientY,items:[{label:'下载此目录',icon:'folder',run:()=>remote.prepare(pdfs,'save',true)}]};
+  }
+};
 const [begin, saveFolder, folderMenu, fileMenu] = ['begin','saveFolder','folderMenu','fileMenu'].map(operation);
-const drag=useShelfDrag(BookService,activeLibrary,zoteroMode,()=>props.active,selected,books,zoteroLibrary,local,z);
+const drag=useShelfDrag(BookService,activeLibrary,zoteroMode,()=>props.active,selected,books,shelf.zoteroLibrary,local,z);
 const dropTarget = useShelfImport(BookService, local, update, activeLibrary, zoteroMode, zoteroLibrary, folderByPath,
   () => props.active && !managerOpen.value && !onboardingZotero.value && !sourceBusy.value && !loading.value &&
     !zoteroLoading.value && !popup.value && !draft.value && !busy.value);
@@ -441,6 +501,15 @@ function blankMenu(event) {
   if (!event.target.closest('button, input, label, .book-card')) folderMenu(event,activeFolder,true);
 }
 function openFileMenu(event,book,rename,child) {
+  if(book.remote) {
+    const pdf=remotePDFs.value.find(p=>p.book.path===book.path);
+    if(!pdf)return;
+    const items=[{label:'打开阅读',icon:'open',run:()=>selectBook(book)},
+      {label:'下载到本地…',icon:'folder',run:()=>remote.prepare([pdf],'save')}];
+    if(book.remote.target)items.push({label:'补齐到本机 Zotero…',icon:'add',run:()=>remote.prepare([pdf],'restore')});
+    popup.value={x:event.clientX,y:event.clientY,items};
+    return;
+  }
   fileMenu(event,book,rename,selectBook,exportBooks,child);
 }
 watch(() => props.active, visible => { if (!visible) reset(); });
@@ -469,6 +538,11 @@ const openSettings = () => {
  * @param {Object} book - 选中的图书记录
  */
 const selectBook = (book) => {
+  if(book.remote){
+    if(!job.value)void remote.run({files:[{pdf:{book,filename:book.title},paths:['']}],action:'read'},b=>emit('select',b));
+    else local.notify('正在传输，请稍候或暂停下载');
+    return;
+  }
   if (zoteroMode.value) {
     const item = zoteroLibrary.value.pdfs.find(a => a.book.path === book.path);
     if (item) remember(item,'recent',item.key);
@@ -484,6 +558,9 @@ defineExpose({
 </script>
 
 <style scoped>
+.transfer { display:flex; align-items:center; flex-wrap:wrap; gap:10px; position:sticky; top:0; z-index:5; background:var(--reader-group); color:var(--reader-ink); font-size:13px; padding:12px; border-radius:8px; margin-bottom:12px; overflow-wrap:anywhere; }
+.transfer button { cursor:pointer; background:var(--reader-surface); border:1px solid var(--reader-line); color:var(--reader-accent); padding:5px 10px; border-radius:6px; }
+
 .shelf-layer { position:fixed; inset:0; z-index:5000; }
 .shelf-layer :deep(.sheet), .shelf-notice {
   position:fixed; box-sizing:border-box; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px);

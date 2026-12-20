@@ -123,7 +123,7 @@ func TestReconcileDeletedCollection(t *testing.T) {
 			if tc.present {
 				l.Collections = []ZoteroCollection{{Key: "ABCD2345", Version: 2}}
 			}
-			if err := q.reconcileDeletedCollections(&l); err != nil {
+			if err := q.reconcileCompleted(&l); err != nil {
 				t.Fatal(err)
 			}
 			q.overlay(&l)
@@ -142,5 +142,54 @@ func TestReconcileDeletedCollection(t *testing.T) {
 				t.Fatal("unexpected persisted queue state")
 			}
 		})
+	}
+}
+
+func TestRestoreStagedUntilNativeSyncCatchesUp(t *testing.T) {
+	root := syntheticQueueRoot(t)
+	l, err := readZoteroSQLite(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := l.MissingPDFs[0]
+	r := queuedEdit{Change: ZoteroChange{Action: "restore", Key: p.Key, Source: p.Owner, Version: p.AttachmentVersion}, File: p.Filename, Batch: "qa"}
+	q := editQueue{dir: t.TempDir(), Root: root, Server: "qa"}
+	path := q.path(r)
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("%PDF-1.4 restored")
+	if err = os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.Hash, err = digestPDF(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Entries = []queuedEdit{r}
+	q.overlay(&l)
+	if len(l.MissingPDFs) != 0 || len(l.PDFs) != 3 || l.PDFs[2].Book.Path != path || l.SyncError != "" {
+		t.Fatal(l)
+	}
+	dest := filepath.Join(root, "storage", p.Key, r.File)
+	if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(dest, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = readZoteroSQLite(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Server = q.Server
+	if err = q.reconcileCompleted(&l); err != nil || len(q.Entries) != 0 {
+		t.Fatal(err, q)
+	}
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("staged file retained")
+	}
+	if h, err := digestPDF(dest); err != nil || h != r.Hash {
+		t.Fatal("native copy changed")
 	}
 }

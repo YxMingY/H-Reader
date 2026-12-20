@@ -11,6 +11,7 @@ async function mount(t, name, api, props = {}) {
   const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
     .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
     .replace(/import (\{[^}]+\}) from '.\/devices'/, 'const $1 = globalThis.testDevices')
+    .replace('import { BookService } from "../../../bindings/hreader/services/book"', 'const BookService = globalThis.testDevices.books')
     .replace("import SyncPreview from './SyncPreview.vue'", 'const SyncPreview = { render: () => null }')
     .replace("import { Events } from '@wailsio/runtime'", 'const Events = globalThis.testDevices.events')
   const state = shallowRef({ name: 'A', peers: { b: { Name: 'B' } }, online: { b: true } })
@@ -22,7 +23,8 @@ async function mount(t, name, api, props = {}) {
   } }
   const notice = ref('')
   const show = text => { notice.value = text }
-  globalThis.testDevices = { api, state, syncDevice, error: ref(''), events, notice, show, poll: async () => {} }
+  const books = { GetLibraryList: async () => ({entries:[{id:'library-a',kind:'folder',name:'Test PDF',path:'/test'}]}) }
+  globalThis.testDevices = { api, books, run: action => action(), state, syncDevice, error: ref(''), events, notice, show, poll: async () => {} }
   const component = await import('data:text/javascript;base64,' + Buffer.from(code + `\n// mount ${++mountID}`).toString('base64'))
   delete globalThis.testDevices
   const node = (text = '') => ({ text, children: [], focus() {}, addEventListener() {} })
@@ -153,3 +155,19 @@ for (const [peer, expected] of [
     if (peer !== 'repair') assert.doesNotMatch(view.text(), /请重新配对/)
   })
 }
+
+test('书库授权只修改当前管理的设备和书库', async t => {
+  let grant
+  const view = await mount(t,'DevicePanel.vue',{
+    DefaultSyncStatus: async () => ({ Local:'off', Peer:'off' }),
+    ShareLibrary: async (...args) => { grant=args },
+  })
+  await view.click('管理')
+  await nextTick()
+  const walk = el => [el,...el.children.flatMap(walk)]
+  const checkbox = walk(view.body).find(el=>el.parent?.children.some(node=>node.text.includes('Test PDF')) && el.onChange)
+  assert.ok(checkbox)
+  assert.equal(grant,undefined)
+  await checkbox.onChange({target:{checked:true}})
+  assert.deepEqual(grant,['b','library-a',true])
+})

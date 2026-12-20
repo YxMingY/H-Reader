@@ -70,7 +70,11 @@ func (q *editQueue) save() error {
 	return os.Rename(f.Name(), filepath.Join(q.dir, "pending.json"))
 }
 func (q *editQueue) path(r queuedEdit) string {
-	return filepath.Join(q.dir, filepath.Base(r.Change.Key), filepath.Base(r.File))
+	key := r.Change.Key
+	if r.Change.Action == "restore" {
+		key = "tmp-" + r.Batch
+	}
+	return filepath.Join(q.dir, filepath.Base(key), filepath.Base(r.File))
 }
 func digestPDF(path string) (string, error) {
 	f, err := os.Open(path)
@@ -157,6 +161,26 @@ func (q *editQueue) project(l *ZoteroLibrary, r queuedEdit) error {
 		return errZoteroChanged
 	}
 	switch c.Action {
+	case "restore":
+		for i, p := range l.MissingPDFs {
+			if p.Key != c.Key || p.Owner != c.Source || p.AttachmentVersion != c.Version || p.Filename != r.File {
+				continue
+			}
+			// The initial check runs before staging. Subsequent shelf reads
+			// expose the queued copy, including when the peer disconnects.
+			if r.Hash != "" {
+				path := q.path(r)
+				info, err := importSource(path)
+				if err != nil {
+					return err
+				}
+				p.Book.ID, p.Book.Path, p.Book.Version = path, path, fileVersion(info)
+				l.PDFs = append(l.PDFs, p)
+				l.MissingPDFs = slices.Delete(l.MissingPDFs, i, i+1)
+			}
+			return nil
+		}
+		return errZoteroChanged
 	case "import":
 		path := q.path(r)
 		info, err := importSource(path)
@@ -305,18 +329,29 @@ func (q *editQueue) project(l *ZoteroLibrary, r queuedEdit) error {
 	return nil
 }
 
-var editLabels = map[string]string{"create": "新建分类", "rename": "重命名分类", "nest": "移动分类", "import": "导入 PDF", "trashCollection": "分类移至回收站", "trashItem": "文献移至回收站", "trashAttachment": "附件移至回收站", "add": "添加到分类", "move": "移动文献", "remove": "移出分类", "title": "修改文献标题", "attachmentTitle": "修改附件标题", "reassign": "更改附件归属"}
+var editLabels = map[string]string{"restore": "补齐 PDF", "create": "新建分类", "rename": "重命名分类", "nest": "移动分类", "import": "导入 PDF", "trashCollection": "分类移至回收站", "trashItem": "文献移至回收站", "trashAttachment": "附件移至回收站", "add": "添加到分类", "move": "移动文献", "remove": "移出分类", "title": "修改文献标题", "attachmentTitle": "修改附件标题", "reassign": "更改附件归属"}
 
-// A complete, verified online collection list can confirm that a queued
-// deletion has already been applied. Do not replay it or bypass other conflicts.
-func (q *editQueue) reconcileDeletedCollections(l *ZoteroLibrary) error {
+// Only remove a prefix independently confirmed by the current Zotero instance.
+// Native sync may already have downloaded exactly the requested PDF.
+func (q *editQueue) reconcileCompleted(l *ZoteroLibrary) error {
 	if l.Server == "" || (q.Server != "" && l.Server != q.Server) {
 		return nil
 	}
 	n := 0
 	for _, entry := range q.Entries {
 		c := entry.Change
-		if c.Action != "trashCollection" || !zKey.MatchString(c.Key) || l.folder(c.Key) != nil {
+		if !zKey.MatchString(c.Key) {
+			break
+		}
+		if c.Action == "restore" && entry.Hash != "" {
+			found := slices.IndexFunc(l.PDFs, func(p ZoteroPDF) bool { return p.Key == c.Key && p.Owner == c.Source })
+			if found < 0 {
+				break
+			}
+			if h, err := digestPDF(l.PDFs[found].Book.Path); err != nil || h != entry.Hash {
+				break
+			}
+		} else if c.Action != "trashCollection" || l.folder(c.Key) != nil {
 			break
 		}
 		n++
@@ -324,10 +359,19 @@ func (q *editQueue) reconcileDeletedCollections(l *ZoteroLibrary) error {
 	if n == 0 {
 		return nil
 	}
+	done := q.Entries[:n]
 	q.Entries = q.Entries[n:]
 	q.Problem = ""
 	q.Uncertain = false
-	return q.save()
+	if err := q.save(); err != nil {
+		return err
+	}
+	for _, r := range done {
+		if r.Change.Action == "restore" {
+			q.cleanup(r)
+		}
+	}
+	return nil
 }
 
 func (q *editQueue) overlay(l *ZoteroLibrary) {
@@ -367,7 +411,7 @@ func (a *BookService) ReadZoteroLibrary(dir string) (ZoteroLibrary, error) {
 			if err != nil {
 				return l, err
 			}
-			if err = q.reconcileDeletedCollections(&l); err != nil {
+			if err = q.reconcileCompleted(&l); err != nil {
 				return l, err
 			}
 			q.overlay(&l)
@@ -435,7 +479,7 @@ func (e *zoteroEditor) offlineChange(id, root string, changes []ZoteroChange, un
 		if c.Action == "create" {
 			c.Key = tempKey()
 		}
-		if c.Action == "import" || editLabels[c.Action] == "" {
+		if c.Action == "restore" || c.Action == "import" || editLabels[c.Action] == "" {
 			return res, errZoteroChanged
 		}
 		switch c.Action {
@@ -455,7 +499,7 @@ func (e *zoteroEditor) offlineChange(id, root string, changes []ZoteroChange, un
 	return res, q.save()
 }
 func (q *editQueue) cleanup(r queuedEdit) {
-	if !strings.HasPrefix(r.Change.Key, "tmp-") || !zoteroPathSegment(r.File) {
+	if (r.Change.Action != "restore" && !strings.HasPrefix(r.Change.Key, "tmp-")) || !zoteroPathSegment(r.File) {
 		return
 	}
 	path := q.path(r)
@@ -508,7 +552,7 @@ func (e *zoteroEditor) sendHead(api zoteroLocalAPI, q *editQueue) error {
 	var plan zPatch
 	var info os.FileInfo
 	var err error
-	if c.Action == "import" {
+	if c.Action == "import" || c.Action == "restore" {
 		info, err = importSource(q.path(r))
 		if err != nil {
 			return err
@@ -538,6 +582,11 @@ func (e *zoteroEditor) sendHead(api zoteroLocalAPI, q *editQueue) error {
 	key := c.Key
 	var version int64
 	switch c.Action {
+	case "restore":
+		if err = e.restorePDF(api, q.Root, c, q.path(r), r.File); err != nil {
+			return err
+		}
+		version = c.Version
 	case "import":
 		item, err := e.importAttachment(api, q.Root, c.Target, q.path(r), info)
 		if err != nil {

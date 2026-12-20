@@ -8,6 +8,7 @@
 <script>
 import { readCover } from './coverCache.js';
 import * as pdfjs from 'pdfjs-dist';
+import { RemoteCover } from "../../../../bindings/hreader/networkservice.js";
 import { BookService } from '../../../../bindings/hreader/services/book';
 
 // Limit concurrent full-file reads and keep only a bounded set of previews.
@@ -20,6 +21,7 @@ const maxPreviews = 200;
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
 const props = defineProps({
+  remote: Object,
   version: String,
   path: { type: String, required: true },
   cache: { type: Map, required: true },
@@ -44,7 +46,7 @@ async function load() {
   const key = JSON.stringify([path, version]);
   let hit;
   try {
-    hit = await readCover(cache, key, () => BookService.ShelfCover(path, version));
+    hit = await readCover(cache, key, () => props.remote ? RemoteCover(props.remote.peer,props.remote.library,props.remote.id) : BookService.ShelfCover(path, version));
   } catch {
     // A stale file snapshot must not trigger a full PDF read.
     return;
@@ -56,6 +58,7 @@ async function load() {
     if (mounted) thumbnail.value = image;
   }
   if (hit) return show(hit);
+  if (props.remote) return;
   const slot = nextQueue++ % queues.length;
   queues[slot] = queues[slot].then(async () => {
       if (!mounted) return;

@@ -41,6 +41,7 @@ type ZoteroPDF struct {
 }
 
 type ZoteroLibrary struct {
+	MissingPDFs   []ZoteroPDF        `json:"missingPDFs"`
 	Pending       []string           `json:"pending"`
 	SyncError     string             `json:"syncError"`
 	Offline       bool               `json:"offline"`
@@ -131,7 +132,8 @@ func readZoteroSQLite(root string) (ZoteroLibrary, error) {
 	if err != nil {
 		return library, err
 	}
-	pdfs, missing, err := readZoteroPDFs(ctx, tx, root)
+	var absent []ZoteroPDF
+	pdfs, missing, err := readZoteroPDFs(ctx, tx, root, &absent)
 	if err != nil {
 		return library, err
 	}
@@ -153,14 +155,16 @@ func readZoteroSQLite(root string) (ZoteroLibrary, error) {
 			}
 		}
 	}
-	for _, pdf := range pdfs {
-		for j, id := range pdf.CollectionIDs {
-			if mapped, ok := ids[id]; ok {
-				pdf.CollectionIDs[j] = mapped
+	for _, group := range [][]ZoteroPDF{pdfs, absent} {
+		for _, pdf := range group {
+			for j, id := range pdf.CollectionIDs {
+				if mapped, ok := ids[id]; ok {
+					pdf.CollectionIDs[j] = mapped
+				}
 			}
 		}
 	}
-	lib := ZoteroLibrary{Offline: true, Collections: collections, PDFs: pdfs, Missing: missing}
+	lib := ZoteroLibrary{MissingPDFs: absent, Offline: true, Collections: collections, PDFs: pdfs, Missing: missing}
 	seen := map[string]bool{}
 	for _, p := range pdfs {
 		if p.Owner != p.Key && !seen[p.Owner] {
@@ -171,9 +175,26 @@ func readZoteroSQLite(root string) (ZoteroLibrary, error) {
 	return lib, nil
 }
 
+// Zotero 10 local writes compare clientVersion. The sync version is
+// independent, even when no edits happened between closing and reopening Zotero.
+func localVersionColumn(ctx context.Context, tx *sql.Tx, table string) (string, error) {
+	var ok bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='clientVersion' COLLATE NOCASE)", table).Scan(&ok); err != nil {
+		return "", err
+	}
+	if ok {
+		return "clientVersion", nil
+	}
+	return "version", nil // pre-10 schema
+}
+
 func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection, error) {
+	v, err := localVersionColumn(ctx, tx, "collections")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName, c.key,c.version
+		SELECT c.collectionID, COALESCE(c.parentCollectionID, 0), c.collectionName, c.key,c.`+v+`
 		FROM collections c JOIN libraries l USING (libraryID)
 		WHERE l.type = 'user'
 			AND NOT EXISTS (SELECT 1 FROM deletedCollections x WHERE x.collectionID = c.collectionID)
@@ -193,9 +214,13 @@ func readZoteroCollections(ctx context.Context, tx *sql.Tx) ([]ZoteroCollection,
 	return collections, rows.Err()
 }
 
-func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, int, error) {
+func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string, absent *[]ZoteroPDF) ([]ZoteroPDF, int, error) {
+	v, err := localVersionColumn(ctx, tx, "items")
+	if err != nil {
+		return nil, 0, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT i.itemID, i.key, owner.key,i.version,owner.version, COALESCE((SELECT v.value FROM itemData ad JOIN itemDataValues v USING(valueID) WHERE ad.itemID=i.itemID AND ad.fieldID=(SELECT fieldID FROM fieldsCombined WHERE fieldName='title')),''), a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
+		SELECT i.itemID, i.key, owner.key,i.`+v+`,owner.`+v+`, COALESCE((SELECT v.value FROM itemData ad JOIN itemDataValues v USING(valueID) WHERE ad.itemID=i.itemID AND ad.fieldID=(SELECT fieldID FROM fieldsCombined WHERE fieldName='title')),''), a.path, COALESCE(title.value, ''), COALESCE(c.collectionID, 0)
 		FROM itemAttachments a
 		JOIN items i USING (itemID)
 		JOIN items owner ON owner.itemID=COALESCE(a.parentItemID,i.itemID)
@@ -233,19 +258,22 @@ func readZoteroPDFs(ctx context.Context, tx *sql.Tx, root string) ([]ZoteroPDF, 
 				continue
 			}
 			path := filepath.Join(root, "storage", key, filename)
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				missing++
-				continue
-			}
 			if strings.TrimSpace(title) == "" {
 				title = filename
 			}
-			pdfs = append(pdfs, ZoteroPDF{
-				Book:            BookInfo{Version: fileVersion(info), ID: path, Path: path, Title: title},
-				AttachmentTitle: at, AttachmentVersion: av, OwnerVersion: ov, Owner: owner, Key: key, Filename: filename, CollectionIDs: []int64{},
-			})
-			pdf = &pdfs[len(pdfs)-1]
+			item := ZoteroPDF{Book: BookInfo{Title: title}, AttachmentTitle: at, AttachmentVersion: av, OwnerVersion: ov, Owner: owner, Key: key, Filename: filename, CollectionIDs: []int64{}}
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				missing++
+				if os.IsNotExist(err) {
+					*absent = append(*absent, item)
+					pdf = &(*absent)[len(*absent)-1]
+				}
+			} else {
+				item.Book.ID, item.Book.Path, item.Book.Version = path, path, fileVersion(info)
+				pdfs = append(pdfs, item)
+				pdf = &pdfs[len(pdfs)-1]
+			}
 		}
 		if pdf != nil && collectionID != 0 {
 			pdf.CollectionIDs = append(pdf.CollectionIDs, collectionID)

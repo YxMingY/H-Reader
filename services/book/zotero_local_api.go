@@ -144,10 +144,6 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 		if err != nil {
 			return ZoteroLibrary{}, err
 		}
-		if path == "" {
-			library.Missing++
-			continue
-		}
 		title := owner.Data.Title
 		if strings.TrimSpace(title) == "" {
 			title = data.Filename
@@ -161,7 +157,12 @@ func (api zoteroLocalAPI) readLibrary(root string) (ZoteroLibrary, error) {
 				pdf.CollectionIDs = append(pdf.CollectionIDs, id)
 			}
 		}
-		library.PDFs = append(library.PDFs, pdf)
+		if path == "" {
+			library.Missing++
+			library.MissingPDFs = append(library.MissingPDFs, pdf)
+		} else {
+			library.PDFs = append(library.PDFs, pdf)
+		}
 	}
 	return library, nil
 }

@@ -43,10 +43,10 @@ func regularItem(t string) bool {
 type zObject struct {
 	Version *int64
 	Data    struct {
-		Key, Name, Title, ItemType, ContentType, Filename, LinkMode string
-		ParentItem, ParentCollection                                any
-		Collections                                                 []string
-		Deleted                                                     json.RawMessage
+		MD5, Key, Name, Title, ItemType, ContentType, Filename, LinkMode string
+		ParentItem, ParentCollection                                     any
+		Collections                                                      []string
+		Deleted                                                          json.RawMessage
 	}
 }
 

@@ -26,6 +26,9 @@
           </div>
           <h4>书架封面</h4>
           <button class="settings-button" type="button" @click="clearCovers">清理封面缓存 · {{ coverSize }}</button>
+          <h4>远程书库</h4>
+          <button class="settings-button" type="button" @click="remoteCache(true)">清理 PDF 缓存 · {{ remoteSize }}</button>
+          <p class="settings-hint">包含未完成的传输。保留正在阅读的 PDF、已保存的副本和待补齐的附件。</p>
           <h4>聊天快捷键</h4>
           <label class="settings-label" for="sidebar-send-shortcut">右侧栏发送键</label>
           <select id="sidebar-send-shortcut" v-model="sidebarSendShortcut" class="settings-select">
@@ -185,6 +188,7 @@ import { ChatService } from '../../bindings/hreader/services/chat';
 
 const props = defineProps({
   open: Boolean,
+  currentPdf: String,
   beforeImport: Function,
   afterImport: Function,
   settings: { type: Object, required: true },
@@ -234,8 +238,18 @@ const routes = [
 ];
 const importBusy = ref(false);
 import { BookService } from '../../bindings/hreader/services/book';
+import { RemoteCache } from '../../bindings/hreader/networkservice';
+const remoteSize = ref('读取中');
+async function remoteCache(clear) {
+  try {
+    const bytes = await RemoteCache(clear, props.currentPdf || '');
+    if(clear)window.dispatchEvent(new Event('remote-cache-cleared'));
+    remoteSize.value = (bytes / 1048576).toFixed(1) + ' MB';
+  } catch { remoteSize.value = clear ? '清理失败' : '无法读取'; }
+}
 const coverSize = ref('读取中');
 watch(() => props.open, open => {
+  if (open) void remoteCache(false);
   if (open) BookService.CoverCacheSize().then(bytes => coverSize.value = (bytes / 1048576).toFixed(1) + ' MB').catch(() => coverSize.value = '无法读取');
 });
 async function clearCovers() {

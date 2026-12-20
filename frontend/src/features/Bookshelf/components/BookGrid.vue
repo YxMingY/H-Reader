@@ -2,7 +2,7 @@
   <div class="book-grid" :class="{ 'list-view': listView }">
     <div v-for="{ book, folder, filename, owner, attachments, author, year, pinned } in books" :key="JSON.stringify([book.path,book.version])" draggable="false" @dragstart.prevent
       @pointerdown="$emit('drag', book, $event)"
-      @keydown.f2.prevent="editable && !showItemTitle && startName(book)" v-progress="book.path" class="book-card"
+      @keydown.f2.prevent="editable && !showItemTitle && startName(book)" v-progress="book.remote ? null : book.path" class="book-card"
        :role="attachments?.length ? 'group' : 'button'" tabindex="0" :aria-label="folder ? folder + '/' + filename : filename"
       :aria-pressed="selected?.has(book.path)"
       @click="selected && $emit('toggle', book)"
@@ -11,7 +11,7 @@
       @keydown.enter.prevent="$emit(selected ? 'toggle' : 'select', book)"
       @keydown.space.prevent="$emit(selected ? 'toggle' : 'select', book)">
       <input v-if="selected" class="selection" type="checkbox" tabindex="-1" aria-hidden="true" :checked="selected.has(book.path)">
-      <BookCover v-if="!listView" :path="book.path" :version="book.version" :cache="coverCache" />
+      <BookCover :remote="book.remote" v-if="!listView" :path="book.path" :version="book.version" :cache="coverCache" />
       <div class="book-meta">
         <form v-if="rename?.path === book.path && !rename.child" class="rename" @submit.prevent="submitName"
           @click.stop @dblclick.stop @contextmenu.stop @keydown.stop @keydown.esc.prevent="cancelName">
@@ -20,17 +20,18 @@
         </form>
         <div v-else class="title" :title="filename">{{ listView && !showItemTitle ? filename : book.title }}</div>
         <div v-if="listView && showItemTitle && book.title !== filename" class="book-folder">{{ filename }}</div>
+        <div v-if="book.remote" class="book-folder">☁ {{ book.remote.device }}</div>
         <div v-if="author || year" class="book-folder">{{ [author,year].filter(Boolean).join(' · ') }}</div>
         <button v-if="attachments?.length" class="attachments" :aria-expanded="expanded.has(owner)" @click.stop="toggle(owner)" @dblclick.stop @keydown.stop>
           {{ expanded.has(owner) ? '▾' : '▸' }} {{ attachments.length }} 份 PDF
         </button>
         <div v-if="attachments?.length && expanded.has(owner)" class="children" @click.stop @dblclick.stop @keydown.stop>
-          <div v-for="item in attachments" :key="item.key + item.book.version" v-progress="item.book.path" @pointerdown.stop="$emit('drag',item.book,$event)" @contextmenu.prevent.stop="openMenu($event,item.book,true)">
+          <div v-for="item in attachments" :key="item.key + item.book.version" v-progress="item.book.remote ? null : item.book.path" @pointerdown.stop="$emit('drag',item.book,$event)" @contextmenu.prevent.stop="openMenu($event,item.book,true)">
             <form v-if="rename?.child && rename.path===item.book.path" class="rename" @submit.prevent="submitName" @keydown.esc.prevent="cancelName">
               <input v-focus-name v-model.trim="rename.name" required aria-label="附件标题" :readonly="rename.busy" @blur="cancelName">
             </form>
             <button v-else :title="item.filename" @click="$emit(selected ? 'toggle' : 'select', item.book)">
-              {{ selected?.has(item.book.path) ? '✓ ' : '' }}{{ item.attachmentTitle || item.filename }}
+              {{ selected?.has(item.book.path) ? '✓ ' : '' }}{{ item.attachmentTitle || item.filename }}{{item.book.remote?' · '+item.book.remote.device:''}}
               <small v-if="pages.get(item.book.path) != null">{{ pages.get(item.book.path) ? '第 '+pages.get(item.book.path)+' 页' : '未读' }}</small>
             </button>
             <button :aria-label="(item.key === pinned ? '取消默认 ' : '设为默认 ') + item.filename" :title="item.key === pinned ? '取消默认' : '设为默认 PDF'" @click="$emit('pin',item)">{{ item.key === pinned ? '★' : '☆' }}</button>

@@ -17,6 +17,7 @@ import (
 )
 
 type hello struct {
+	Library    int `json:",omitempty"`
 	Name       string
 	Port       int
 	Trusted    bool
@@ -71,6 +72,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	if m.handler != nil {
 		me.Preview, me.PreviewMax = 1, m.previewMax
 		if m.previewMax >= 3 {
+			me.Library = 1
 			me.WriteMax = syncWriteProtocolMax
 		}
 		if existing := m.online[id]; existing != nil {
@@ -195,6 +197,15 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		l.rpc.localID, l.rpc.peerID = m.id, id
 		l.rpc.writeVersion = negotiatedWrite(me, other)
 		l.rpc.generation = p.Generation
+		l.rpc.library = version >= 3 && me.Library == 1 && other.Library == 1
+		l.rpc.shares = func() string {
+			m.Lock()
+			defer m.Unlock()
+			if m.online[id] != l || ctx.Err() != nil || m.cfg.Peers[id].Generation != p.Generation {
+				return ""
+			}
+			return m.cfg.Peers[id].Shared
+		}
 		l.rpc.writeAuthorized = func(apply func() error) error {
 			m.Lock()
 			defer m.Unlock()
@@ -346,6 +357,7 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 	peer := m.cfg.Peers[id]
 	peer.Name = name
 	peer.Address = a
+	peer.Shared = ""
 	peer.Generation = generation
 	if err = m.savePeer(id, peer); err != nil {
 		m.pending = nil

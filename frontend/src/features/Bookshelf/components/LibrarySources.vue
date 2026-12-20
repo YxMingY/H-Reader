@@ -34,6 +34,18 @@
               </li>
             </ul>
             <div v-else class="empty-sources">还没有保存的书库。<br><span>添加文件夹后，它会出现在这里。</span></div>
+            <template v-if="remote.length">
+              <h3>已连接设备</h3>
+              <ul class="sources-list">
+                <li v-for="source in remote" :key="source.id" class="source-row" :class="{active:activeId===source.id}">
+                  <button class="source-open" :disabled="busy" @click="emit('remoteOpen',source)">
+                    <strong>{{source.Name}}</strong>
+                    <span class="source-path">{{source.device}} · {{source.Kind==='zotero'?'Zotero':'PDF 文件夹'}}{{source.Local?' · 同账号':''}}</span>
+                  </button>
+                  <button class="text-button" :disabled="busy" @click="emit('download',source)">下载整库</button>
+                </li>
+              </ul>
+            </template>
             <p class="footnote">移除书库不会删除文件；Zotero 也始终可以切回文件夹模式。</p>
           </template>
           <p v-if="error" class="sources-error" role="alert">{{ error }}</p>
@@ -58,13 +70,14 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
   open: Boolean,
+  remote: {type:Array,default:()=>[]},
   discoveredPath: { type: String, default: '' },
   entries: { type: Array, default: () => [] },
   activeId: { type: String, default: '' },
   busy: Boolean,
   error: { type: String, default: '' },
 });
-const emit = defineEmits(['close', 'accept', 'add', 'open', 'remove']);
+const emit = defineEmits(['remoteOpen','download','close', 'accept', 'add', 'open', 'remove']);
 const panel = ref(null);
 const closeButton = ref(null);
 const removing = ref('');

@@ -115,10 +115,22 @@ func (a *BookService) AddLibrary(kind, path string) (config.LibraryEntry, error)
 	if err != nil {
 		return config.LibraryEntry{}, err
 	}
-	if _, err := a.librarySettings(); err != nil {
+	// Native macOS pickers may return /private/tmp for a saved /tmp path.
+	// Resolve aliases outside the settings lock so a slow volume cannot block writes.
+	saved, err := a.librarySettings()
+	if err != nil {
 		return config.LibraryEntry{}, err
 	}
-
+	if dest, statErr := os.Stat(root); statErr == nil {
+		for _, e := range saved.Libraries {
+			if e.Kind != kind {
+				continue
+			}
+			if old, err := os.Stat(e.Path); err == nil && os.SameFile(old, dest) {
+				return e, nil
+			}
+		}
+	}
 	entry := newLibraryEntry(kind, root)
 	err = config.GetConfig().UpdateLibrarySettings(func(settings *config.LibrarySettings) error {
 		if index := libraryIndex(settings.Libraries, kind, root); index >= 0 {

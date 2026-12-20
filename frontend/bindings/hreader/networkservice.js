@@ -125,6 +125,72 @@ export function Refresh() {
 }
 
 /**
+ * @param {boolean} clear
+ * @param {string} keep
+ * @returns {$CancellablePromise<number>}
+ */
+export function RemoteCache(clear, keep) {
+    return $Call.ByID(778251813, clear, keep);
+}
+
+/**
+ * @param {string} peer
+ * @param {string} library
+ * @param {string} revision
+ * @returns {$CancellablePromise<string>}
+ */
+export function RemoteCatalog(peer, library, revision) {
+    return $Call.ByID(1970047064, peer, library, revision);
+}
+
+/**
+ * @param {string} peer
+ * @param {string} library
+ * @param {string} id
+ * @returns {$CancellablePromise<string>}
+ */
+export function RemoteCover(peer, library, id) {
+    return $Call.ByID(3734610112, peer, library, id);
+}
+
+/**
+ * @param {string} peer
+ * @returns {$CancellablePromise<string>}
+ */
+export function RemoteLibraries(peer) {
+    return $Call.ByID(121123652, peer);
+}
+
+/**
+ * @param {string} peer
+ * @param {string} library
+ * @param {string} id
+ * @param {string} dir
+ * @param {string} relative
+ * @returns {$CancellablePromise<string>}
+ */
+export function RemotePDF(peer, library, id, dir, relative) {
+    return $Call.ByID(686100885, peer, library, id, dir, relative);
+}
+
+/**
+ * Only the receiving desktop can request a local write. This method is never
+ * dispatched through the peer RPC handler.
+ * @param {string} peer
+ * @param {string} library
+ * @param {string} id
+ * @param {string} local
+ * @param {string} key
+ * @param {string} owner
+ * @param {string} filename
+ * @param {number} version
+ * @returns {$CancellablePromise<void>}
+ */
+export function RestoreRemotePDF(peer, library, id, local, key, owner, filename, version) {
+    return $Call.ByID(1280009133, peer, library, id, local, key, owner, filename, version);
+}
+
+/**
  * @param {string} id
  * @returns {$CancellablePromise<$models.SyncWriteResponse>}
  */
@@ -132,6 +198,16 @@ export function ResumeSync(id) {
     return $Call.ByID(3549605167, id).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
+}
+
+/**
+ * @param {string} peer
+ * @param {string} id
+ * @param {boolean} enable
+ * @returns {$CancellablePromise<void>}
+ */
+export function ShareLibrary(peer, id, enable) {
+    return $Call.ByID(4156651169, peer, id, enable);
 }
 
 /**

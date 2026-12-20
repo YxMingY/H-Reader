@@ -144,18 +144,20 @@ func (m *Manager) Status() string {
 	m.Lock()
 	defer m.Unlock()
 	online := map[string]bool{}
+	libraries := map[string]bool{}
 	capable := map[string]bool{}
 	connections := map[string]connectionInfo{}
 	for id, link := range m.online {
 		connections[id] = link.info
 		capable[id] = link.rpc != nil
+		libraries[id] = link.rpc != nil && link.rpc.library
 		online[id] = true
 	}
 	b, _ := json.Marshal(map[string]any{
 		"name": m.cfg.Name, "port": m.port, "public": m.cfg.Public,
 		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
 		"connections": connections, "publicStatus": m.publicStatus,
-		"preview": capable, "paired": m.paired,
+		"libraries": libraries, "preview": capable, "paired": m.paired,
 		"periodicSyncChecks": !m.cfg.SkipSyncChecks,
 		"notice":             m.notice, "serial": m.serial, "warning": m.warning,
 	})
@@ -382,4 +384,37 @@ func (l *filteredListener) Accept() (net.Conn, error) {
 		}
 		c.Close()
 	}
+}
+
+func (m *Manager) ShareLibrary(id, library string, enabled bool) error {
+	m.Lock()
+	defer m.Unlock()
+	p, ok := m.cfg.Peers[id]
+	if !ok || library == "" || strings.Contains(library, ",") {
+		return errors.New("设备或书库不存在")
+	}
+	var ids []string
+	for _, x := range strings.Split(p.Shared, ",") {
+		if x != "" && x != library {
+			ids = append(ids, x)
+		}
+	}
+	if enabled {
+		ids = append(ids, library)
+	}
+	p.Shared = strings.Join(ids, ",")
+	return m.savePeer(id, p)
+}
+
+func (c *Channel) SupportsLibraries() bool { return c != nil && c.library }
+func (c *Channel) Shares(id string) bool {
+	if id == "" || !c.SupportsLibraries() || c.shares == nil {
+		return false
+	}
+	for _, x := range strings.Split(c.shares(), ",") {
+		if x == id {
+			return true
+		}
+	}
+	return false
 }

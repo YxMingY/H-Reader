@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hreader/services/book"
 	"hreader/services/chat"
 	"hreader/services/database"
 	"hreader/services/exchange"
 	"hreader/services/network"
+	"hreader/services/remotelibrary"
 	"hreader/services/storage"
 	"hreader/services/syncer"
 	"log"
@@ -19,6 +21,8 @@ import (
 )
 
 type NetworkService struct {
+	shelf          remotelibrary.Server
+	downloads      remotelibrary.Client
 	manager        *network.Manager
 	sync           *syncer.Service
 	automatic      *syncer.AutomaticScheduler
@@ -29,6 +33,7 @@ type NetworkService struct {
 func newNetworkService(chats *chat.ChatService) *NetworkService {
 	path, err := storage.Path("network", "identity.json")
 	s := &NetworkService{err: err, sync: syncer.New()}
+	s.shelf.Books = &book.BookService{}
 	if err == nil {
 		s.sync.OnWrite(func(change syncer.WriteNotice) {
 			for _, record := range change.Records {
@@ -49,7 +54,7 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 				_ = app.Event.Emit("sync:auto-result", result)
 			}
 		})
-		s.manager, s.err = network.Start(path, s.sync.Handle, database.RevokeSyncPeer, s.automatic.Connected)
+		s.manager, s.err = network.Start(path, s.handle, database.RevokeSyncPeer, s.automatic.Connected)
 		if s.err != nil {
 			s.automatic.Close()
 			s.automatic = nil

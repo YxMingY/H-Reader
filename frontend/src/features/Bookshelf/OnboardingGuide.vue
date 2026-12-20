@@ -13,7 +13,10 @@
         <button class="guide-button" :disabled="busy" @click="chooseFolder">添加书库</button>
         <button class="guide-button primary" @click="emit('ready')">进入书架</button>
       </div>
-      <button v-else class="guide-button primary" :disabled="busy" @click="chooseFolder">添加书库</button>
+      <div v-else class="actions">
+        <button v-if="hasLibraries" class="guide-button" :disabled="busy" @click="emit('manage-libraries')">打开已有书库</button>
+        <button class="guide-button primary" :disabled="busy" @click="chooseFolder">添加书库</button>
+      </div>
     </section>
 
     <section class="guide-row" aria-labelledby="onboarding-ai">

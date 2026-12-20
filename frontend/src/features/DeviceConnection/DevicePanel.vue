@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
+import { BookService } from "../../../bindings/hreader/services/book"
 import { state, error, api, run, syncDevice } from './devices'
 const name = ref(''), port = ref(0), publicAccess = ref(false)
 const host = ref(''), target = ref(19132), editing = ref('')
@@ -65,8 +66,11 @@ async function connect(h,p,manual = false) {
   await run(() => manual ? api.ConnectManual(h,p) : api.Connect(h,p))
   connecting.value = false
 }
-function manage(id) {
+const sources = ref([])
+async function manage(id) {
   editing.value = editing.value === id ? '' : id
+  sources.value=[]
+  if(editing.value) await run(async()=>{sources.value=(await BookService.GetLibraryList()).entries.filter(e=>e.kind!=='pending')})
 }
 async function remove(id) {
   if (await run(() => api.Update(id,'',0,true),'已解除配对')) editing.value = ''
@@ -108,6 +112,13 @@ async function remove(id) {
           <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">
+          <p>共享给此设备的书库 · 对方可阅读和下载 PDF，已下载的副本会保留。</p>
+          <p v-if="state.online[id] && !state.libraries?.[id]">对方需升级 H-Reader 才能访问书库。</p>
+          <label v-for="entry in sources" :key="entry.id" style="display:block" :title="entry.path">
+            <input type="checkbox" :checked="peer.Shared?.split(',').includes(entry.id)"
+              @change="run(()=>api.ShareLibrary(id,entry.id,$event.target.checked))">
+            {{entry.name}} · {{entry.kind==='zotero'?'Zotero':entry.path}}
+          </label>
           <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
           <p v-if="defaults?.Peer === 'repair'">配对记录较旧，请重新配对以启用默认同步。</p>
           <p v-if="defaults?.PendingUnknown">暂时无法核对待处理配置，稍后自动重试。</p>

@@ -46,6 +46,8 @@ type TransferStats struct {
 // Each direction has one outstanding request. The read loop stays free to
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
+	library           bool
+	shares            func() string
 	ctx               context.Context
 	conn              *websocket.Conn
 	secret            []byte

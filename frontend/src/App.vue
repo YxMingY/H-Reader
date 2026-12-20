@@ -20,7 +20,7 @@
               @feedback-end="syncFeedback = false"
               @click="toggleSettings"
             />
-            <SettingsMenu
+            <SettingsMenu :current-pdf="currentBookPath"
               v-model:open="settingsOpen"
               :settings="apiSettings"
               :loading="settingsLoading"

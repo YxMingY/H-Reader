@@ -63,7 +63,7 @@ func runApp() error {
 			application.NewService(&GreetService{}),
 			application.NewService(devices),
 			application.NewService(&config.PreferenceService{}),
-			application.NewService(&book.BookService{}),
+			application.NewService(devices.shelf.Books),
 			application.NewService(&book.AnnotationService{}),
 			application.NewService(notes),
 			application.NewService(&book.HighlightService{}),

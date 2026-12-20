@@ -68,3 +68,21 @@ func TestExplicitFolderSourceForZoteroRemainsAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLibraryFolderAlias(t *testing.T) {
+	home := isolateLibrarySettings(t)
+	root := t.TempDir()
+	alias := filepath.Join(home, "link")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skip(err)
+	}
+	b := BookService{}
+	first, err := b.AddLibrary("folder", alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.AddLibrary("folder", root)
+	if err != nil || first.ID != second.ID {
+		t.Fatal(err, first, second)
+	}
+}

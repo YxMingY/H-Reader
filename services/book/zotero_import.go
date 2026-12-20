@@ -19,7 +19,7 @@ import (
 
 var uploadID = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)
 
-func (e *zoteroEditor) fileForm(api zoteroLocalAPI, key string, params url.Values, out any) error {
+func (e *zoteroEditor) fileForm(api zoteroLocalAPI, key, match string, params url.Values, out any) error {
 	if err := e.authorize(api); err != nil {
 		return err
 	}
@@ -28,19 +28,23 @@ func (e *zoteroEditor) fileForm(api zoteroLocalAPI, key string, params url.Value
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("If-None-Match", "*")
+	if match == "" {
+		req.Header.Set("If-None-Match", "*")
+	} else {
+		req.Header.Set("If-Match", match)
+	}
 	client := *api.client
 	client.Timeout = 2 * time.Minute
 	return e.request(api, client, req, true, out)
 }
 
-func (e *zoteroEditor) uploadPDF(api zoteroLocalAPI, key string, f *os.File, info os.FileInfo, sum string) error {
+func (e *zoteroEditor) uploadPDF(api zoteroLocalAPI, key string, f *os.File, info os.FileInfo, sum, match, filename string) error {
 	var reply struct {
 		UploadKey string
 		Exists    int
 	}
-	err := e.fileForm(api, key, url.Values{
-		"md5": {sum}, "filename": {info.Name()},
+	err := e.fileForm(api, key, match, url.Values{
+		"md5": {sum}, "filename": {filename},
 		"filesize":    {strconv.FormatInt(info.Size(), 10)},
 		"mtime":       {strconv.FormatInt(info.ModTime().UnixMilli(), 10)},
 		"contentType": {"application/pdf"},
@@ -64,7 +68,7 @@ func (e *zoteroEditor) uploadPDF(api zoteroLocalAPI, key string, f *os.File, inf
 	if err = e.request(api, client, req, false, nil); err != nil {
 		return err
 	}
-	return e.fileForm(api, key, url.Values{"upload": {reply.UploadKey}}, nil)
+	return e.fileForm(api, key, match, url.Values{"upload": {reply.UploadKey}}, nil)
 }
 
 func (e *zoteroEditor) importAttachment(api zoteroLocalAPI, root, target, src string, info os.FileInfo) (item importedPDF, err error) {
@@ -98,7 +102,7 @@ func (e *zoteroEditor) importAttachment(api zoteroLocalAPI, root, target, src st
 	if err != nil {
 		return item, err
 	}
-	if err = e.uploadPDF(api, key, f, info, fmt.Sprintf("%x", hash.Sum(nil))); err != nil {
+	if err = e.uploadPDF(api, key, f, info, fmt.Sprintf("%x", hash.Sum(nil)), "", name); err != nil {
 		return item, fmt.Errorf("%w，请在 Zotero 核对附件 %s（%s）", err, name, key)
 	}
 	obj, err := api.object("items", key)
