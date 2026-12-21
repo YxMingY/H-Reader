@@ -11,7 +11,7 @@
 		<key>CFBundleExecutable</key>
 		<string>hreader</string>
 		<key>CFBundleGetInfoString</key>
-		<string>Built with Wails3 and Go</string>
+		<string>H-Reader 1.4.0-beta.1</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>
