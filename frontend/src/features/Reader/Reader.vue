@@ -9,6 +9,7 @@
  * - 滚动和页面导航
  * - 截图功能
  */
+import { fittedWidth, restoredWidth } from './composables/readingViewport.js';
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch, markRaw } from 'vue';
 import { showNotice } from '../../composables/useNotice';
 import { DictionaryService } from '../../../bindings/hreader/services/dictionary';
@@ -78,6 +79,7 @@ const {
 
  // 缩放管理 - 处理页面缩放相关功能
  const { 
+  autoFit, setManualWidth,
   FitWidth,    // 适应宽度
   HandleWheel, // 处理滚轮事件
   ZoomIn,      // 放大
@@ -148,6 +150,7 @@ const {
   openScreenshot: openInlineScreenshot,
   openSaved: openSavedInlineAsk,
   close: closeInlineAsk,
+  rollbackInline,
   send: sendInlineQuestion,
   stop: stopInlineQuestion,
   load: loadInlineConversation,
@@ -221,7 +224,7 @@ function showScreenshotDestinations(screenshot, addToSidebar) {
       {
         id: 'screenshot-inline',
         label: '原地问',
-        run: closeAfter(() => openInlineScreenshot(screenshot.anchor, screenshot.dataUrl, screenshotRegion)),
+        run: closeAfter(() => openInlineScreenshot(screenshot.pinAnchor, screenshot.dataUrl, screenshotRegion)),
       },
       {
         id: 'screenshot-sidebar',
@@ -506,7 +509,22 @@ const {
   readingBookHash,
   finishReading,
   refreshSynchronizedProgress,
-} = useReadingProgress(bookPathRef, currentPage, { value: null });
+  scheduleViewport, getSavedViewport,
+} = useReadingProgress(bookPathRef, currentPage, { value: null }, captureViewport);
+
+function captureViewport(page) {
+  const reader = readerContainer.value;
+  const rect = pageContainerRefs[page]?.getBoundingClientRect();
+  if (!reader || !rect?.width || !rect.height) return;
+  const box = reader.getBoundingClientRect();
+  return {
+    fit: autoFit.value, width: pageWidth.value,
+    ratio: autoFit.value ? 1 : pageWidth.value / fittedWidth(reader.clientWidth),
+    x: (box.left + reader.clientLeft - rect.left) / rect.width,
+    y: (box.top + reader.clientTop - rect.top) / rect.height,
+  };
+}
+watch([pageWidth, autoFit, currentPage], scheduleViewport, { flush: 'post' });
 
 /**
  * loadPdf - 加载 PDF 文档并恢复阅读进度
@@ -560,7 +578,19 @@ const loadPdf = async (source) => {
     // 步骤 9: 恢复阅读进度（如果有保存的进度）
     if (bookPathRef.value) {
       const savedPage = await restoreProgress();
-      if (savedPage > 1) {
+      const view = getSavedViewport();
+      if (view && [view.width, view.x, view.y].every(Number.isFinite) && pageContainerRefs[savedPage]) {
+        if (!view.fit) setManualWidth(restoredWidth(view, readerContainer.value.clientWidth));
+        await nextTick();
+        const reader = readerContainer.value;
+        const now = captureViewport(savedPage);
+        const rect = pageContainerRefs[savedPage].getBoundingClientRect();
+        if (now) restoreReadingPosition({
+          page: savedPage,
+          top: reader.scrollTop + (view.y - now.y) * rect.height,
+          left: reader.scrollLeft + (view.x - now.x) * rect.width,
+        });
+      } else if (savedPage > 1) {
         // 等待下一帧再翻页，确保 DOM 完全渲染
         await nextTick();
         GoToPage(savedPage);
@@ -814,7 +844,7 @@ defineExpose({
     @pointerdown.capture="onTextPointerDown"
     @pointerdown="onLinkPointerDown"
     @pointerleave="hideLinkPreview"
-    @scroll.passive="hideLinkPreview"
+    @scroll.passive="hideLinkPreview(); scheduleViewport()"
   >
     <!-- 选择模式提示 -->
     <div v-if="isSelectingMode" class="selection-mode-hint">
@@ -892,6 +922,7 @@ defineExpose({
       :conversation="inlineAsk"
       :page-canvas="pageCanvasRefs[inlineAsk.anchor.pageNum]"
       @close="closeInlineAsk"
+      @rollback="rollbackInline(inlineAsk, $event)"
       @send="sendInlineQuestion(inlineAsk)"
       @stop="stopInlineQuestion(inlineAsk)"
       @retry="loadInlineConversation(inlineAsk)"

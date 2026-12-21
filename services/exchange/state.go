@@ -98,9 +98,18 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, files map[string][]byte) (Sta
 	if err != nil {
 		return State{}, err
 	}
+	progressQuery := "SELECT book_hash,json_object('page',page,'updated_at',updated_at) FROM reading_progress"
+	var hasViewport bool
+	if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_progress') WHERE name='viewport')").Scan(&hasViewport); err != nil {
+		return State{}, err
+	}
+	if hasViewport {
+		progressQuery = `SELECT book_hash,CASE WHEN viewport IS NULL THEN json_object('page',page,'updated_at',updated_at)
+   ELSE json_object('page',page,'updated_at',updated_at,'viewport',json(viewport)) END FROM reading_progress`
+	}
 	for entity, query := range map[string]string{
 		"books":            "SELECT hash,metadata FROM books",
-		"reading_progress": "SELECT book_hash,json_object('page',page,'updated_at',updated_at) FROM reading_progress",
+		"reading_progress": progressQuery,
 		"notes":            "SELECT book_hash||':'||id,payload FROM notes",
 		"highlights":       "SELECT book_hash||':'||id,payload FROM highlights",
 		"annotations":      "SELECT book_hash||':'||id,payload FROM annotations",
@@ -110,6 +119,11 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, files map[string][]byte) (Sta
 			var id, data string
 			if err := rows.Scan(&id, &data); err != nil {
 				return err
+			}
+			if entity == "reading_progress" {
+				if _, err := ProgressViewport(data); err != nil {
+					return err
+				}
 			}
 			k := Key{entity, id}
 			v, ok := versions[k]
@@ -241,4 +255,16 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, files map[string][]byte) (Sta
 		}
 	}
 	return s, nil
+}
+
+// ProgressViewport returns an empty string for legacy page-only records.
+func ProgressViewport(data string) (string, error) {
+	var p struct{ Viewport json.RawMessage }
+	if err := json.Unmarshal([]byte(data), &p); err != nil {
+		return "", err
+	}
+	if p.Viewport != nil && !database.ValidViewport(string(p.Viewport)) {
+		return "", fmt.Errorf("无效的阅读位置")
+	}
+	return string(p.Viewport), nil
 }

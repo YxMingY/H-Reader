@@ -153,12 +153,8 @@ func (a *BookService) ReadingState(bookPath string) (database.ReadingState, erro
 	return database.ReadingStateFor(hash)
 }
 
-func (a *BookService) SaveReadingState(bookPath string, page int, revision string) (database.ReadingState, error) {
-	hash, err := CalculateFileHash(bookPath)
-	if err != nil {
-		return database.ReadingState{}, err
-	}
-	return database.SaveProgressAtRevision(hash, bookPath, page, revision)
+func (a *BookService) SaveReadingState(token string, page int, revision string) (database.ReadingState, error) {
+	return database.SaveActiveProgress(token, page, revision)
 }
 
 // GetReadingProgress: 获取阅读进度（对外 API）
@@ -205,4 +201,8 @@ func (a *BookService) EndReading(token string, page int) error {
 		return database.ErrRecordChanged
 	}
 	return database.EndReading(token, page)
+}
+
+func (a *BookService) TrackViewport(token string, page int, viewport string) error {
+	return database.TrackViewport(token, page, viewport)
 }

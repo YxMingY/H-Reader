@@ -41,6 +41,9 @@ func saveProgress(tx *sql.Tx, hash, path string, page int) error {
 	if err = metadata(tx, hash, b); err != nil {
 		return err
 	}
+	if _, err = tx.Exec("DELETE FROM reading_viewports WHERE book_hash=?", hash); err != nil {
+		return err
+	}
 	return progress(tx, hash, page, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
@@ -66,19 +69,57 @@ func ReadingStateFor(hash string) (ReadingState, error) {
 var ErrRecordChanged = errors.New("该记录已在另一处修改，请重新读取后保存")
 
 func SaveProgressAtRevision(hash, path string, page int, revision string) (ReadingState, error) {
+	return saveAtRevision(hash, path, page, revision, "")
+}
+
+// SaveActiveProgress uses the PDF identity captured at open, avoiding a full
+// file read on each pause while scrolling.
+func SaveActiveProgress(token string, page int, revision string) (ReadingState, error) {
+	if token == "" {
+		return ReadingState{}, ErrRecordChanged
+	}
+	return saveAtRevision("", "", page, revision, token)
+}
+
+func saveAtRevision(hash, path string, page int, revision, token string) (ReadingState, error) {
 	out := ReadingState{BookHash: hash}
-	err := runBusiness(func(_ *Store, tx *sql.Tx) error {
+	err := runBusiness(func(s *Store, tx *sql.Tx) error {
+		if token != "" {
+			if s.reading.token != token {
+				return ErrRecordChanged
+			}
+			hash, path = s.reading.hash, s.reading.path
+			out.BookHash = hash
+		}
 		if err := tx.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision); err != nil {
 			return err
 		}
 		if out.Revision != revision {
 			return ErrRecordChanged
 		}
-		if page == out.Page {
+		v := s.reading
+		if token == "" || v.hash != hash || v.viewportPage != page {
+			v.viewport = ""
+		}
+		if page == out.Page && v.viewport != "" {
+			var same bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM reading_viewports WHERE book_hash=? AND page=? AND viewport=?)", hash, page, v.viewport).Scan(&same); err != nil {
+				return err
+			}
+			if same {
+				return nil
+			}
+		}
+		if page == out.Page && v.viewport == "" {
 			return nil
 		}
 		if err := saveProgress(tx, hash, path, page); err != nil {
 			return err
+		}
+		if v.viewport != "" {
+			if _, err := tx.Exec("INSERT INTO reading_viewports VALUES(?,?,?)", hash, page, v.viewport); err != nil {
+				return err
+			}
 		}
 		return tx.QueryRow(readingStateSQL, hash, hash).Scan(&out.Page, &out.Revision)
 	})
@@ -263,13 +304,16 @@ func RecordsAtRevisions(c Collection, hash string) ([]VersionedRecord, error) {
 // The desktop has one active reader. Its token fences late callbacks from a
 // previous view of the same book. Only the book hash enters sync metadata.
 type readingView struct {
+	viewport          string
+	viewportPage      int
 	token, hash, path string
 	page              int
 }
 
 type ReadingSession struct {
-	Token string
-	State ReadingState
+	Viewport string
+	Token    string
+	State    ReadingState
 }
 
 func BeginReading(hash, path string) (ReadingSession, error) {
@@ -278,7 +322,10 @@ func BeginReading(hash, path string) (ReadingSession, error) {
 		if err := tx.QueryRow(readingStateSQL, hash, hash).Scan(&view.State.Page, &view.State.Revision); err != nil {
 			return err
 		}
-		s.reading = readingView{view.Token, hash, path, view.State.Page}
+		if err := tx.QueryRow("SELECT viewport FROM reading_viewports WHERE book_hash=? AND page=?", hash, view.State.Page).Scan(&view.Viewport); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		s.reading = readingView{token: view.Token, hash: hash, path: path, page: view.State.Page, viewportPage: view.State.Page, viewport: view.Viewport}
 		return nil
 	})
 	return view, err
@@ -325,6 +372,11 @@ func EndReading(token string, page int) error {
 		if err = saveProgress(tx, v.hash, v.path, page); err != nil {
 			return err
 		}
+		if v.viewportPage == page && v.viewport != "" {
+			if _, err = tx.Exec("INSERT OR REPLACE INTO reading_viewports VALUES(?,?,?)", v.hash, page, v.viewport); err != nil {
+				return err
+			}
+		}
 		publish = watch.collect(tx, CommittedChanges{ReadingClosed: true})
 		if err = tx.Commit(); err != nil {
 			return err
@@ -335,4 +387,31 @@ func EndReading(token string, page int) error {
 		publish()
 	}
 	return nil
+}
+
+func TrackViewport(token string, page int, viewport string) error {
+	if !ValidViewport(viewport) {
+		return errors.New("invalid viewport")
+	}
+	return run(func(s *Store, _ *sql.Tx) error {
+		if token != "" && s.reading.token == token && page > 0 {
+			s.reading.viewportPage = page
+			s.reading.viewport = viewport
+		}
+		return nil
+	})
+}
+
+// ValidViewport accepts the original width-only zoom format as well as relative zoom.
+func ValidViewport(raw string) bool {
+	var v struct {
+		Fit   *bool
+		Width float64
+		X, Y  *float64
+		Ratio *float64
+	}
+	return len(raw) <= 1024 && json.Unmarshal([]byte(raw), &v) == nil && v.Fit != nil &&
+		v.Width >= 200 && v.Width <= 4800 && v.X != nil && v.Y != nil &&
+		*v.X >= -100 && *v.X <= 100 && *v.Y >= -100 && *v.Y <= 100 &&
+		(v.Ratio == nil || *v.Ratio > 0 && *v.Ratio <= 24)
 }

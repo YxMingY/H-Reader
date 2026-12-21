@@ -114,6 +114,13 @@ export class ReadingSession {
      * @param {Partial<ReadingSession>} [$$source = {}] - The source object to create the ReadingSession.
      */
     constructor($$source = {}) {
+        if (!("Viewport" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Viewport"] = "";
+        }
         if (!("Token" in $$source)) {
             /**
              * @member
@@ -138,10 +145,10 @@ export class ReadingSession {
      * @returns {ReadingSession}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("State" in $$parsedSource) {
-            $$parsedSource["State"] = $$createField1_0($$parsedSource["State"]);
+            $$parsedSource["State"] = $$createField2_0($$parsedSource["State"]);
         }
         return new ReadingSession(/** @type {Partial<ReadingSession>} */($$parsedSource));
     }

@@ -222,6 +222,20 @@ export function PreviewSessionQuestion(scopeType, bookPath, sessionID, message, 
 }
 
 /**
+ * RollbackInlineRound keeps the anchor even when the last pair is removed.
+ * @param {string} bookPath
+ * @param {string} id
+ * @param {number} expected
+ * @param {string} createdAt
+ * @returns {$CancellablePromise<$models.InlineConversation>}
+ */
+export function RollbackInlineRound(bookPath, id, expected, createdAt) {
+    return $Call.ByID(3798239534, bookPath, id, expected, createdAt).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * RollbackSessionMessages 回滚会话中最新的 n 条消息对
  * 
  * 参数：

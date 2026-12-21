@@ -1,4 +1,5 @@
-import { onMounted, onBeforeUnmount } from "vue";
+import { fittedWidth } from './readingViewport.js';
+import { ref, onMounted, onBeforeUnmount } from "vue";
 
 /**
  * useScaleAdjust - 页面缩放管理 Composable
@@ -19,14 +20,16 @@ export function useScaleAdjust(
     const MAX_PAGE_WIDTH = 4800;  // 最大页面宽度（像素）
     const ZOOM_STEP = 1.1;        // 缩放步长（10%）
 
-    let resizeTimeout = null;  // 窗口调整节流定时器
+    const autoFit = ref(true);
+    let observer;
     let wheelTimeout = null;   // 滚轮事件节流定时器
 
     let centerTimeout = null;
     let lastPointer = null;
     let gestureStartWidth = null;
 
-    const resizePages = (nextWidth, pointer) => {
+    const resizePages = (nextWidth, pointer, fit = false) => {
+        autoFit.value = fit;
         const clamped = Math.min(Math.max(nextWidth, MIN_PAGE_WIDTH), MAX_PAGE_WIDTH);
         if (clamped === pageWidth.value) return;
         clearTimeout(centerTimeout);
@@ -60,11 +63,8 @@ export function useScaleAdjust(
      */
     const FitWidth = () => {
         if (!readerContainer.value) return;
-        console.log("FitWidth");
-        // fitWidth 只负责把"页面宽度"贴合当前阅读器容器，页面高度仍由每页 viewport 动态计算。
-        const containerWidth = readerContainer.value.clientWidth - 40;
-        console.log("containerWidth", containerWidth);
-        resizePages(containerWidth);
+        const containerWidth = fittedWidth(readerContainer.value.clientWidth);
+        resizePages(containerWidth, null, true);
     };
 
     /**
@@ -117,14 +117,7 @@ export function useScaleAdjust(
      * 处理窗口大小改变
      */
     const HandleResize = () => {
-        if (resizeTimeout) clearTimeout(resizeTimeout);
-        
-        // 使用节流避免频繁调整
-        resizeTimeout = setTimeout(() => {
-            //if (props.pdfSource && pdfDoc.value) {
-                FitWidth();
-            //}
-        }, 200);
+        if (autoFit.value && reader?.clientWidth) FitWidth();
     };
 
     const readerListeners = {
@@ -137,24 +130,25 @@ export function useScaleAdjust(
     };
     let reader;
     onMounted(() => {
-        window.addEventListener('resize', HandleResize);
         reader = readerContainer.value;
+        observer = new ResizeObserver(HandleResize);
+        if (reader) observer.observe(reader);
         for (const [name, listener] of Object.entries(readerListeners)) {
             reader?.addEventListener(name, listener, { passive: false });
         }
     });
 
     onBeforeUnmount(() => {
-        window.removeEventListener('resize', HandleResize);
+        observer?.disconnect();
         for (const [name, listener] of Object.entries(readerListeners)) {
             reader?.removeEventListener(name, listener);
         }
-        clearTimeout(resizeTimeout);
         clearTimeout(wheelTimeout);
         clearTimeout(centerTimeout);
     });
 
     return {
+        autoFit, setManualWidth: width => resizePages(width),
         ZoomIn,
         ZoomOut,
         FitWidth,

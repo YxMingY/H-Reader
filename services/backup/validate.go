@@ -199,7 +199,11 @@ func validateDB(ctx context.Context, db *sql.DB, m Manifest, sums map[string]che
 		if err = rows.Scan(&kind, &name, &ddl); err != nil {
 			return err
 		}
-		if kind != "table" || layout[name] == "" || seen[name] || normalize(ddl) != normalize("CREATE TABLE "+name+"("+layout[name]+")") {
+		expected := layout[name]
+		if name == "reading_progress" && normalize(ddl) == normalize("CREATE TABLE reading_progress("+expected+",viewport text)") {
+			expected += ",viewport text"
+		}
+		if kind != "table" || expected == "" || seen[name] || normalize(ddl) != normalize("CREATE TABLE "+name+"("+expected+")") {
 			return fmt.Errorf("快照包含不支持的数据库结构")
 		}
 		seen[name] = true

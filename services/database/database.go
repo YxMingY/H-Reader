@@ -107,6 +107,9 @@ func OpenWithProgress(root string, upgrade bool, report Reporter) error {
 		}
 	}
 	if err == nil {
+		_, err = db.Exec("CREATE TABLE IF NOT EXISTS reading_viewports(book_hash TEXT PRIMARY KEY,page INTEGER NOT NULL,viewport TEXT NOT NULL)")
+	}
+	if err == nil {
 		var device string
 		err = db.QueryRow("SELECT id FROM devices WHERE local=1").Scan(&device)
 	}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,6 +59,7 @@ type fixtureRequest struct {
 }
 
 type fixtureResponse struct {
+	Viewport          string
 	Error             string
 	Status            fixtureStatus
 	Clocks            fixtureClocks
@@ -953,6 +955,23 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		return database.TrackReadingPage(req.Token, req.Port)
 	case "end-read":
 		return database.EndReading(req.Token, req.Port)
+	case "viewport-write", "viewport-read":
+		view, err := database.BeginReading(peerTestBook, "Test.pdf")
+		if err != nil {
+			return err
+		}
+		if req.Action == "viewport-read" {
+			res.Viewport = view.Viewport
+			res.Notes = view.State.Page
+			return database.EndReading(view.Token, 0)
+		}
+		if err = database.TrackViewport(view.Token, req.Port, req.Token); err != nil {
+			return err
+		}
+		if _, err = database.SaveActiveProgress(view.Token, req.Port, view.State.Revision); err != nil {
+			return err
+		}
+		return database.EndReading(view.Token, 0)
 	case "progress-review":
 		return database.SaveProgress(peerTestBook, "Test.pdf", req.Port)
 	case "read-review":
@@ -2366,5 +2385,43 @@ func TestDefaultSyncConcurrentRequests(t *testing.T) {
 				t.Fatal("close advanced cursor or invalidated baseline")
 			}
 		})
+	}
+}
+
+func TestViewportSyncSamePageAndLegacyReplacement(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	for i, raw := range []string{
+		`{"fit":false,"width":1200,"ratio":1.5,"x":0.1,"y":0.3}`,
+		`{"fit":true,"width":600,"ratio":1,"x":-0.03,"y":0.8}`,
+		"",
+	} {
+		d, id := a, pa
+		if i == 1 {
+			d, id = b, pb
+		}
+		action := "viewport-write"
+		if raw == "" {
+			action = "progress-review"
+		}
+		d.ask(t, fixtureRequest{Action: action, Port: 4, Token: raw})
+		p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
+		for _, device := range []fixtureDevice{a, b} {
+			got := device.ask(t, fixtureRequest{Action: "viewport-read"})
+			var want, actual map[string]any
+			if raw != "" {
+				if err := json.Unmarshal([]byte(raw), &want); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got.Viewport != "" {
+				if err := json.Unmarshal([]byte(got.Viewport), &actual); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got.Notes != 4 || !maps.Equal(want, actual) {
+				t.Fatalf("round %d: page %d viewport %s want %s", i, got.Notes, got.Viewport, raw)
+			}
+		}
 	}
 }

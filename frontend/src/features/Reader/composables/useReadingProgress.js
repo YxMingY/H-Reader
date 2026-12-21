@@ -16,7 +16,7 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
 import { BookService } from '../../../../bindings/hreader/services/book';
 
-export function useReadingProgress(bookPath, currentPage, readerRef) {
+export function useReadingProgress(bookPath, currentPage, readerRef, captureViewport) {
   // ========================================
   // 状态管理
   // ========================================
@@ -34,6 +34,27 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
   let saveProgressTimer = null;
   let imported = false;
   let token = '';
+  let savedViewport;
+  let frame;
+  function recordViewport() {
+    if (!token || imported || closing || !captureViewport) return;
+    const page = currentPage.value;
+    const viewport = captureViewport(page);
+    if (!viewport) return;
+    const id = token;
+    tracking = tracking.then(() => BookService.TrackViewport(id, page, JSON.stringify(viewport)))
+      .catch(error => console.warn('记录阅读位置失败', error));
+  }
+  function scheduleViewport() {
+    if (frame || !token || closing) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      recordViewport();
+      if (restored && !imported && !closing && isPdfLoaded.value) {
+        debouncedSaveProgress(currentPage.value);
+      }
+    });
+  }
   let restored = false;
   let disposed = false;
   let opening;
@@ -81,7 +102,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     const path = bookPath.value;
     readingState = null;
     restored = false;
-    opening = BookService.BeginReading(path).then(async ({ Token: id, State: state }) => {
+    opening = BookService.BeginReading(path).then(async ({ Token: id, State: state, Viewport }) => {
       // finishReading waits for opening and owns the close, including retries.
       if (closing) {
         token = id;
@@ -93,6 +114,10 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
       }
       token = id;
       readingState = state;
+      savedViewport = null;
+      if (Viewport) {
+        try { savedViewport = JSON.parse(Viewport); } catch { /* fallback to page */ }
+      }
       restored = true;
       const savedPage = state.Page;
       console.log(`[阅读进度] 恢复: ${bookPath.value} - 第 ${savedPage} 页`);
@@ -117,7 +142,9 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     try {
       const path = bookPath.value;
       const previous = readingState;
-      const saved = await BookService.SaveReadingState(path, page, previous.Revision);
+      await tracking;
+      if (closing || imported || path !== bookPath.value || readingState !== previous || page !== currentPage.value) return;
+      const saved = await BookService.SaveReadingState(token, page, previous.Revision);
       if (path === bookPath.value && readingState === previous) readingState = saved;
       console.log(`[阅读进度] 保存: ${bookPath.value} - 第 ${page} 页`);
     } catch (err) {
@@ -217,6 +244,8 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     if (closing) return closing;
     clearTimeout(saveProgressTimer);
     const page = !restored || imported || !isPdfLoaded.value ? 0 : currentPage.value;
+    if (frame) cancelAnimationFrame(frame);
+    if (page) recordViewport();
     closing = Promise.all([opening, tracking]).then(async () => {
       if (token) await BookService.EndReading(token, page);
       token = '';
@@ -244,6 +273,7 @@ export function useReadingProgress(bookPath, currentPage, readerRef) {
     debouncedSaveProgress,
     markPdfLoaded,
     goToPage,
+    scheduleViewport, getSavedViewport: () => savedViewport,
     setupAutoSave,
   };
 }

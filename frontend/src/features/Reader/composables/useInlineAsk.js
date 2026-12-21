@@ -278,6 +278,33 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return true;
   }
 
+  async function rollbackInline(view, edit) {
+    if (view.loading || view.sending || !view.loaded || view.processingPaste || deletedIds.has(view.id)) return;
+    const n = view.messages.length;
+    const question = view.messages[n - 2];
+    if (question?.role !== 'user' || view.messages[n - 1]?.role !== 'assistant') return;
+    if (edit && unsaved(view)) {
+      showNotice('请先处理输入框中的草稿');
+      return;
+    }
+    view.loading = true;
+    view.error = '';
+    try {
+      const saved = await ChatService.RollbackInlineRound(view.path, view.id, n, view.messages[n - 1].created_at);
+      view.messages = saved.messages;
+      if (edit) {
+        view.question = question.content;
+        view.attachments = (question.attachments || []).map((compressedDataUrl, index) => ({
+          id: 'restored-' + index, compressedDataUrl,
+        }));
+      }
+    } catch (error) {
+      view.error = '回滚失败：' + (error?.message || error);
+    } finally {
+      view.loading = false;
+    }
+  }
+
   async function send(view) {
     if (view.loading || view.sending || view.processingPaste || !view.loaded || deletedIds.has(view.id)) return;
     const attachments = [...view.attachments];
@@ -359,5 +386,5 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     return requests.size > 0 || recoveredDrafts.value.some(unsaved) || unsaved(active.value) || [...sessions.values()].some(unsaved);
   }
 
-  return { hasPendingInlineWork, recoveredDrafts, restoreDraft, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized, retryDeferredSync };
+  return { rollbackInline, hasPendingInlineWork, recoveredDrafts, restoreDraft, active, markers, markersByPage, toggleUnderline, loadError, openNew, openScreenshot, openSaved, close, send, stop, load, remove, refreshSynchronized, retryDeferredSync };
 }

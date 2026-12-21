@@ -75,6 +75,9 @@ func validateWriteRecords(state exchange.State, assets map[string]int64) error {
 				return errInvalidWriteRecords
 			}
 			if key.Entity == "reading_progress" && !deleted {
+				if _, err := exchange.ProgressViewport(r.Data); err != nil {
+					return errInvalidWriteRecords
+				}
 				var progress struct {
 					Page int
 					Time string `json:"updated_at"`

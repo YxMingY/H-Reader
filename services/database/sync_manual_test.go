@@ -238,6 +238,10 @@ func TestReadingQuitAndStaleView(t *testing.T) {
 	if current.State.BookHash != hash || current.State.Page != 1 || current.Token == old.Token {
 		t.Fatal(current)
 	}
+	const viewport = `{"width":1200,"fit":false,"x":0.2,"y":0.4}`
+	if err := TrackViewport(current.Token, 12, viewport); err != nil {
+		t.Fatal(err)
+	}
 	if err := TrackReadingPage(current.Token, 12); err != nil {
 		t.Fatal(err)
 	}
@@ -252,5 +256,9 @@ func TestReadingQuitAndStaleView(t *testing.T) {
 	}
 	if page, err := Progress(hash); err != nil || page != 12 {
 		t.Fatal(page, err)
+	}
+	reopened, err := BeginReading(hash, "test.pdf")
+	if err != nil || reopened.Viewport != viewport {
+		t.Fatalf("viewport %v %v", reopened, err)
 	}
 }

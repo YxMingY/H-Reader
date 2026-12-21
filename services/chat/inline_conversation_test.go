@@ -172,6 +172,13 @@ func TestInlineStreamSendsAndPersistsImages(t *testing.T) {
 		saved.Messages[1].Content != "Formula $x^2$." {
 		t.Fatalf("unexpected saved transcript: %+v, %v", saved.Messages, err)
 	}
+	if _, err = service.RollbackInlineRound(bookPath, thread.ID, 2, saved.Messages[1].CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = service.LoadInlineConversation(bookPath, thread.ID)
+	if err != nil || len(saved.Messages) != 0 || saved.ID != thread.ID {
+		t.Fatalf("rollback: %+v %v", saved, err)
+	}
 }
 
 func TestDeleteInlineConversationKeepsNotesEditableAfterRestart(t *testing.T) {

@@ -105,6 +105,11 @@
                   <line x1="8" y1="11" x2="14" y2="11"></line>
                 </svg>
               </button>
+              <button @click="fitWidth" title="适应宽度" aria-label="适应宽度" class="nav-btn btn-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2 4v16M22 4v16M5 12h14M9 8l-4 4 4 4M15 8l4 4-4 4"/>
+                </svg>
+              </button>
             </div>
           </div>
         </div>

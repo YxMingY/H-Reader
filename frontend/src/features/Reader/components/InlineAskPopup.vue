@@ -14,7 +14,7 @@ const props = defineProps({
   conversation: { type: Object, required: true },
   pageCanvas: { type: Object, default: null },
 });
-const emit = defineEmits(['close', 'send', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
+const emit = defineEmits(['rollback', 'close', 'send', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
 const { renderMarkdown } = useTools();
 const underlineLabel = computed(() => props.conversation.anchor.underlineHidden ? '显示下划线' : '隐藏下划线');
 
@@ -239,6 +239,11 @@ function handleKeydown(event) {
               <div v-if="message.content" class="inline-question-text">{{ message.content }}</div>
             </template>
             <div v-if="message.content" class="inline-message-actions">
+              <template v-if="message.role === 'user' && index === messages.length - 2 && !conversation.pending">
+                <button v-for="edit in [true, false]" :key="String(edit)" type="button" class="inline-save-note"
+                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                  @click="emit('rollback', edit)">{{ edit ? '重新编辑' : '删除本轮' }}</button>
+              </template>
               <button
                 v-if="message.role === 'assistant' && !message.streaming"
                 class="inline-save-note"

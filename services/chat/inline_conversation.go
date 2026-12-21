@@ -342,3 +342,45 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	}
 	return stored.InlineConversation, nil
 }
+
+// RollbackInlineRound keeps the anchor even when the last pair is removed.
+func (c *ChatService) RollbackInlineRound(bookPath, id string, expected int, createdAt string) (InlineConversation, error) {
+	session, err := c.inlineSession(bookPath, id)
+	if err != nil {
+		return InlineConversation{}, err
+	}
+	if _, busy := c.inlineRequests.LoadOrStore(session, struct{}{}); busy {
+		return InlineConversation{}, errors.New("对话正在处理中")
+	}
+	defer c.inlineRequests.Delete(session)
+	release, err := session.BeginActivity()
+	if err != nil {
+		return InlineConversation{}, err
+	}
+	defer release()
+	c.inlineWriteMu.Lock()
+	defer c.inlineWriteMu.Unlock()
+	stored, err := loadInlineConversation(session)
+	if err != nil {
+		return InlineConversation{}, err
+	}
+	n := len(stored.Messages)
+	if n < 2 || n != expected || stored.Messages[n-1].CreatedAt != createdAt || stored.Messages[n-1].Role != "assistant" || stored.Messages[n-2].Role != "user" {
+		return InlineConversation{}, errors.New("对话已变化，请重新加载")
+	}
+	if stored.LLMStateJSON != "" {
+		conv := new(llmkit.Client).NewWindowConversation()
+		if err = conv.ImportJSON(stored.LLMStateJSON); err != nil {
+			return InlineConversation{}, err
+		}
+		if conv.RollbackMessages(1) != 1 {
+			return InlineConversation{}, errors.New("对话历史不一致")
+		}
+		stored.LLMStateJSON, err = conv.ExportJSON()
+		if err != nil {
+			return InlineConversation{}, err
+		}
+	}
+	stored.Messages = stored.Messages[:n-2]
+	return stored.InlineConversation, session.Save(stored)
+}

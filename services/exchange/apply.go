@@ -79,10 +79,23 @@ func (w *writer) record(k Key) error {
 			_, err = w.tx.Exec("INSERT INTO books VALUES(?,?) ON CONFLICT(hash) DO UPDATE SET metadata=excluded.metadata", k.ID, r.Data)
 		}
 	case "reading_progress":
+		if _, err = w.tx.Exec("DELETE FROM reading_viewports WHERE book_hash=?", k.ID); err != nil {
+			return err
+		}
 		if del {
 			_, err = w.tx.Exec("DELETE FROM reading_progress WHERE book_hash=?", k.ID)
 		} else {
 			_, err = w.tx.Exec(`INSERT INTO reading_progress VALUES(?,json_extract(?,'$.page'),json_extract(?,'$.updated_at')) ON CONFLICT(book_hash) DO UPDATE SET page=excluded.page,updated_at=excluded.updated_at`, k.ID, r.Data, r.Data)
+			if err != nil {
+				return err
+			}
+			viewport, e := ProgressViewport(r.Data)
+			if e != nil {
+				return e
+			}
+			if viewport != "" {
+				_, err = w.tx.Exec("INSERT INTO reading_viewports VALUES(?,json_extract(?,'$.page'),?)", k.ID, r.Data, viewport)
+			}
 		}
 	case "notes", "annotations", "highlights":
 		if del {

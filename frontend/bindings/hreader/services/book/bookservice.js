@@ -294,13 +294,13 @@ export function SaveReadingProgress(bookPath, page) {
 }
 
 /**
- * @param {string} bookPath
+ * @param {string} token
  * @param {number} page
  * @param {string} revision
  * @returns {$CancellablePromise<database$0.ReadingState>}
  */
-export function SaveReadingState(bookPath, page, revision) {
-    return $Call.ByID(3278898577, bookPath, page, revision).then(/** @type {($result: any) => any} */(($result) => {
+export function SaveReadingState(token, page, revision) {
+    return $Call.ByID(3278898577, token, page, revision).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType6($result);
     }));
 }
@@ -365,6 +365,16 @@ export function StoreCover(path, version, image) {
  */
 export function TrackReadingPage(token, page) {
     return $Call.ByID(195168787, token, page);
+}
+
+/**
+ * @param {string} token
+ * @param {number} page
+ * @param {string} viewport
+ * @returns {$CancellablePromise<void>}
+ */
+export function TrackViewport(token, page, viewport) {
+    return $Call.ByID(794327798, token, page, viewport);
 }
 
 /**

@@ -1,4 +1,4 @@
-import { ref, nextTick } from 'vue';
+import { ref } from 'vue';
 
 /**
  * useChatPanel - 聊天面板管理 Composable
@@ -12,16 +12,12 @@ import { ref, nextTick } from 'vue';
  * @param {Ref<boolean>} options.chatOpen - 聊天面板开关状态
  * @param {Ref<number>} options.chatPanelWidth - 聊天面板宽度
  * @param {Ref<boolean>} options.hasCustomChatWidth - 是否自定义过宽度
- * @param {Ref<string>} options.view - 当前视图类型 ('library' | 'reader')
- * @param {Ref} options.readerRef - Reader 组件引用
  * @returns {Object} 聊天面板管理方法
  */
 export function useChatPanel({
   chatOpen,
   chatPanelWidth,
   hasCustomChatWidth,
-  view,
-  readerRef,
 }) {
   const isResizingChat = ref(false);
   const resizeStartX = ref(0);
@@ -54,8 +50,6 @@ export function useChatPanel({
 
   /**
    * 切换聊天面板显示状态
-   * - 打开时自动调整 PDF 缩放（如果聊天面板宽度 ≤ 33% 视口）
-   * - 关闭时无额外操作
    */
   const toggleChatPanel = () => {
     const willOpen = !chatOpen.value;
@@ -69,18 +63,6 @@ export function useChatPanel({
         syncChatWidth();
       }
       
-      // 只有当聊天面板实际宽度没有超过 33% 时，才自动调用 Reader 的 fitWidth。
-      const viewportWidth = getViewportWidth();
-      const shouldAutoFitReader =
-        view.value === 'reader' &&
-        viewportWidth > 0 &&
-        chatPanelWidth.value <= Math.floor(viewportWidth * 0.33);
-
-      if (shouldAutoFitReader) {
-        nextTick(() => {
-          readerRef.value?.FitWidth();
-        });
-      }
     }
   };
 

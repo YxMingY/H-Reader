@@ -168,7 +168,7 @@ func SnapshotTo(ctx context.Context, path string, hashes []string, providers, pr
 	type table struct{ name, query string }
 	tables := []table{
 		{"books", `SELECT hash,json_object('book_hash',hash,'filename',json_extract(metadata,'$.filename')) AS metadata FROM src.books WHERE hash IN chosen`},
-		{"reading_progress", "SELECT * FROM src.reading_progress WHERE book_hash IN chosen"},
+		{"reading_progress", "SELECT p.book_hash,p.page,p.updated_at,v.viewport FROM src.reading_progress p LEFT JOIN src.reading_viewports v USING(book_hash,page) WHERE p.book_hash IN chosen"},
 		{"notes", "SELECT * FROM src.notes WHERE book_hash IN chosen"},
 		{"annotations", "SELECT * FROM src.annotations WHERE book_hash IN chosen"},
 		{"highlights", "SELECT * FROM src.highlights WHERE book_hash IN chosen"},
