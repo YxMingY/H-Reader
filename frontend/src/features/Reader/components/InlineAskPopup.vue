@@ -1,4 +1,7 @@
 <script setup>
+import PanelHandles from './PanelHandles.vue';
+import { useFloatingPanel } from '../composables/useFloatingPanel.js';
+import { confirmDelete, confirmEdit } from '../../../composables/useToast.js';
 import { inlineSelectionRegions } from '../composables/pdfSelectionUnderlines.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PdfReadingMode from '../../../components/PdfReadingMode.vue';
@@ -18,11 +21,39 @@ const emit = defineEmits(['rollback', 'close', 'send', 'stop', 'update:question'
 const { renderMarkdown } = useTools();
 const underlineLabel = computed(() => props.conversation.anchor.underlineHidden ? '显示下划线' : '隐藏下划线');
 
+const lastQuestion = computed(() => {
+  const { messages, pending } = props.conversation;
+  const index = messages.length - 2;
+  return !pending && messages[index]?.role === 'user' && messages[index + 1]?.role === 'assistant'
+    ? index : -1;
+});
+
+async function confirmRound(edit, event) {
+  const view = props.conversation;
+  const answer = view.messages.at(-1);
+  const anchor = {
+    trigger: event.currentTarget,
+    pointer: event.detail > 0 ? { x: event.clientX, y: event.clientY } : null,
+  };
+  const confirmed = edit
+    ? await confirmEdit('', anchor)
+    : await confirmDelete('本轮对话', true, anchor);
+  if (!confirmed || !dialog.value || view !== props.conversation ||
+      lastQuestion.value < 0 || answer !== view.messages.at(-1)) return;
+  emit('rollback', edit);
+}
+
 const dialog = ref(null);
 const input = ref(null);
 const viewport = ref(null);
 const { handleScroll, handleWheel, scrollToBottom, resetScrollState } = useScrollBottom();
-const position = ref({ visibility: 'hidden' });
+const { position, placePopup, start, reset, panelEvents } = useFloatingPanel(dialog, 'inline', () => {
+  if (!props.pageCanvas) return null;
+  const rect = props.pageCanvas.getBoundingClientRect();
+  const { x, y } = props.conversation.anchor;
+  const point = rect.left + x * rect.width;
+  return { left: point - 8, right: point + 8, top: rect.top + y * rect.height };
+});
 
 const imagePreview = ref(null);
 const imagePanel = ref(null);
@@ -93,41 +124,19 @@ const displayedStatus = useStreamStatus(() => ({
   text: props.conversation.pending?.answer.status || '',
 }));
 
-function placePopup() {
-  if (!dialog.value || !props.pageCanvas) return;
-  const rect = props.pageCanvas.getBoundingClientRect();
-  const { x, y } = props.conversation.anchor;
-  const pointX = rect.left + x * rect.width;
-  const pointY = rect.top + y * rect.height;
-  const { offsetWidth, offsetHeight } = dialog.value;
-  const gap = 8;
-  const preferredX = pointX + gap + offsetWidth <= window.innerWidth
-    ? pointX + gap
-    : pointX - offsetWidth - gap;
-
-  position.value = {
-    left: `${Math.max(gap, Math.min(preferredX, window.innerWidth - offsetWidth - gap))}px`,
-    top: `${Math.max(gap, Math.min(pointY, window.innerHeight - offsetHeight - gap))}px`,
-  };
-}
-
 let observer;
 onMounted(() => {
   observer = new ResizeObserver(placePopup);
-  observer.observe(dialog.value);
+
   if (props.pageCanvas) observer.observe(props.pageCanvas);
   document.addEventListener('pointerdown', dismissImageOnOutsideClick, true);
   document.addEventListener('keydown', handlePreviewEscape, true);
-  window.addEventListener('resize', placePopup);
-  window.addEventListener('scroll', placePopup, true);
   placePopup();
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
   document.removeEventListener('pointerdown', dismissImageOnOutsideClick, true);
   document.removeEventListener('keydown', handlePreviewEscape, true);
-  window.removeEventListener('resize', placePopup);
-  window.removeEventListener('scroll', placePopup, true);
 });
 
 watch(() => [props.conversation.loaded, props.conversation.sending], async ([loaded, sending]) => {
@@ -167,9 +176,12 @@ function handleKeydown(event) {
       role="dialog"
       aria-label="原地问"
       :style="position"
+      v-on="panelEvents"
+      :class="{ 'panel-sized': position.height }"
       @keydown="handleKeydown"
     >
-      <header>
+      <PanelHandles @resize="start" />
+      <header class="panel-grip" title="拖动移动，双击恢复默认大小和位置" @pointerdown="start" @dblclick="reset">
         <strong>原地问</strong>
         <div class="header-actions">
           <button v-if="conversation.id && inlineSelectionRegions(conversation.anchor.selection).length"
@@ -189,6 +201,7 @@ function handleKeydown(event) {
           <button class="inline-close" type="button" aria-label="收起原地问" @click="emit('close')">×</button>
         </div>
       </header>
+      <div class="inline-body">
       <details v-if="conversation.anchor.quote" class="inline-quote">
         <summary>论文摘录</summary>
         <blockquote>{{ conversation.anchor.quote }}</blockquote>
@@ -239,11 +252,6 @@ function handleKeydown(event) {
               <div v-if="message.content" class="inline-question-text">{{ message.content }}</div>
             </template>
             <div v-if="message.content" class="inline-message-actions">
-              <template v-if="message.role === 'user' && index === messages.length - 2 && !conversation.pending">
-                <button v-for="edit in [true, false]" :key="String(edit)" type="button" class="inline-save-note"
-                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
-                  @click="emit('rollback', edit)">{{ edit ? '重新编辑' : '删除本轮' }}</button>
-              </template>
               <button
                 v-if="message.role === 'assistant' && !message.streaming"
                 class="inline-save-note"
@@ -262,6 +270,29 @@ function handleKeydown(event) {
                   <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
                 </svg>
               </button>
+              <template v-if="lastQuestion >= 0 && index >= lastQuestion">
+                <button
+                  v-if="index === lastQuestion"
+                  type="button" class="chat-copy-btn"
+                  title="重新编辑这条消息" aria-label="重新编辑这条消息"
+                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                  @click="confirmRound(true, $event)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m14 6 4 4M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1z" />
+                  </svg>
+                </button>
+                <button
+                  type="button" class="chat-copy-btn"
+                  title="删除本轮对话" aria-label="删除本轮对话"
+                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                  @click="confirmRound(false, $event)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m4 0V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-5 4v8m4-8v8" />
+                  </svg>
+                </button>
+              </template>
             </div>
           </article>
         </div>
@@ -300,6 +331,7 @@ function handleKeydown(event) {
           </button>
         </form>
       </template>
+      </div>
     </section>
     <section
       v-if="imagePreview"
@@ -322,12 +354,14 @@ function handleKeydown(event) {
 .inline-ask-popup {
   position: fixed;
   z-index: 10002;
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 16px);
   gap: 8px;
   box-sizing: border-box;
   width: min(380px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
-  overflow: auto;
+  overflow: hidden;
   padding: 12px;
   border: 1px solid var(--reader-line);
   border-radius: 10px;
@@ -456,6 +490,21 @@ blockquote {
   overflow-wrap: anywhere;
 }
 
+.inline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+.inline-body > * { flex-shrink: 0; }
+.panel-sized .inline-body { flex: 1; }
+.panel-sized .inline-messages {
+  flex: 1 0 64px;
+  max-height: none;
+  align-content: start;
+}
+.panel-sized form { margin-top: auto; }
 .inline-messages {
   display: grid;
   gap: 6px;
@@ -523,6 +572,7 @@ blockquote {
 }
 
 .inline-message-actions {
+  margin-top: 6px;
   display: flex;
   align-items: center;
   justify-content: flex-end;

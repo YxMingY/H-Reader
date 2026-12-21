@@ -5,6 +5,8 @@ const { renderMarkdown } = useTools();
 </script>
 
 <script setup>
+import PanelHandles from './PanelHandles.vue';
+import { useFloatingPanel } from '../composables/useFloatingPanel.js';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -22,7 +24,10 @@ const popup = ref(null);
 const textarea = ref(null);
 const reading = ref(false);
 const keepReading = ref(false);
-const position = ref({});
+const { position, placePopup, start, reset, panelEvents } = useFloatingPanel(
+  popup, 'note', () => marker.value?.getBoundingClientRect(),
+  () => { keepReading.value = true; },
+);
 const visible = computed(() => props.editing || reading.value || keepReading.value);
 const renderedNote = computed(() => renderMarkdown(props.note.text || '空笔记'));
 let hideTimeout;
@@ -58,12 +63,8 @@ function editFromContent(event) {
 
 function handleOutsidePointerDown(event) {
   if (popup.value?.contains(event.target) || marker.value?.contains(event.target)) return;
-  if (props.editing) {
-    keepReading.value = true;
-  } else {
-    keepReading.value = false;
-    reading.value = false;
-  }
+  keepReading.value = false;
+  reading.value = false;
 }
 
 function openContext(event) {
@@ -72,37 +73,24 @@ function openContext(event) {
   emit('contextmenu', event, props.note);
 }
 
-function placePopup() {
-  if (!marker.value || !popup.value) return;
-  const rect = marker.value.getBoundingClientRect();
-  const { offsetWidth, offsetHeight } = popup.value;
-  const margin = 8;
-  const left = rect.right + offsetWidth <= window.innerWidth - margin
-    ? rect.right
-    : rect.left - offsetWidth;
-  position.value = {
-    left: `${Math.max(margin, Math.min(left, window.innerWidth - offsetWidth - margin))}px`,
-    top: `${Math.max(margin, Math.min(rect.top, window.innerHeight - offsetHeight - margin))}px`,
-  };
+function closeNote() {
+  clearTimeout(hideTimeout);
+  keepReading.value = reading.value = false;
+  if (props.editing) emit('save');
 }
 
 watch(visible, async (open) => {
   if (open) {
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
-    window.addEventListener('resize', placePopup);
-    window.addEventListener('scroll', placePopup, true);
     await nextTick();
     placePopup();
   } else {
     document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
-    window.removeEventListener('resize', placePopup);
-    window.removeEventListener('scroll', placePopup, true);
   }
 }, { immediate: true });
 
 watch(() => props.editing, async (editing) => {
   if (editing) {
-    keepReading.value = false;
     reading.value = false;
   }
   await nextTick();
@@ -113,8 +101,6 @@ watch(() => props.error, placePopup, { flush: 'post' });
 onBeforeUnmount(() => {
   clearTimeout(hideTimeout);
   document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
-  window.removeEventListener('resize', placePopup);
-  window.removeEventListener('scroll', placePopup, true);
 });
 </script>
 
@@ -139,11 +125,17 @@ onBeforeUnmount(() => {
       v-if="visible"
       ref="popup"
       class="pdf-note-popup"
-      :class="{ 'pdf-note-editor': editing }"
       :style="position"
+      v-on="panelEvents"
+      :class="{ 'panel-sized': position.height, 'pdf-note-editor': editing }"
       @pointerenter="showReading"
       @pointerleave="hideReading"
     >
+      <PanelHandles @resize="start" />
+      <header class="panel-grip" title="拖动移动，双击恢复默认大小和位置" @pointerdown="start" @dblclick="reset">
+        <strong>笔记</strong>
+        <button type="button" aria-label="关闭笔记" :disabled="saving" @click="closeNote">×</button>
+      </header>
       <template v-if="editing">
         <textarea
           ref="textarea"
@@ -184,6 +176,11 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 10001;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
   width: min(280px, calc(100vw - 16px));
   padding: 8px;
   border: 1px solid #e6c66e;
@@ -193,6 +190,26 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
 }
 
+.panel-grip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 6px;
+  color: #79591c;
+  font-size: 13px;
+}
+.panel-grip button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: 18px;
+  color: inherit;
+  width: 26px;
+  height: 26px;
+}
+.panel-grip button:hover { background: #f8edce; border-radius: 4px; }
+.panel-sized :is(.note-content, textarea) { flex: 1; min-height: 0; max-height: none; }
+.note-action { align-self: flex-start; }
 .pdf-note-popup textarea,
 .note-content {
   box-sizing: border-box;
@@ -260,6 +277,7 @@ onBeforeUnmount(() => {
 }
 
 .note-error {
+  overflow: auto;
   padding: 4px 6px;
   color: #a12622;
   overflow-wrap: anywhere;

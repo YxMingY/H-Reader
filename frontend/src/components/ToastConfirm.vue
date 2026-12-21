@@ -170,6 +170,11 @@ defineExpose({
   backdrop-filter: blur(2px);
 }
 
+/* 原地问也通过 Teleport 挂在 body 下，确认框需要盖住它。 */
+.toast-overlay-anchored {
+  z-index: 10004;
+}
+
 .toast-confirm {
   background: white;
   border-radius: 12px;
