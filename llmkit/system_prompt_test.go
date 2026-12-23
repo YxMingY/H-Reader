@@ -11,8 +11,8 @@ func TestFixedSystemPromptSurvivesSummaryLifecycle(t *testing.T) {
 	client := &Client{}
 	base := client.NewConversation()
 	base.SetSystemPrompt("Application instructions")
-	conv := NewTracedConversation(base, nil)
-	if !strings.HasPrefix(conv.historyWithSystem()[0].Content, "Application instructions\n\n") {
+	conv := NewBudgetConversation(base)
+	if conv.historyWithSystem()[0].Content != "Application instructions" {
 		t.Fatal("wrapping an existing conversation lost application instructions")
 	}
 	conv.commitTurn(conversationTurn{})
@@ -24,7 +24,7 @@ func TestFixedSystemPromptSurvivesSummaryLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := client.NewTracedConversation(nil)
+	restored := client.NewBudgetConversation()
 	if err := restored.ImportJSON(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestFixedSystemPromptSurvivesSummaryLifecycle(t *testing.T) {
 }
 
 func TestFixedSystemPromptCountsTowardBudget(t *testing.T) {
-	conv := (&Client{}).NewTracedConversation(nil)
+	conv := (&Client{}).NewBudgetConversation()
 	before := conv.EstimatedHistoryTokens()
 	conv.SetSystemPrompt(strings.Repeat("fixed instructions ", 100))
 	if conv.EstimatedHistoryTokens() <= before+500 {
@@ -58,13 +58,13 @@ func TestFixedSystemPromptCountsTowardBudget(t *testing.T) {
 }
 
 func TestLegacySummaryIsNotImportedAsFixedInstructions(t *testing.T) {
-	conv := (&Client{}).NewTracedConversation(nil)
-	snapshot := tracedConversationJSONSnapshot{
+	conv := (&Client{}).NewBudgetConversation()
+	snapshot := budgetConversationJSONSnapshot{
 		conversationJSONSnapshot: conv.conversationSnapshot(),
-		Trace:                    "Legacy summary",
+		Summary:                  "Legacy summary",
 	}
 	// Reproduce the old format where the rendered summary occupied system_prompt.
-	conv.SetSystemPrompt(RenderSystemPrompt(snapshot.Trace))
+	conv.SetSystemPrompt(legacySystemPrompt(snapshot.Summary))
 	snapshot.SystemPrompt = conv.SystemPrompt
 	data, err := json.Marshal(snapshot)
 	if err != nil {
@@ -78,12 +78,13 @@ func TestLegacySummaryIsNotImportedAsFixedInstructions(t *testing.T) {
 	}
 }
 
-func TestEmptyTraceTemplateHasOneOpeningMarker(t *testing.T) {
-	prompt := RenderSystemPrompt(EmptyTraceState)
-	if strings.Count(prompt, "[TRACE_STATE]") != 1 || strings.Count(prompt, "[/TRACE_STATE]") != 1 {
-		t.Fatalf("duplicate or missing trace markers: %s", prompt)
+func TestEmptyStateHasNoSystemMessage(t *testing.T) {
+	conv := (&Client{}).NewBudgetConversation()
+	if conv.systemMessage() != nil || conv.EstimatedHistoryTokens() != 0 {
+		t.Fatal("unexpected initial system prompt")
 	}
-	if !strings.Contains(prompt, EmptyTraceState) {
-		t.Fatal("empty trace template was changed")
+	payload, _ := json.Marshal(budgetConversationJSONSnapshot{conversationJSONSnapshot: conv.conversationSnapshot(), Summary: legacyEmptyState})
+	if err := conv.ImportJSON(string(payload)); err != nil || conv.systemMessage() != nil {
+		t.Fatal("empty legacy state injected", err)
 	}
 }

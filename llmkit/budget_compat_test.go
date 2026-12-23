@@ -80,7 +80,7 @@ type compatibilityConversation interface {
 }
 
 func newCompatibilityConversation(client *Client) compatibilityConversation {
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetContextBudget(256*1024, 6)
 	return conv
 }

@@ -55,7 +55,7 @@ func TestToolHistorySharedAcrossConversationPolicies(t *testing.T) {
 					conv.SetContextBudget(16_384)
 					return conv
 				}
-				conv := client.NewTracedConversation(nil)
+				conv := client.NewBudgetConversation()
 				conv.SetContextBudget(16_384, 4)
 				return conv
 			}

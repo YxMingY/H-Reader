@@ -69,12 +69,12 @@ type ChatMessageRecord struct {
 // 包含三部分：
 //   - Summary:  会话元数据（标题、时间等）
 //   - Messages: UI 显示的消息列表
-//   - LLMState: TracedConversation.ExportJSON() 序列化后的状态
+//   - LLMState: BudgetConversation.ExportJSON() 序列化后的状态
 type ChatSessionDetail struct {
 	Context  SessionContext      `json:"context"`
 	Summary  ChatSessionSummary  `json:"summary"`        // 会话元数据
 	Messages []ChatMessageRecord `json:"messages"`       // UI 显示的消息列表
-	LLMState string              `json:"llm_state_json"` // TracedConversation 状态
+	LLMState string              `json:"llm_state_json"` // BudgetConversation 状态
 }
 
 // ============================================================================
@@ -122,7 +122,7 @@ type storedChatSession struct {
 	UpdatedAt             string              `json:"updated_at"`
 	MessageCount          int                 `json:"message_count"`
 	LastMessagePreview    string              `json:"last_message_preview"`
-	LLMStateJSON          string              `json:"llm_state_json"` // TracedConversation 状态，恢复时用 ImportJSON() 反序列化
+	LLMStateJSON          string              `json:"llm_state_json"` // BudgetConversation 状态，恢复时用 ImportJSON() 反序列化
 	Messages              []ChatMessageRecord `json:"messages"`       // 消息历史（应用层维护）
 }
 

@@ -11,7 +11,7 @@ import (
 
 // SetContextBudget enables budget-based compaction. The limit includes the
 // configured output reservation. Configure it again after loading a session.
-func (t *TracedConversation) SetContextBudget(limit, protectedRounds int) {
+func (t *BudgetConversation) SetContextBudget(limit, protectedRounds int) {
 	t.budget = limit
 	t.protected = max(1, protectedRounds)
 	if t.budget > 0 {
@@ -20,18 +20,21 @@ func (t *TracedConversation) SetContextBudget(limit, protectedRounds int) {
 }
 
 // EstimatedHistoryTokens is the model input estimate before adding the next draft.
-func (t *TracedConversation) EstimatedHistoryTokens() int {
-	return t.systemPromptSize(t.trace) + t.estimateHistory(t.covered, len(t.turns))
+func (t *BudgetConversation) EstimatedHistoryTokens() int {
+	return t.systemPromptSize(t.summary) + t.estimateHistory(t.covered, len(t.turns))
 }
 
-func (t *TracedConversation) systemPromptSize(summary string) int {
+func (t *BudgetConversation) systemPromptSize(summary string) int {
 	conv := *t.Conversation
-	conv.setSystemSummary(RenderSystemPrompt(summary))
-	return estimateMessage(*conv.systemMessage())
+	conv.setSystemSummary(summaryBackground(summary))
+	if system := conv.systemMessage(); system != nil {
+		return estimateMessage(*system)
+	}
+	return 0
 }
 
 // EstimatedToolInputTokens includes the evidence and tool definitions.
-func (t *TracedConversation) EstimatedToolInputTokens(options ToolStreamOptions) (int, error) {
+func (t *BudgetConversation) EstimatedToolInputTokens(options ToolStreamOptions) (int, error) {
 	return toolInputOverhead(t.withHistoryTool(options), false)
 }
 
@@ -75,7 +78,7 @@ type contextPlan struct {
 }
 
 // PreviewInput performs no model requests and does not modify history.
-func (t *TracedConversation) PreviewInput(options *ToolStreamOptions) (ContextPreview, error) {
+func (t *BudgetConversation) PreviewInput(options *ToolStreamOptions) (ContextPreview, error) {
 	extra, reservation := 0, 0
 	if options != nil {
 		var err error
@@ -90,22 +93,22 @@ func (t *TracedConversation) PreviewInput(options *ToolStreamOptions) (ContextPr
 	return plan.ContextPreview, nil
 }
 
-func (t *TracedConversation) planContext(extra int) (contextPlan, error) {
+func (t *BudgetConversation) planContext(extra int) (contextPlan, error) {
 	plan := contextPlan{}
 	if t.CurrentMsg == nil || len(t.CurrentMsg.parts) == 0 {
 		return plan, fmt.Errorf("current message is empty")
 	}
-	trace, end := t.trace, t.covered
+	summary, end := t.summary, t.covered
 	inputLimit := t.budget - t.currentRequestOptions().MaxTokens
 	fixed := estimateMessage(t.CurrentMsg.Build()) + 8 + extra
 	promptSize := func(summary string) int {
 		return t.systemPromptSize(summary)
 	}
-	plan.InputTokens = fixed + promptSize(trace) + t.estimateHistory(end, len(t.turns))
-	if fixed+promptSize(trace) > inputLimit && fixed+promptSize(EmptyTraceState) > inputLimit {
+	plan.InputTokens = fixed + promptSize(summary) + t.estimateHistory(end, len(t.turns))
+	if fixed+promptSize(summary) > inputLimit && fixed+promptSize("") > inputLimit {
 		return plan, fmt.Errorf("current input exceeds the context budget; shorten the message")
 	}
-	size := fixed + promptSize(trace)
+	size := fixed + promptSize(summary)
 	size += t.estimateHistory(end, len(t.turns))
 	plan.InputTokens = size
 	if size > inputLimit {
@@ -130,31 +133,31 @@ func (t *TracedConversation) planContext(extra int) (contextPlan, error) {
 	return plan, nil
 }
 
-func (t *TracedConversation) sendBudgeted(ctx context.Context, extra int, send func(*Conversation) error) error {
+func (t *BudgetConversation) sendBudgeted(ctx context.Context, extra int, send func(*Conversation) error) error {
 	plan, err := t.planContext(extra)
 	if err != nil {
 		return err
 	}
-	trace := t.trace
+	summary := t.summary
 	if plan.WillCompact {
-		trace, err = t.summarizeHistory(ctx, trace, t.expandHistory(t.covered, plan.end))
+		summary, err = t.summarizeHistory(ctx, summary, t.expandHistory(t.covered, plan.end))
 		if err != nil {
 			return err
 		}
-		if plan.size-t.systemPromptSize(t.trace)+t.systemPromptSize(trace) > t.budget-t.currentRequestOptions().MaxTokens {
+		if plan.size-t.systemPromptSize(t.summary)+t.systemPromptSize(summary) > t.budget-t.currentRequestOptions().MaxTokens {
 			return fmt.Errorf("compacted conversation exceeds the context budget; shorten the message")
 		}
 	}
 	conv := *t.Conversation
-	conv.setSystemSummary(RenderSystemPrompt(trace))
+	conv.setSystemSummary(summaryBackground(summary))
 	if err := t.Conversation.sendWithHistory(conv, plan.end, send); err != nil {
 		return err
 	}
-	t.saveCompaction(plan.end, trace)
+	t.saveCompaction(plan.end, summary)
 	return nil
 }
 
-func (t *TracedConversation) summarizeHistory(ctx context.Context, old string, messages []openai.ChatCompletionMessage) (string, error) {
+func (t *BudgetConversation) summarizeHistory(ctx context.Context, old string, messages []openai.ChatCompletionMessage) (string, error) {
 	request := openai.ChatCompletionRequest{
 		Model:     t.client.model,
 		MaxTokens: 300,
@@ -178,7 +181,7 @@ func (t *TracedConversation) summarizeHistory(ctx context.Context, old string, m
 
 // CompactHistory summarizes eligible older turns without sending a user
 // message. It reports whether the saved summary changed.
-func (t *TracedConversation) CompactHistory(ctx context.Context) (bool, error) {
+func (t *BudgetConversation) CompactHistory(ctx context.Context) (bool, error) {
 	if t.budget <= 0 {
 		return false, errors.New("manual compaction requires budget-based compaction mode")
 	}
@@ -186,18 +189,26 @@ func (t *TracedConversation) CompactHistory(ctx context.Context) (bool, error) {
 	if end == t.covered {
 		return false, nil
 	}
-	trace, err := t.summarizeHistory(ctx, t.trace, t.expandHistory(t.covered, end))
+	summary, err := t.summarizeHistory(ctx, t.summary, t.expandHistory(t.covered, end))
 	if err != nil {
 		return false, err
 	}
-	t.saveCompaction(end, trace)
+	t.saveCompaction(end, summary)
 	return true, nil
 }
 
-func (t *TracedConversation) saveCompaction(end int, trace string) {
+func (t *BudgetConversation) saveCompaction(end int, summary string) {
 	if end != t.covered {
-		t.covered, t.trace = end, trace
-		t.setSystemSummary(RenderSystemPrompt(trace))
-		t.addTraceSnapshot(end, trace)
+		t.covered, t.summary = end, summary
+		t.setSystemSummary(summaryBackground(summary))
+		t.addSummarySnapshot(end, summary)
 	}
+}
+
+func recentMessagesText(messages []openai.ChatCompletionMessage, n int) string {
+	var out strings.Builder
+	for _, m := range messages {
+		fmt.Fprintf(&out, "[%s]\n%s\n\n", m.Role, m.Content)
+	}
+	return out.String()
 }

@@ -21,7 +21,7 @@ func migrateState(original string) (string, error) {
 	if fields["window_size"] != nil {
 		err = client.NewWindowConversation().ImportJSON(state)
 	} else {
-		err = client.NewTracedConversation(nil).ImportJSON(state)
+		err = client.NewBudgetConversation().ImportJSON(state)
 	}
 	return state, err
 }

@@ -40,7 +40,7 @@ func TestOnlyDeepSeekSummaryDisablesThinking(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conv := client.NewTracedConversation(nil)
+			conv := client.NewBudgetConversation()
 			summary, err := conv.summarizeHistory(context.Background(), "", nil)
 			if err != nil || summary != "saved summary" {
 				t.Fatalf("unexpected summary: %q, %v", summary, err)

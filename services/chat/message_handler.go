@@ -29,7 +29,7 @@ import (
 //
 // 流程：
 //  1. 从文件加载会话状态（包括 LLMStateJSON 和 Messages）
-//  2. 恢复 TracedConversation 对象（从 LLMStateJSON 反序列化）
+//  2. 恢复 BudgetConversation 对象（从 LLMStateJSON 反序列化）
 //  3. 添加图片和文本到消息缓冲
 //  4. 调用 LLM API（阻塞最多 120 秒）
 //  5. 序列化新状态到文件（原子操作：临时文件 + rename）

@@ -215,7 +215,7 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conv := (&llmkit.Client{}).NewTracedConversation(nil)
+		conv := (&llmkit.Client{}).NewBudgetConversation()
 		configureConversationBudget(conv)
 		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, 0), 4)
 		conv.SetSystemPrompt(pdfSystemPrompt(request))

@@ -248,7 +248,7 @@ func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID str
 		return 0, err
 	}
 
-	// 恢复 TracedConversation
+	// 恢复 BudgetConversation
 	conv, err := c.newSessionConversation(stored.LLMStateJSON)
 	if err != nil {
 		return 0, err
@@ -311,25 +311,25 @@ func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID str
 // 辅助方法
 // ============================================================================
 
-// newSessionConversation 创建会话专用的 TracedConversation 对象
+// newSessionConversation 创建会话专用的 BudgetConversation 对象
 //
 // 参数 llmStateJSON 可以是：
 //   - 空字符串：创建全新会话（无历史）
 //   - 有效 JSON：从保存的状态恢复会话（包括完整对话历史和思路摘要）
 //
 // 返回：
-//   - 初始化后的 TracedConversation 对象
+//   - 初始化后的 BudgetConversation 对象
 //   - 错误信息（如果 client 未初始化或 JSON 解析失败）
 //
 // 注意：
 //   - 每个会话都有独立的 conversation 对象，互不影响
 //   - 使用与全局会话相同的上下文预算。
-func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.TracedConversation, error) {
+func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.BudgetConversation, error) {
 	if c.sidebar.client == nil {
 		return nil, fmt.Errorf("请先在设置中为右侧栏对话选择供应商和模型")
 	}
 
-	conv := c.sidebar.client.NewTracedConversation(nil)
+	conv := c.sidebar.client.NewBudgetConversation()
 
 	// 如果有保存的状态，恢复到 conversation 中
 	if strings.TrimSpace(llmStateJSON) != "" {
@@ -344,7 +344,7 @@ func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.Trace
 
 // Use a conservative default for user-selected models whose context limits
 // are not available to the chat service.
-func configureConversationBudget(conv *llmkit.TracedConversation) {
+func configureConversationBudget(conv *llmkit.BudgetConversation) {
 	conv.SetMaxTokens(sidebarOutputReserve)
 	conv.SetContextBudget(defaultSidebarBudget, 4)
 }

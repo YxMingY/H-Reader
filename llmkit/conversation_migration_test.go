@@ -28,7 +28,7 @@ func TestLegacyConversationImportsAcrossPolicies(t *testing.T) {
 			case "base":
 				conv = client.NewConversation()
 			case "traced":
-				conv = client.NewTracedConversation(nil)
+				conv = client.NewBudgetConversation()
 			case "window":
 				conv = client.NewWindowConversation()
 			}
@@ -52,8 +52,8 @@ func TestLegacyConversationImportsAcrossPolicies(t *testing.T) {
 			if conv.RollbackMessages(1) != 1 {
 				t.Fatal("rollback failed")
 			}
-			if traced, ok := conv.(*TracedConversation); ok {
-				if traced.trace != "saved summary" || traced.covered != 1 || traced.traceHistory[0].TurnCount != 1 {
+			if traced, ok := conv.(*BudgetConversation); ok {
+				if traced.summary != "saved summary" || traced.covered != 1 || traced.summaryHistory[0].TurnCount != 1 {
 					t.Fatal("summary or rollback boundary was lost")
 				}
 			}
@@ -98,25 +98,25 @@ func TestLegacyMigrationToolMessagesAndBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var state tracedConversationJSONSnapshot
+	var state budgetConversationJSONSnapshot
 	if err := json.Unmarshal([]byte(result), &state); err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Turns) != 1 || len(state.Turns[0].ToolMessages) != 2 || state.Covered != 1 || state.TraceHistory[0].TurnCount != 1 {
+	if len(state.Turns) != 1 || len(state.Turns[0].ToolMessages) != 2 || state.Covered != 1 || state.SummaryHistory[0].TurnCount != 1 {
 		t.Fatal("tool history or boundaries changed")
 	}
 }
 
 func TestLegacyMigrationClippedFirstTurn(t *testing.T) {
 	data := `{"history":[{"role":"assistant","content":"old"},{"role":"user","content":"q"},{"role":"assistant","content":"a"}],"max_history":2,"summary_covered_messages":3,"trace_history":[{"message_index":1},{"message_index":3}]}`
-	conv := (&Client{}).NewTracedConversation(nil)
+	conv := (&Client{}).NewBudgetConversation()
 	if err := conv.ImportJSON(data); err != nil {
 		t.Fatal(err)
 	}
 	if len(conv.turns) != 1 || conv.turns[0].User.Content != "q" || conv.turns[0].Assistant.Content != "a" {
 		t.Fatal("lost complete turn after clipped reply")
 	}
-	if conv.covered != 1 || len(conv.traceHistory) != 2 || conv.traceHistory[0].TurnCount != 0 || conv.traceHistory[1].TurnCount != 1 {
+	if conv.covered != 0 || len(conv.summaryHistory) != 2 || conv.summaryHistory[0].TurnCount != 0 || conv.summaryHistory[1].TurnCount != 1 {
 		t.Fatal("incorrect summary boundaries after clipped reply")
 	}
 }
@@ -179,7 +179,7 @@ func TestLegacyConversationContinuesAndSavesWithMockModel(t *testing.T) {
 			if windowed {
 				conv = client.NewWindowConversation()
 			} else {
-				conv = client.NewTracedConversation(nil)
+				conv = client.NewBudgetConversation()
 			}
 			if err := conv.ImportJSON(legacyConversation); err != nil {
 				t.Fatal(err)

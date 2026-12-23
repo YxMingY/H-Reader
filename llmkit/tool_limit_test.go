@@ -73,7 +73,7 @@ func TestToolLimitFinalizesAndPreservesHistory(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(stream))}, nil
 			})}
 			client := &Client{client: openai.NewClientWithConfig(config), model: "test"}
-			conv := client.NewTracedConversation(nil)
+			conv := client.NewBudgetConversation()
 			conv.SetMaxTokens(200)
 			conv.AddText("Read the PDF and explain it.")
 			registry := ToolRegistry{}
@@ -140,7 +140,7 @@ func TestToolLimitFinalizesAndPreservesHistory(t *testing.T) {
 			if err != nil || strings.Contains(saved, "forbidden") || strings.Contains(saved, "DSML") {
 				t.Fatalf("invalid saved turn: %v", err)
 			}
-			restored := client.NewTracedConversation(nil)
+			restored := client.NewBudgetConversation()
 			if err := restored.ImportJSON(saved); err != nil {
 				t.Fatal(err)
 			}

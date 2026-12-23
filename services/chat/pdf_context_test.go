@@ -62,7 +62,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetSystemPrompt(pdfSystemPrompt(PDFQuestion{BookPath: "/test/Paper.pdf", DocumentID: "document", PageCount: 9, Tools: true}))
 	conv.SetContextBudget(16000, 4)
 	conv.SetMaxTokens(300)
@@ -84,7 +84,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv = client.NewTracedConversation(nil)
+	conv = client.NewBudgetConversation()
 	if err := conv.ImportJSON(state); err != nil {
 		t.Fatal(err)
 	}

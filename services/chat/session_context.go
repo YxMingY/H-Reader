@@ -134,7 +134,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	if err != nil {
 		return llmkit.ContextPreview{}, err
 	}
-	conv := (&llmkit.Client{}).NewTracedConversation(nil)
+	conv := (&llmkit.Client{}).NewBudgetConversation()
 	if stored.LLMStateJSON != "" {
 		if err := conv.ImportJSON(stored.LLMStateJSON); err != nil {
 			return llmkit.ContextPreview{}, err

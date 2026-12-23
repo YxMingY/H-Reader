@@ -49,7 +49,7 @@ func TestToolStreamKeepsStableDefinitionsAndSavesToolTurn(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream.String()))}, nil
 	})}
 	client := &Client{client: openai.NewClientWithConfig(config), model: "test-model"}
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetSystemPrompt("Current PDF is available through tools.")
 	conv.AddText("Where is mass defined?")
 	registry := make(ToolRegistry)
@@ -150,7 +150,7 @@ func TestToolStreamRecoversFromDSMLInAssistantContent(t *testing.T) {
 			})}
 
 			client := &Client{client: openai.NewClientWithConfig(config), model: "test-model"}
-			conv := client.NewTracedConversation(nil)
+			conv := client.NewBudgetConversation()
 			conv.AddText("Explain this passage.")
 			registry := make(ToolRegistry)
 			executed := 0
@@ -290,7 +290,7 @@ func TestPlainChatRetriesDSMLAfterPriorToolTurn(t *testing.T) {
 	})}
 
 	client := &Client{client: openai.NewClientWithConfig(config), model: "test"}
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetContextBudget(8192, 4)
 	conv.commitTurn(conversationTurn{
 		User: openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: "Read page 6."},
@@ -323,7 +323,7 @@ func TestPlainChatRetriesDSMLAfterPriorToolTurn(t *testing.T) {
 		t.Fatalf("unexpected emitted text: %q", emitted.String())
 	}
 	for _, request := range requests {
-		if len(request.Tools) != 0 || request.Messages[3].Content != evidence {
+		if len(request.Tools) != 0 || len(request.Messages) < 3 || request.Messages[2].Content != evidence {
 			t.Fatal("recovery did not preserve old evidence with tools disabled")
 		}
 	}

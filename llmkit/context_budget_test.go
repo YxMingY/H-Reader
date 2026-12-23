@@ -47,7 +47,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetSystemPrompt("Current PDF is available through tools.")
 	conv.SetMaxTokens(400)
 	conv.SetContextBudget(3600, 4)
@@ -95,7 +95,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := client.NewTracedConversation(nil)
+	restored := client.NewBudgetConversation()
 	if err := restored.ImportJSON(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -103,13 +103,13 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 	if !strings.Contains(restored.historyWithSystem()[0].Content, "Current PDF is available through tools.") {
 		t.Fatal("reload lost fixed instructions")
 	}
-	if restored.covered != 1 || restored.GetTrace() != conv.GetTrace() {
+	if restored.covered != 1 || restored.summary != conv.summary {
 		t.Fatal("restored summary did not match")
 	}
 	if len(restored.turns[0].ToolMessages) != 2 {
 		t.Fatal("tool exchange did not survive snapshot restore")
 	}
-	if restored.RollbackMessages(6) != 6 || restored.covered != 0 || restored.GetTrace() != EmptyTraceState {
+	if restored.RollbackMessages(6) != 6 || restored.covered != 0 || restored.summary != "" {
 		t.Fatal("rollback did not invalidate the summary")
 	}
 	if !strings.Contains(restored.historyWithSystem()[0].Content, "Current PDF is available through tools.") {
@@ -124,6 +124,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 	}
 	summaryCalls := summaries
 	window := client.NewWindowConversation()
+	window.SetSystemPrompt("Window instructions")
 	window.AddText("first window turn")
 	if _, err := window.Chat(context.Background()); err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 }
 
 func TestBudgetCompactionPreservesProtectedTurnsThatFit(t *testing.T) {
-	conv := (&Client{}).NewTracedConversation(nil)
+	conv := (&Client{}).NewBudgetConversation()
 	const outputReserve = 400
 	conv.SetMaxTokens(outputReserve)
 	for i := 0; i < 6; i++ {
@@ -168,7 +169,7 @@ func TestBudgetCompactionPreservesProtectedTurnsThatFit(t *testing.T) {
 		})
 	}
 	conv.AddText("continue")
-	fixed := estimateMessage(conv.CurrentMsg.Build()) + 8 + conv.systemPromptSize(conv.trace)
+	fixed := estimateMessage(conv.CurrentMsg.Build()) + 8 + conv.systemPromptSize(conv.summary)
 	for _, keep := range []int{3, 2} {
 		t.Run(fmt.Sprintf("keep %d turns", keep), func(t *testing.T) {
 			wantEnd := len(conv.turns) - keep
@@ -187,7 +188,7 @@ func TestBudgetCompactionPreservesProtectedTurnsThatFit(t *testing.T) {
 }
 
 func TestContextPreviewMatchesCompactionPlanWithoutChangingHistory(t *testing.T) {
-	conv := (&Client{}).NewTracedConversation(nil)
+	conv := (&Client{}).NewBudgetConversation()
 	conv.SetContextBudget(4000, 4)
 	conv.SetMaxTokens(400)
 	for i := 0; i < 6; i++ {
@@ -201,7 +202,7 @@ func TestContextPreviewMatchesCompactionPlanWithoutChangingHistory(t *testing.T)
 	if err != nil || !preview.WillCompact || preview.InputTooLarge {
 		t.Fatalf("expected compaction: %+v %v", preview, err)
 	}
-	if len(conv.turns) != 6 || conv.covered != 0 || conv.trace != EmptyTraceState {
+	if len(conv.turns) != 6 || conv.covered != 0 || conv.summary != "" {
 		t.Fatal("preview modified the conversation")
 	}
 	conv.SetContextBudget(16000, 4)
@@ -218,7 +219,7 @@ func TestContextPreviewMatchesCompactionPlanWithoutChangingHistory(t *testing.T)
 }
 
 func TestContextPreviewExcludesToolReservationButUsesItForCompaction(t *testing.T) {
-	conv := (&Client{}).NewTracedConversation(nil)
+	conv := (&Client{}).NewBudgetConversation()
 	conv.SetMaxTokens(400)
 	conv.SetContextBudget(16000, 1)
 	conv.SetSystemPrompt("The current PDF is open and available to tools.")

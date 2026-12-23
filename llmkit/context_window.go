@@ -6,8 +6,6 @@ import (
 	"errors"
 )
 
-const windowSystemPrompt = "你是一个学习辅助 AI，与用户进行正常对话。"
-
 // WindowConversation sends recent complete turns within its configured window.
 type WindowConversation struct {
 	*Conversation

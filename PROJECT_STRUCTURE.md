@@ -101,7 +101,7 @@ hreader/
 
 | 项目 | 右侧栏 | 原地问 |
 | --- | --- | --- |
-| 会话类型 | `TracedConversation` | `WindowConversation` |
+| 会话类型 | `BudgetConversation` | `WindowConversation` |
 | 默认输入范围 | 32K token，可按会话调整 | 总预算 16K，预留 4K 回答空间 |
 | 历史进入请求的方式 | 摘要加近期完整轮次 | 最近最多六轮，受 token 预算限制 |
 | 超出预算 | 整理较早内容为摘要 | 减少本次携带的较早轮次 |

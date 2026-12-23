@@ -135,7 +135,7 @@ func TestSidebarSelectionModelRequestAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conv := client.NewTracedConversation(nil)
+	conv := client.NewBudgetConversation()
 	conv.SetContextBudget(16000, 4)
 	conv.AddText(pdfSelectionMessage(request))
 	options := pdfStreamOptions(request, "")
@@ -161,7 +161,7 @@ func TestSidebarSelectionModelRequestAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := client.NewTracedConversation(nil)
+	restored := client.NewBudgetConversation()
 	if err := restored.ImportJSON(saved); err != nil {
 		t.Fatal(err)
 	}

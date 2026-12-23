@@ -100,15 +100,13 @@ func (c *Client) NewConversation() *Conversation {
 	}
 }
 
-// NewTracedConversation 创建带思路摘要能力的会话。
-// 由 Client 负责初始化底层 Conversation，可以避免调用方先手动 new Conversation。
-func (c *Client) NewTracedConversation(policy TraceUpdatePolicy) *TracedConversation {
-	return NewTracedConversation(c.NewConversation(), policy)
+// NewBudgetConversation creates a session with on-demand history compaction.
+func (c *Client) NewBudgetConversation() *BudgetConversation {
+	return NewBudgetConversation(c.NewConversation())
 }
 
 // NewWindowConversation creates a window conversation with no history sent by default.
 func (c *Client) NewWindowConversation() *WindowConversation {
 	base := c.NewConversation()
-	base.SetSystemPrompt(windowSystemPrompt)
 	return &WindowConversation{Conversation: base}
 }

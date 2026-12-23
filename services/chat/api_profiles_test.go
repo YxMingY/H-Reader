@@ -119,7 +119,11 @@ func TestAPIProfileRoutingSurvivesRestartAndRestoresConversations(t *testing.T) 
 		if req.Model != model || req.key != "Bearer "+key {
 			t.Fatalf("wrong model or credential for %q", model)
 		}
-		if firstQuestion != "" && (len(req.Messages) != 4 || req.Messages[1].Content != firstQuestion || req.Messages[2].Content != "mock answer") {
+		history := req.Messages
+		if len(history) > 0 && history[0].Role == "system" {
+			history = history[1:]
+		}
+		if firstQuestion != "" && (len(history) != 3 || history[0].Content != firstQuestion || history[1].Content != "mock answer") {
 			t.Fatalf("missing restored conversation: %+v", req.Messages)
 		}
 		if quote != "" && !strings.Contains(req.Messages[0].Content, quote) {
