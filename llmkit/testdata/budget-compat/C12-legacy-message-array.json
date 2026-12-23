@@ -1,0 +1,42 @@
+{
+  "current_parts": [
+    {
+      "text": "legacy draft",
+      "type": "text"
+    }
+  ],
+  "history": [
+    {
+      "content": "Legacy question",
+      "role": "user"
+    },
+    {
+      "content": "Legacy answer",
+      "reasoning_content": "Legacy reasoning",
+      "role": "assistant"
+    },
+    {
+      "content": "Legacy follow-up",
+      "role": "user"
+    },
+    {
+      "content": "Legacy response",
+      "role": "assistant"
+    }
+  ],
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "summary_covered_messages": 2,
+  "trace": "legacy compressed turn",
+  "trace_history": [
+    {
+      "message_index": 2,
+      "trace_state": "legacy compressed turn"
+    }
+  ],
+  "window_size": 6
+}

@@ -1,0 +1,31 @@
+{
+  "current_parts": [
+    {
+      "text": "draft",
+      "type": "text"
+    }
+  ],
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "system_prompt": {
+    "content": "Synthetic custom instruction",
+    "role": "system"
+  },
+  "trace": "\n[TRACE_STATE]\nTopic:\nPath:\n- \nStage:\nProgress:\n- \nOpen Questions:\nConstraints:\n[/TRACE_STATE]\n",
+  "turns": [
+    {
+      "assistant": {
+        "content": "**结论**\n\n`rank(A)` 为非零奇异值的数量。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "# 公式与段落\n$$A=U\\Sigma V^T$$",
+        "role": "user"
+      }
+    }
+  ]
+}

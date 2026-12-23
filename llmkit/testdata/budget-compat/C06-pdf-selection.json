@@ -1,0 +1,22 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "trace": "\n[TRACE_STATE]\nTopic:\nPath:\n- \nStage:\nProgress:\n- \nOpen Questions:\nConstraints:\n[/TRACE_STATE]\n",
+  "turns": [
+    {
+      "assistant": {
+        "content": "这是奇异值分解。",
+        "role": "assistant"
+      },
+      "evidence": "QA sample.pdf | page 2 | selected text: A = UΣVᵀ",
+      "user": {
+        "content": "说明选文",
+        "role": "user"
+      }
+    }
+  ]
+}

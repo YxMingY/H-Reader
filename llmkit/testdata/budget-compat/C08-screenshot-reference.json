@@ -1,0 +1,58 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "trace": "\n[TRACE_STATE]\nTopic:\nPath:\n- \nStage:\nProgress:\n- \nOpen Questions:\nConstraints:\n[/TRACE_STATE]\n",
+  "turns": [
+    {
+      "assistant": {
+        "content": "Figure 1 shows a pixel. [Page 7]",
+        "role": "assistant"
+      },
+      "evidence": "QA sample.pdf | page 7",
+      "tool_messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"page\":7}",
+                "name": "capture_pdf_page"
+              },
+              "id": "qa-shot",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "Figure 1 screenshot from page 7.",
+          "role": "tool",
+          "tool_call_id": "qa-shot"
+        },
+        {
+          "content": [
+            {
+              "text": "Saved screenshot",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "detail": "auto",
+                "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG1sAAAAASUVORK5CYII="
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "user": {
+        "content": "Read Figure 1",
+        "role": "user"
+      }
+    }
+  ]
+}

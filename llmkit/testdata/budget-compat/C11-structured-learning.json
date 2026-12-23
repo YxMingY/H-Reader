@@ -1,0 +1,67 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "trace": "[TRACE_STATE]\nTopic: 矩阵分解\nPath:\n- 特征值\nStage: 奇异值\nProgress:\n- 已确认秩的定义\nOpen Questions: 低秩近似\nConstraints: 保留公式\n[/TRACE_STATE]",
+  "trace_history": [
+    {
+      "trace_state": "[TRACE_STATE]\nTopic: 矩阵分解\nPath:\n- 特征值\nStage: 奇异值\nProgress:\n- 已确认秩的定义\nOpen Questions: 低秩近似\nConstraints: 保留公式\n[/TRACE_STATE]",
+      "turn_count": 3
+    }
+  ],
+  "turns": [
+    {
+      "assistant": {
+        "content": "A nonzero vector v satisfying Av = λv.",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "What is an eigenvector?",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "检查 $Av=\\lambda v$。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "如何验证？",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "对角矩阵的标准基向量。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "给出例子",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "讨论奇异值分解。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "继续",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "参见 QA sample.pdf 第 7 页。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "保留来源",
+        "role": "user"
+      }
+    }
+  ]
+}

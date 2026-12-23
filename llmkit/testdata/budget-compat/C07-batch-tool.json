@@ -1,0 +1,41 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "trace": "\n[TRACE_STATE]\nTopic:\nPath:\n- \nStage:\nProgress:\n- \nOpen Questions:\nConstraints:\n[/TRACE_STATE]\n",
+  "turns": [
+    {
+      "assistant": {
+        "content": "Definition on p. 2 and theorem on p. 7.",
+        "role": "assistant"
+      },
+      "tool_messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"pages\":[2,7]}",
+                "name": "read_pdf_pages"
+              },
+              "id": "qa-pages",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "Page 2: definitions; page 7: theorem.",
+          "role": "tool",
+          "tool_call_id": "qa-pages"
+        }
+      ],
+      "user": {
+        "content": "Read pages 2 and 7",
+        "role": "user"
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "summary_covered_turns": 2,
+  "trace": "summary through turn 2",
+  "trace_history": [
+    {
+      "trace_state": "summary through turn 2",
+      "turn_count": 2
+    }
+  ],
+  "turns": [
+    {
+      "assistant": {
+        "content": "A nonzero vector v satisfying Av = λv.",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "What is an eigenvector?",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "检查 $Av=\\lambda v$。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "如何验证？",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "对角矩阵的标准基向量。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "给出例子",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "讨论奇异值分解。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "继续",
+        "role": "user"
+      }
+    },
+    {
+      "assistant": {
+        "content": "参见 QA sample.pdf 第 7 页。",
+        "role": "assistant"
+      },
+      "user": {
+        "content": "保留来源",
+        "role": "user"
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "max_history": 0,
+  "request_options": {
+    "MaxTokens": 1024,
+    "Temperature": 0.2,
+    "TopP": 1
+  },
+  "trace": "\n[TRACE_STATE]\nTopic:\nPath:\n- \nStage:\nProgress:\n- \nOpen Questions:\nConstraints:\n[/TRACE_STATE]\n",
+  "turns": [
+    {
+      "assistant": {
+        "content": "A synthetic image.",
+        "role": "assistant"
+      },
+      "user": {
+        "content": [
+          {
+            "text": "Explain this pixel",
+            "type": "text"
+          },
+          {
+            "image_url": {
+              "detail": "auto",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG1sAAAAASUVORK5CYII="
+            },
+            "type": "image_url"
+          }
+        ],
+        "role": "user"
+      }
+    }
+  ]
+}
