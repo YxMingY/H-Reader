@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	defaultSidebarBudget = 32_768 + sidebarOutputReserve
+	defaultSidebarBudget = 262_144 + sidebarOutputReserve
 	sidebarOutputReserve = 4096
 	minimumSidebarBudget = 8192
 	customSidebarBudget  = 1_048_576 + sidebarOutputReserve
@@ -82,7 +82,7 @@ func effectiveSidebarBudget(route apiRoute, saved int) int {
 	if saved >= minimumSidebarBudget && saved <= maximumSidebarBudget(route) {
 		return saved
 	}
-	return defaultSidebarBudget
+	return min(defaultSidebarBudget, maximumSidebarBudget(route))
 }
 
 func (c *ChatService) sessionContext(stored *storedChatSession) SessionContext {

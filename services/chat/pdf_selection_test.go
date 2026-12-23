@@ -48,7 +48,7 @@ func TestSidebarSelectionIsAppendedOnceWithoutInitialPageText(t *testing.T) {
 		}
 	}
 	evidence, sources, _ := preparePDFQuestion(request)
-	if len(sources) != 0 || strings.Contains(evidence, request.Anchor.Quote) || strings.Contains(evidence, "unrequested page text") {
+	if len(sources) != 1 || sources[0].SourceType != "selection" || strings.Contains(evidence, request.Anchor.Quote) || strings.Contains(evidence, "unrequested page text") {
 		t.Fatal("selection was duplicated in evidence or page text was preloaded")
 	}
 	request.Tools = false
@@ -285,7 +285,7 @@ func TestMultipleSelectionsKeepTheirOwnQuotesAndPositions(t *testing.T) {
 	}
 	request.Initial = []PDFSource{{PDFRegion: PDFRegion{Page: 5}, Text: "UNREQUESTED"}}
 	evidence, sources, _ := preparePDFQuestion(request)
-	if len(sources) != 0 || strings.Contains(evidence, "UNREQUESTED") {
+	if len(sources) != 2 || sources[1].Page != 7 || strings.Contains(evidence, "UNREQUESTED") {
 		t.Fatal("page text was preloaded")
 	}
 	request.Anchors[1].DocumentID = "other-document"

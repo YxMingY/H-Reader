@@ -56,6 +56,7 @@ type PDFScreenshotRegion struct {
 }
 
 type PDFQuestion struct {
+	MaxCalls     int                   `json:"maxCalls,omitempty"`
 	PageCount    int                   `json:"pageCount,omitempty"`
 	BookPath     string                `json:"bookPath"`
 	SessionID    string                `json:"sessionId"`
@@ -72,13 +73,25 @@ type PDFQuestion struct {
 	Proactive    bool                  `json:"proactive,omitempty"`
 }
 
+type PDFOutlineEntry struct {
+	Title string `json:"title"`
+	Level int    `json:"level"`
+	Page  *int   `json:"page"`
+}
+type PDFOutline struct {
+	Total   int               `json:"total"`
+	Offset  int               `json:"offset"`
+	Entries []PDFOutlineEntry `json:"entries"`
+}
 type PDFToolResult struct {
-	RequestID  string      `json:"requestId"`
-	CallID     string      `json:"callId"`
-	DocumentID string      `json:"documentId"`
-	Sources    []PDFSource `json:"sources"`
-	Image      string      `json:"image,omitempty"`
-	Error      string      `json:"error,omitempty"`
+	Outline     *PDFOutline `json:"outline,omitempty"`
+	UnreadPages []int       `json:"unreadPages,omitempty"`
+	RequestID   string      `json:"requestId"`
+	CallID      string      `json:"callId"`
+	DocumentID  string      `json:"documentId"`
+	Sources     []PDFSource `json:"sources"`
+	Image       string      `json:"image,omitempty"`
+	Error       string      `json:"error,omitempty"`
 }
 
 type pdfPendingCall struct {
@@ -99,6 +112,8 @@ var pdfRegistry = newPDFRegistry()
 func newPDFRegistry() llmkit.ToolRegistry {
 	registry := make(llmkit.ToolRegistry)
 	definitions := []struct{ name, description, properties, required string }{
+		{"get_pdf_outline", "List embedded PDF bookmarks with one-based PDF page numbers (null if unresolved). Depth defaults to 3, offset to 0 and limit to 100. Continue at nextOffset with the same depth.", `"depth":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}`, ""},
+		{"read_pdf_pages", "Read 1–10 full pages in order. Supply either pages or inclusive startPage and endPage. Up to 6000 characters per page and 30000 total. Continue truncated pages with read_pdf_page and nextOffset. Request unreadPages separately.", `"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1,"maxItems":10,"uniqueItems":true},"startPage":{"type":"integer","minimum":1},"endPage":{"type":"integer","minimum":1}`, ""},
 		{"search_pdf", "Search for an exact phrase in the current PDF", `"query":{"type":"string"}`, `"query"`},
 		{"read_pdf_page", "Read one PDF page or half. Defaults to full. Left/right are recommended for side-by-side columns; top/bottom for single-column pages. Results report detected layout and nextOffset when incomplete. Continue with the same page/part and that offset. Reading text is usually sufficient; request screenshots for visual content.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"offset":{"type":"integer","minimum":0}`, `"page"`},
 		{"render_pdf_region", "Capture a whole PDF page by default. For a crop, supply only one of part (page half), rectPercent (displayed-page percentages), or rect (PDF coordinates). Use for figures, tables or formulas. Requires screenshot permission.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"rect":{"type":"array","description":"PDF-space rectangle [x1,y1,x2,y2].","items":{"type":"number"},"minItems":4,"maxItems":4},` + screenshotPercentRect, `"page"`},
@@ -173,13 +188,19 @@ func pdfSystemPrompt(request PDFQuestion) string {
 func pdfStreamOptions(request PDFQuestion, evidence string) llmkit.ToolStreamOptions {
 	var allowed []string
 	if request.Tools {
-		allowed = []string{"search_pdf", "read_pdf_page"}
+		allowed = []string{"search_pdf", "read_pdf_page", "get_pdf_outline", "read_pdf_pages"}
 		if request.Vision {
 			allowed = append(allowed, "render_pdf_region")
 		}
 	}
+	calls := request.MaxCalls
+	switch calls {
+	case 20, 50, 100, 200:
+	default:
+		calls = 50
+	}
 	return llmkit.ToolStreamOptions{
-		Registry: pdfRegistry, Allowed: allowed, Evidence: evidence, MaxCalls: 12,
+		Registry: pdfRegistry, Allowed: allowed, Evidence: evidence, MaxCalls: calls, GuardRepeats: true,
 		RecallHistory: request.Tools, RecallImages: request.Tools && request.Vision,
 	}
 }
@@ -205,6 +226,14 @@ func pdfPartLabel(part string) string {
 }
 
 func pdfToolStatus(progress llmkit.ToolStreamProgress) string {
+	status := pdfToolActivity(progress)
+	if progress.Phase == llmkit.ToolStreamReading && progress.MaxCalls > 0 {
+		return fmt.Sprintf("%s · %d / %d", status, progress.Calls, progress.MaxCalls)
+	}
+	return status
+}
+
+func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 	switch progress.Phase {
 	case llmkit.ToolStreamFinalizing:
 		return "正在整理回答"
@@ -212,11 +241,19 @@ func pdfToolStatus(progress llmkit.ToolStreamProgress) string {
 		return "正在重试"
 	case llmkit.ToolStreamReading:
 		var args struct {
-			Page int
-			Part string
+			Page, StartPage, EndPage int
+			Pages                    []int
+			Part                     string
 		}
 		_ = json.Unmarshal(progress.Arguments, &args)
 		switch progress.ToolName {
+		case "get_pdf_outline":
+			return "正在获取 PDF 目录"
+		case "read_pdf_pages":
+			if len(args.Pages) > 0 {
+				return fmt.Sprintf("正在读取 %d 页正文", len(args.Pages))
+			}
+			return fmt.Sprintf("正在读取第 %d–%d 页", args.StartPage, args.EndPage)
 		case "search_pdf":
 			return "正在搜索 PDF"
 		case "read_pdf_page":
@@ -243,6 +280,27 @@ func preparePDFQuestion(request PDFQuestion) (string, []PDFSource, *pdfLocations
 	initial := request.Initial
 	if len(request.selectionAnchors()) > 0 {
 		initial = nil
+		for _, anchor := range request.selectionAnchors() {
+			if anchor.Quote == "" {
+				continue
+			}
+			for _, region := range anchor.Regions {
+				initial = append(initial, PDFSource{SourceType: "selection", PDFRegion: region})
+			}
+		}
+	}
+	for _, image := range request.ImageRegions {
+		if len(image.RectPercent) != 4 {
+			continue
+		}
+		rect := [4]float64(image.RectPercent)
+		part := ""
+		if rect == [4]float64{0, 0, 100, 100} {
+			part = "full"
+		}
+		initial = append(initial, PDFSource{SourceType: "screenshot", PDFRegion: PDFRegion{
+			Page: image.Page, CoordinateSpace: "percent", Rects: [][4]float64{rect}, Part: part,
+		}, Notice: fmt.Sprintf("User image %d", image.ImageIndex)})
 	}
 	excerpts, sources := locations.addSources(initial, 0, pdfSourceCharacterLimit)
 	evidence := pdfEvidenceInstruction + "\n" + excerpts + "\nSource rects marked coordinateSpace=percent use displayed-page percentages [left,top,right,bottom], with [0,0] at the top-left and [100,100] at the bottom-right. PDF text is ordered using inferred columns. Each source reports page, part and layout. left-right means side-by-side columns; top-bottom means upper/lower halves. Use supplied text first, and read_pdf_page for missing context. A truncated source is incomplete; continue with the same page/part and nextOffset. Use screenshots for visual material or ambiguous layouts."
@@ -272,7 +330,11 @@ func (c *ChatService) sendPDFQuestion(ctx context.Context, conv pdfToolConversat
 		if cancelled {
 			return llmkit.ToolResult{}, fmt.Errorf("PDF tool event was cancelled")
 		}
-		timer := time.NewTimer(15 * time.Second)
+		timeout := 15 * time.Second
+		if name == "read_pdf_pages" {
+			timeout = 30 * time.Second
+		}
+		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		select {
 		case result := <-pending.result:
@@ -282,12 +344,13 @@ func (c *ChatService) sendPDFQuestion(ctx context.Context, conv pdfToolConversat
 			if len(result.Image) > 2_000_000 {
 				return llmkit.ToolResult{}, fmt.Errorf("PDF image is too large")
 			}
-			if name == "search_pdf" {
-				for i := range result.Sources {
-					result.Sources[i].SourceType = "search"
-				}
+			if name == "get_pdf_outline" {
+				return outlineResult(ctx, result.Outline)
 			}
-			text, added := locations.addSources(result.Sources, len(sources), pdfSourceCharacterLimit)
+			text, added := locations.toolSources(ctx, name, result, len(sources))
+			if len(added) == 0 {
+				result.Image = ""
+			}
 			sources = append(sources, added...)
 			if text == "" {
 				text = "No matching PDF evidence."
@@ -303,4 +366,77 @@ func (c *ChatService) sendPDFQuestion(ctx context.Context, conv pdfToolConversat
 	options.OnProgress = progress
 	err := conv.SendToolStream(ctx, options, callback)
 	return sources, err
+}
+
+func outlineResult(ctx context.Context, outline *PDFOutline) (llmkit.ToolResult, error) {
+	if outline == nil {
+		return llmkit.ToolResult{}, fmt.Errorf("missing PDF outline result")
+	}
+	if outline.Total == 0 {
+		return llmkit.ToolResult{Text: "This PDF has no embedded outline."}, nil
+	}
+	for {
+		next := outline.Offset + len(outline.Entries)
+		var more *int
+		if next < outline.Total {
+			more = &next
+		}
+		encoded, err := json.Marshal(struct {
+			*PDFOutline
+			NextOffset *int `json:"nextOffset,omitempty"`
+		}{outline, more})
+		if err != nil {
+			return llmkit.ToolResult{}, err
+		}
+		if llmkit.ToolTextFits(ctx, string(encoded), false) {
+			return llmkit.ToolResult{Text: string(encoded)}, nil
+		}
+		if len(outline.Entries) <= 1 {
+			return llmkit.ToolResult{}, fmt.Errorf("insufficient context for outline")
+		}
+		outline.Entries = outline.Entries[:len(outline.Entries)/2]
+	}
+}
+
+// Fit complete sources into the current tool allowance before publishing IDs.
+// If the first page alone exceeds it, include a resumable prefix.
+func (p *pdfLocations) toolSources(ctx context.Context, name string, result PDFToolResult, offset int) (string, []PDFSource) {
+	kind := "text"
+	limit := pdfSourceCharacterLimit
+	switch name {
+	case "render_pdf_region":
+		kind = "screenshot"
+	case "search_pdf":
+		kind = "search"
+	case "read_pdf_pages":
+		limit = 30000
+	}
+	for i := range result.Sources {
+		result.Sources[i].SourceType = kind
+	}
+	unread := result.UnreadPages
+	for n := len(result.Sources); n > 0; {
+		text, saved := p.encodeSources(result.Sources[:n], offset, limit, unread)
+		if llmkit.ToolTextFits(ctx, text, result.Image != "") {
+			return text, saved
+		}
+		if n > 1 {
+			n--
+			if name == "read_pdf_pages" {
+				unread = append([]int{result.Sources[n].Page}, unread...)
+			}
+			continue
+		}
+		if kind != "text" || limit <= 1 {
+			break
+		}
+		limit = min(limit, len([]rune(result.Sources[0].Text))) / 2
+		if limit == 0 {
+			break
+		}
+	}
+	if len(result.Sources) == 0 {
+		return "No matching PDF evidence.", nil
+	}
+	return "Insufficient context for PDF evidence.", nil
 }

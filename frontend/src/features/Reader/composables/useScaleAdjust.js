@@ -1,5 +1,5 @@
 import { fittedWidth } from './readingViewport.js';
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { nextTick, ref, onMounted, onBeforeUnmount } from "vue";
 
 /**
  * useScaleAdjust - 页面缩放管理 Composable
@@ -24,40 +24,34 @@ export function useScaleAdjust(
     let observer;
     let wheelTimeout = null;   // 滚轮事件节流定时器
 
-    let centerTimeout = null;
+    let layoutVersion = 0;
     let lastPointer = null;
     let gestureStartWidth = null;
 
     const resizePages = (nextWidth, pointer, fit = false) => {
         autoFit.value = fit;
         const clamped = Math.min(Math.max(nextWidth, MIN_PAGE_WIDTH), MAX_PAGE_WIDTH);
-        if (clamped === pageWidth.value) return;
-        clearTimeout(centerTimeout);
-        SetPageWidth(clamped, pointer);
-        RerenderVisiblePages();
-        if (!pointer && nextWidth <= readerContainer.value?.clientWidth) {
-            centerTimeout = setTimeout(scrollToCenter, 100);
+        const version = ++layoutVersion;
+        if (clamped !== pageWidth.value) {
+            SetPageWidth(clamped, pointer);
+            RerenderVisiblePages();
+        } else if (!fit) {
+            return;
         }
+
+        const container = readerContainer.value;
+        if (!container || pointer || (!fit && clamped > container.clientWidth)) return;
+        nextTick(() => {
+            if (version !== layoutVersion || container !== readerContainer.value) return;
+            // The flex wrapper centers smaller pages. Overflowing layers can extend
+            // scrollWidth beyond the PDF, so only count the page and its gutters.
+            container.scrollLeft = Math.max(0, (clamped + 40 - container.clientWidth) / 2);
+        });
     };
 
     const ZoomIn = () => resizePages(pageWidth.value * ZOOM_STEP);
     const ZoomOut = () => resizePages(pageWidth.value / ZOOM_STEP);
 
-    const scrollToCenter = () => {
-        if (readerContainer.value) {
-            const container = readerContainer.value;
-            const scrollWidth = container.scrollWidth;
-            const clientWidth = container.clientWidth;
-            
-            // 只有当内容宽度大于容器宽度时才需要滚动
-            if (scrollWidth > clientWidth) {
-                // 计算居中位置：(总滚动宽度 - 可视宽度) / 2
-                const centerScrollLeft = (scrollWidth - clientWidth) / 2;
-                container.scrollLeft = centerScrollLeft;
-            }
-        }
-    };
-    
     /**
      * 根据窗口大小自适应画布宽度
      */
@@ -90,7 +84,7 @@ export function useScaleAdjust(
 
     const handleGestureStart = (event) => {
         event.preventDefault();
-        clearTimeout(centerTimeout);
+        layoutVersion++;
         gestureStartWidth = pageWidth.value;
     };
 
@@ -144,7 +138,7 @@ export function useScaleAdjust(
             reader?.removeEventListener(name, listener);
         }
         clearTimeout(wheelTimeout);
-        clearTimeout(centerTimeout);
+        layoutVersion++;
     });
 
     return {

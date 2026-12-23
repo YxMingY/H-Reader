@@ -1,3 +1,5 @@
+import { getPdfOutline } from './pdfOutline.js';
+import { readPdfBatch } from './pdfBatchReading.js';
 import { ref, watch, getCurrentScope, onScopeDispose } from 'vue';
 import { readPdfTextItems } from './readPdfTextItems.js';
 import { buildPageReading, readPagePart, selectionPart, partBounds } from './pdfPageReading.js';
@@ -230,6 +232,8 @@ export function usePdfEvidence({ pdfDoc, bookPath, pageCanvasRefs, GoToPage, get
     ensureActive();
 
     switch (request.name) {
+      case 'get_pdf_outline': return getPdfOutline(doc, args, ensureActive);
+      case 'read_pdf_pages': return readPdfBatch(doc, args, pageReading, ensureActive);
       case 'search_pdf': {
         const word = typeof args.query === 'string' && args.query.trim().toLowerCase();
         if (!word || word.length > 200) throw new Error('请输入要查找的词或短语');

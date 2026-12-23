@@ -46,6 +46,9 @@ type pdfContextExcerpt struct {
 }
 
 func (p *pdfLocations) addSources(input []PDFSource, offset, characterLimit int) (string, []PDFSource) {
+	return p.encodeSources(input, offset, characterLimit, nil)
+}
+func (p *pdfLocations) encodeSources(input []PDFSource, offset, characterLimit int, unread []int) (string, []PDFSource) {
 	var excerpts []pdfContextExcerpt
 	var saved []PDFSource
 	remaining := characterLimit
@@ -89,7 +92,7 @@ func (p *pdfLocations) addSources(input []PDFSource, offset, characterLimit int)
 			Rects: source.Rects, CoordinateSpace: source.CoordinateSpace,
 			Truncated: source.Truncated, Uncertain: source.Uncertain, Notice: source.Notice,
 			Part: source.Part, Layout: source.Layout, Offset: source.Offset, NextOffset: source.NextOffset}
-		if strings.TrimSpace(excerpt.Text) == "" {
+		if strings.TrimSpace(excerpt.Text) == "" && source.SourceType != "selection" && source.SourceType != "screenshot" {
 			excerpt.Notice = "No extractable text at this location. " + excerpt.Notice
 		}
 		if source.Before != nil {
@@ -111,7 +114,8 @@ func (p *pdfLocations) addSources(input []PDFSource, offset, characterLimit int)
 		}
 	}
 	encoded, _ := json.Marshal(struct {
-		Sources []pdfContextExcerpt `json:"sources"`
-	}{Sources: excerpts})
+		Sources     []pdfContextExcerpt `json:"sources"`
+		UnreadPages []int               `json:"unreadPages,omitempty"`
+	}{Sources: excerpts, UnreadPages: unread})
 	return string(encoded), saved
 }

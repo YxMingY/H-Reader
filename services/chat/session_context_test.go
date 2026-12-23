@@ -35,7 +35,7 @@ func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) 
 			t.Fatalf("custom limit changed from %d to %d", custom, got)
 		}
 		for _, invalid := range []int{minimumSidebarBudget - 1, maximum + 1} {
-			if got := effectiveSidebarBudget(route, invalid); got != defaultSidebarBudget {
+			if got := effectiveSidebarBudget(route, invalid); got != min(defaultSidebarBudget, maximum) {
 				t.Fatalf("invalid total %d should fall back to default, got %d", invalid, got)
 			}
 		}
@@ -62,7 +62,7 @@ func TestCustomProviderContextSupportsLargeLimitsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := service.sessionContext(stored); got.InputLimit != 32_768 || got.MaxInputLimit != 1_048_576 {
+	if got := service.sessionContext(stored); got.InputLimit != 262_144 || got.MaxInputLimit != 1_048_576 {
 		t.Fatalf("unexpected default or maximum: %+v", got)
 	}
 	for _, input := range []int{65_536, 131_072, 262_144, 524_288, 1_048_576, 200_000} {
@@ -180,10 +180,10 @@ func TestEmptySessionPreviewDoesNotInventImageQuestion(t *testing.T) {
 	}
 }
 
-func TestSidebarDefaultInputLimitIs32K(t *testing.T) {
+func TestSidebarDefaultInputLimitIs256K(t *testing.T) {
 	service := &ChatService{}
 	settings := service.sessionContext(&storedChatSession{})
-	if settings.InputLimit != 32_768 || settings.Budget != 32_768+sidebarOutputReserve {
+	if settings.InputLimit != 262_144 || settings.Budget != 262_144+sidebarOutputReserve {
 		t.Fatalf("unexpected default context: %+v", settings)
 	}
 	if !slices.Contains(settings.Budgets, settings.Budget) {

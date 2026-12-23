@@ -14,3 +14,12 @@ export const proactivePdfReading = computed(() => pdfReadingMode.value === 'enco
 watch(pdfReadingMode, mode => {
   preferences.setItem(storageKey, mode);
 });
+
+const limitKey = 'hreader.pdfToolLimit';
+export const pdfToolLimits = [20, 50, 100, 200];
+export function savedPdfToolLimit() {
+  const limit = Number(preferences.getItem(limitKey));
+  return pdfToolLimits.includes(limit) ? limit : 50;
+}
+export const pdfToolLimit = ref(savedPdfToolLimit());
+watch(pdfToolLimit, value => preferences.setItem(limitKey, String(value)));

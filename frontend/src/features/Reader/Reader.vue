@@ -588,7 +588,7 @@ const loadPdf = async (source) => {
         if (now) restoreReadingPosition({
           page: savedPage,
           top: reader.scrollTop + (view.y - now.y) * rect.height,
-          left: reader.scrollLeft + (view.x - now.x) * rect.width,
+          left: view.fit ? reader.scrollLeft : reader.scrollLeft + (view.x - now.x) * rect.width,
         });
       } else if (savedPage > 1) {
         // 等待下一帧再翻页，确保 DOM 完全渲染
@@ -920,6 +920,8 @@ defineExpose({
       v-if="inlineAsk"
       :key="inlineAsk.key"
       :conversation="inlineAsk"
+      :document-id="pdfEvidence.documentId()"
+      @locate="pdfEvidence.showSource"
       :page-canvas="pageCanvasRefs[inlineAsk.anchor.pageNum]"
       @close="closeInlineAsk"
       @rollback="rollbackInline(inlineAsk, $event)"

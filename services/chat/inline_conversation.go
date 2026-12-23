@@ -18,8 +18,7 @@ import (
 const (
 	inlineConversationVersion = 1
 	inlineWindowRounds        = 6
-	inlineContextBudget       = 16_384
-	inlineMaxOutputTokens     = 4096
+	inlineMaxOutputTokens     = sidebarOutputReserve
 )
 
 var inlineConversationID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
@@ -243,6 +242,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	}
 	c.mu.Lock()
 	client := c.inline.client
+	budget := effectiveSidebarBudget(c.inline, 0)
 	c.mu.Unlock()
 	if client == nil {
 		return InlineConversation{}, errors.New("请先在设置中为原地问选择供应商和模型")
@@ -255,7 +255,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		}
 	}
 	conv.SetWindowSize(inlineWindowRounds)
-	conv.SetContextBudget(inlineContextBudget)
+	conv.SetContextBudget(budget)
 	conv.SetMaxTokens(inlineMaxOutputTokens)
 	modelText := question
 	if pdf != nil {

@@ -163,14 +163,14 @@ func TestPDFContextLimitsWholeSourcesAndExposesContinuation(t *testing.T) {
 
 func TestPDFToolsUseSharedConfiguration(t *testing.T) {
 	options := pdfStreamOptions(PDFQuestion{Tools: true}, "")
-	if options.MaxCalls != 12 || !options.RecallHistory ||
-		!slices.Equal(options.Allowed, []string{"search_pdf", "read_pdf_page"}) {
+	if options.MaxCalls != 50 || !options.RecallHistory ||
+		!slices.Equal(options.Allowed, []string{"search_pdf", "read_pdf_page", "get_pdf_outline", "read_pdf_pages"}) {
 		t.Fatalf("unexpected tool configuration: %+v", options)
 	}
 	if status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamFinalizing}); status != "正在整理回答" {
 		t.Fatalf("unexpected finalizing status: %s", status)
 	}
-	for _, name := range []string{"get_pdf_structure", "read_pdf_blocks", "read_pdf_context", "read_pdf_pages", "read_pdf_region"} {
+	for _, name := range []string{"get_pdf_structure", "read_pdf_blocks", "read_pdf_context", "read_pdf_region"} {
 		if _, exists := pdfRegistry[name]; exists {
 			t.Fatalf("retired tool remains registered: %s", name)
 		}
@@ -368,5 +368,89 @@ func TestProactivePDFReadingOnlyAppendsToCurrentEvidence(t *testing.T) {
 		if proactive.options.Evidence != want {
 			t.Fatalf("proactive reading changed more than the evidence suffix (tools=%v)", tools)
 		}
+	}
+}
+
+func TestPDFToolLimitsAndOutlinePagination(t *testing.T) {
+	for input, want := range map[int]int{0: 50, -1: 50, 12: 50, 20: 20, 50: 50, 100: 100, 200: 200, 201: 50} {
+		o := pdfStreamOptions(PDFQuestion{Tools: true, MaxCalls: input}, "")
+		if o.MaxCalls != want || !o.GuardRepeats {
+			t.Fatalf("unexpected limit %d for %d", o.MaxCalls, input)
+		}
+	}
+	result, err := outlineResult(context.Background(), &PDFOutline{Total: 5, Offset: 2, Entries: []PDFOutlineEntry{{Title: "Chapter", Level: 1}}})
+	if err != nil || !strings.Contains(result.Text, `"nextOffset":3`) {
+		t.Fatal(result.Text, err)
+	}
+	result, err = outlineResult(context.Background(), &PDFOutline{})
+	if err != nil || !strings.Contains(result.Text, "no embedded outline") {
+		t.Fatal(result.Text, err)
+	}
+	status := pdfToolStatus(llmkit.ToolStreamProgress{ToolName: "read_pdf_pages", Phase: llmkit.ToolStreamReading, Arguments: json.RawMessage(`{"startPage":4,"endPage":8}`), Calls: 2, MaxCalls: 100})
+	if status != "正在读取第 4–8 页 · 2 / 100" {
+		t.Fatal(status)
+	}
+}
+
+func TestPDFBatchBudgetKeepsResumableJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req openai.ChatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		reply := openai.ChatCompletionMessage{Content: "done"}
+		if len(req.Messages) < 3 {
+			reply = openai.ChatCompletionMessage{ToolCalls: []openai.ToolCall{{ID: "b", Type: "function", Function: openai.FunctionCall{Name: "read_pdf_pages", Arguments: `{"pages":[1,2,3]}`}}}}
+		} else {
+			var payload struct {
+				Sources     []pdfContextExcerpt
+				UnreadPages []int
+			}
+			for _, m := range req.Messages {
+				if m.Role == "tool" {
+					if err := json.Unmarshal([]byte(m.Content), &payload); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if len(payload.Sources) != 1 || !slices.Equal(payload.UnreadPages, []int{2, 3}) {
+				t.Errorf("lost page boundary: %d, %v", len(payload.Sources), payload.UnreadPages)
+			} else {
+				s := payload.Sources[0]
+				if s.ID != "S2" || !s.Truncated || s.NextOffset == nil || *s.NextOffset != len([]rune(s.Text)) {
+					t.Error("lost citation or continuation offset")
+				}
+			}
+		}
+		delta, _ := json.Marshal(reply)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":%s}]}\n\ndata: [DONE]\n\n", delta)
+	}))
+	defer server.Close()
+	client, err := llmkit.NewClient(llmkit.Config{APIKey: "test", Model: "test", BaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := client.NewWindowConversation()
+	conv.SetContextBudget(4096)
+	conv.SetMaxTokens(256)
+	conv.AddText("read")
+	registry := newPDFRegistry()
+	tool := registry["read_pdf_pages"]
+	tool.Run = func(ctx context.Context, _ json.RawMessage) (llmkit.ToolResult, error) {
+		output := PDFToolResult{UnreadPages: []int{3}}
+		for i := 1; i <= 2; i++ {
+			output.Sources = append(output.Sources, PDFSource{PDFRegion: PDFRegion{Page: i, Part: "full"}, Text: strings.Repeat("字", 6000)})
+		}
+		text, saved := newPDFLocations("doc").toolSources(ctx, tool.Name, output, 1)
+		if len(saved) != 1 || saved[0].SourceType != "text" {
+			t.Fatal("incorrect citations")
+		}
+		return llmkit.ToolResult{Text: text}, nil
+	}
+	registry[tool.Name] = tool
+	if err := conv.SendToolStream(context.Background(), llmkit.ToolStreamOptions{Registry: registry, Allowed: []string{tool.Name}, MaxCalls: 1}, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
 	}
 }

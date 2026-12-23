@@ -21,6 +21,8 @@ export {
     ModelRequestUsage,
     PDFAnchor,
     PDFLocation,
+    PDFOutline,
+    PDFOutlineEntry,
     PDFQuestion,
     PDFRegion,
     PDFScreenshotRegion,

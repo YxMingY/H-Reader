@@ -1,7 +1,7 @@
 import { ref, watch, onScopeDispose } from 'vue';
 
 const MIN_READING_STATUS_MS = 1000;
-const isReadingStatus = text => /^正在(?:读取|搜索|查看|截取|查找)/u.test(text);
+const isReadingStatus = text => /^正在(?:获取|读取|搜索|查看|截取|查找)/u.test(text);
 
 // Keep short tool activity readable without delaying streamed text or completion.
 export function useStreamStatus(input) {

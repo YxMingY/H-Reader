@@ -211,3 +211,14 @@ func TestToolContextLimitStillStreamsFinalAnswer(t *testing.T) {
 		t.Fatalf("answer=%q err=%v saved=%d", answer.String(), err, len(conv.turns))
 	}
 }
+
+func TestToolRepeatGuard(t *testing.T) {
+	var g toolRepeatGuard
+	a, b := json.RawMessage(`{"page":2,"offset":0}`), json.RawMessage(`{ "offset":0, "page":2 }`)
+	if g.repeated("read", a) || g.repeated("read", b) || !g.repeated("read", a) || !g.repeated("read", b) {
+		t.Fatal("identical requests must be blocked starting from the third")
+	}
+	if g.repeated("render", a) || g.repeated("render", a) || g.repeated("render", json.RawMessage(`{"page":3}`)) {
+		t.Fatal("new tools and arguments must reset the count")
+	}
+}

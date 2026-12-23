@@ -381,3 +381,43 @@ test('cross-page selections use each displayed page size and rotation at any zoo
     }
   } finally { globalThis.window = previous; }
 });
+
+test('outline resolves named, numeric and broken bookmarks with depth, pagination and caching', async () => {
+  const { pdfDoc, run } = readerFor([]);
+  let calls = 0;
+  Object.assign(pdfDoc.value, {
+    numPages: 12,
+    getOutline() {
+      calls++;
+      return [{ title: 'A', dest: 'chapter', items: [{ title: 'B', dest: [4] }] },
+        { title: 'C', dest: 'broken' }];
+    },
+    getDestination: name => name === 'chapter' ? [{ num: 1 }] : null,
+    getPageIndex: () => 1,
+  });
+  const get = async args => (await run('get_pdf_outline', args)).outline;
+  assert.deepEqual(await get({ depth: 1, limit: 1 }), {
+    offset: 0, total: 2, entries: [{ title: 'A', level: 1, page: 2 }],
+  });
+  assert.deepEqual((await get({ offset: 1 })).entries.map(item => item.page), [5, null]);
+  assert.equal(calls, 1);
+  await assert.rejects(get({ limit: 101 }));
+  pdfDoc.value = { ...pdfDoc.value, getOutline: () => null };
+  assert.equal((await get({})).total, 0);
+});
+
+test('batch reads preserve order, bound output, mark empty pages and reject invalid requests', async () => {
+  const { pdfDoc, run } = readerFor([line('字'.repeat(6010), 20, 650)]);
+  pdfDoc.value.numPages = 15;
+  const read = args => run('read_pdf_pages', args);
+  const batch = await read({ startPage: 2, endPage: 8 });
+  assert.deepEqual(batch.sources.map(s => s.page), [2,3,4,5,6]);
+  assert.deepEqual(batch.unreadPages, [7,8]);
+  assert.ok(batch.sources.every(s => s.nextOffset === 6000 && s.coordinateSpace === 'percent'));
+  assert.deepEqual((await read({ pages: [8,2] })).sources.map(s => s.page), [8,2]);
+  for (const args of [{}, { pages: [0] }, { pages: [1,1] }, { pages: [16] },
+    { startPage: 1, endPage: 11 }, { pages: [1], startPage: 2 }]) await assert.rejects(read(args));
+  await assert.rejects(run('read_pdf_pages', { pages: [1] }, AbortSignal.abort()), /abort/i);
+  const empty = await readerFor([]).run('read_pdf_pages', { pages: [1] });
+  assert.equal(empty.sources[0].text, '');
+});

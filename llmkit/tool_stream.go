@@ -16,6 +16,38 @@ const toolLimitInstruction = "The tool-reading phase has ended because its call 
 const toolLimitResult = "Tool not executed: this turn's tool call allowance is exhausted. Use the evidence already available to answer the user."
 const toolLimitFallback = "本轮资料读取已结束，但模型未能完成回答整理。已读取的资料已保存在本轮会话中，你可以继续追问。"
 
+type toolRepeatGuard struct {
+	previous string
+	count    int
+}
+
+// Treat reordered object keys and insignificant whitespace as the same request.
+func (g *toolRepeatGuard) repeated(name string, args json.RawMessage) bool {
+	var params any
+	if err := json.Unmarshal(args, &params); err != nil {
+		return false
+	}
+	normalized, _ := json.Marshal(params)
+	key := name + ":" + string(normalized)
+	if key == g.previous {
+		g.count++
+	} else {
+		g.previous, g.count = key, 1
+	}
+	return g.count >= 3
+}
+
+type toolBudgetKey struct{}
+
+// ToolTextFits lets structured tools shorten their output before assigning citations.
+func ToolTextFits(ctx context.Context, text string, image bool) bool {
+	limit, ok := ctx.Value(toolBudgetKey{}).(int)
+	if image {
+		limit -= 1600
+	}
+	return !ok || estimateText(text) <= limit
+}
+
 type ToolStreamPhase string
 
 const (
@@ -28,10 +60,11 @@ const (
 // ToolStreamProgress lets streaming callers discard provisional text when the
 // model changes from answering to calling a tool, or needs to retry.
 type ToolStreamProgress struct {
-	Phase       ToolStreamPhase
-	DiscardText bool
-	ToolName    string
-	Arguments   json.RawMessage
+	Calls, MaxCalls int
+	Phase           ToolStreamPhase
+	DiscardText     bool
+	ToolName        string
+	Arguments       json.RawMessage
 }
 
 type ToolStreamOptions struct {
@@ -39,6 +72,7 @@ type ToolStreamOptions struct {
 	Allowed       []string
 	Evidence      string
 	MaxCalls      int
+	GuardRepeats  bool
 	RecallHistory bool
 	RecallImages  bool
 	OnProgress    func(ToolStreamProgress)
@@ -61,7 +95,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	evidence := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: options.Evidence}
 	reserve := request.MaxTokens
 	if limit <= 0 {
-		limit = 16384
+		limit = 262_144 + reserve
 	}
 	used := reserve + estimateMessage(original) + estimateMessage(evidence)
 	for _, definition := range definitions {
@@ -87,6 +121,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	toolStart := len(history)
 	toolEnd := toolStart
 	remaining := options.MaxCalls
+	var guard toolRepeatGuard
 	retryingFinalAnswer := false
 	finalizing := false
 	progress := options.OnProgress
@@ -184,6 +219,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			allowance := max(0, (limit-used-128)/(len(reply.ToolCalls)-index))
 			tool, available := selected[call.Function.Name]
 			result := ToolResult{Text: "Tool unavailable or invalid arguments"}
 			canExecute := remaining > 0
@@ -195,14 +231,21 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 			if canExecute && available && json.Valid([]byte(call.Function.Arguments)) {
 				arguments := json.RawMessage(call.Function.Arguments)
 				if progress != nil {
-					progress(ToolStreamProgress{Phase: ToolStreamReading, ToolName: tool.Name, Arguments: arguments})
+					progress(ToolStreamProgress{Phase: ToolStreamReading, Calls: options.MaxCalls - remaining, MaxCalls: options.MaxCalls, ToolName: tool.Name, Arguments: arguments})
 				}
-				result, err = tool.Run(ctx, arguments)
+				if options.GuardRepeats && guard.repeated(tool.Name, arguments) {
+					result.Text = "Repeated identical tool request skipped. Use earlier results or change the arguments."
+					// A fourth identical request ignored the warning. Close the loop.
+					if guard.count >= 4 {
+						remaining = 0
+					}
+				} else {
+					result, err = tool.Run(context.WithValue(ctx, toolBudgetKey{}, allowance), arguments)
+				}
 				if err != nil {
 					result = ToolResult{Text: err.Error()}
 				}
 			}
-			allowance := max(0, (limit-used-128)/(len(reply.ToolCalls)-index))
 			if result.Image != "" && allowance >= 1024 {
 				builder := NewMessageBuilder()
 				builder.AddText("Image for tool call " + call.ID)

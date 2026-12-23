@@ -1,3 +1,4 @@
+import { pdfToolLimit } from '../../../composables/usePdfReadingMode.js';
 /**
  * useChatStream - 流式响应管理 Composable
  * 
@@ -224,7 +225,7 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
         bookPath, sessionId, requestId: requestID, documentId, message: text,
         images: pendingImages, imageRegions, anchors,
         pageCount: Number(reader.totalPages) || 0,
-        tools: useTools, vision: useTools && pdfVisionEnabled.value, proactive,
+        maxCalls: pdfToolLimit.value, tools: useTools, vision: useTools && pdfVisionEnabled.value, proactive,
       });
     } else {
       attempt.started = ChatService.StreamSessionQuestion(scopeType, bookPath, sessionId, text, pendingImages, requestID);

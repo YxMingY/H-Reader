@@ -193,7 +193,7 @@ import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
 import { SyncDisplayVersion } from '../bindings/hreader/networkservice.js';
 import { createSyncRefresh } from './composables/syncRefresh.js';
-import { pdfReadingMode } from './composables/usePdfReadingMode.js';
+import { pdfReadingMode, pdfToolLimit, savedPdfToolLimit } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';
 import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
@@ -371,6 +371,7 @@ async function beforeImport() {
 async function afterImport() {
   await initializePreferences(preferenceService);
   pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
+  pdfToolLimit.value = savedPdfToolLimit();
   sidebarSendShortcut.value = preferences.getItem('hreader.sidebarSendShortcut') || 'enter';
   await Promise.all([loadApiSettings(), readerRef.value?.refreshImported(), chatPanelRef.value?.refreshImported()]);
 }

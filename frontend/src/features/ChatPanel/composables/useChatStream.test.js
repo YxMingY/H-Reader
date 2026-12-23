@@ -9,7 +9,7 @@ import { applyStreamChunks, createStreamEventBuffer } from './streamChunks.js';
 const source = readFileSync(new URL('./useChatStream.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export function useChatStream', 'function useChatStream');
 const load = new Function('ref', 'watch', 'onBeforeUnmount', 'Events', 'ChatService',
-  'listenForPdfTools', 'createStreamEventBuffer', 'newStreamRequestID', 'pdfScreenshotRegions', 'applyStreamChunks', `${source}\nreturn useChatStream;`);
+  'listenForPdfTools', 'createStreamEventBuffer', 'newStreamRequestID', 'pdfScreenshotRegions', 'applyStreamChunks', `const pdfToolLimit = { value: 100 };\n${source}\nreturn useChatStream;`);
 
 for (const mode of ['insert', 'ask', 'explain']) {
   for (const tools of [true, false]) {
@@ -48,6 +48,7 @@ for (const mode of ['insert', 'ask', 'explain']) {
         assert.equal(sent.length, 1);
         assert.equal(Object.hasOwn(sent[0], 'initial'), false);
         assert.deepEqual(sent[0].anchors, [anchor]);
+        assert.equal(sent[0].maxCalls, 100);
         assert.equal(sent[0].tools, tools);
         assert.equal(sent[0].proactive, tools);
         assert.equal(reads, 0);

@@ -16,6 +16,12 @@ test('the shared PDF reading mode migrates the legacy preference and persists ch
 
   const defaults = await import('./usePdfReadingMode.js?default');
   assert.equal(defaults.pdfReadingMode.value, 'allowed');
+  assert.equal(defaults.pdfToolLimit.value, 50);
+  defaults.pdfToolLimit.value = 200;
+  await nextTick();
+  assert.equal(defaults.savedPdfToolLimit(), 200);
+  storage.set('hreader.pdfToolLimit', '201');
+  assert.equal(defaults.savedPdfToolLimit(), 50);
   storage.set('hreader.proactivePdfReading', 'true');
   const migrated = await import('./usePdfReadingMode.js?legacy');
   assert.equal(migrated.pdfReadingMode.value, 'encouraged');

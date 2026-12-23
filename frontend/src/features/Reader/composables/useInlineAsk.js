@@ -1,5 +1,5 @@
 import { showNotice } from '../../../composables/useNotice.js';
-import { pdfReadingMode } from '../../../composables/usePdfReadingMode.js';
+import { pdfReadingMode, pdfToolLimit } from '../../../composables/usePdfReadingMode.js';
 import { noticePdfMarkerShortcut } from './noticePdfMarkerShortcut.js';
 import { pdfScreenshotRegions } from '../../ChatPanel/composables/pdfScreenshotRegions.js';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
@@ -271,7 +271,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
         controller.abort();
         stopListening();
       });
-      pdf = { ...context, imageRegions, tools, vision: tools && view.pdfVision,
+      pdf = { ...context, imageRegions, maxCalls: pdfToolLimit.value, tools, vision: tools && view.pdfVision,
         proactive: readingMode === 'encouraged' };
     }
     await ChatService.StartInlineQuestion(view.path, view.id, question, images, requestID, pdf);

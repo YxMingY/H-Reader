@@ -7,7 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PdfReadingMode from '../../../components/PdfReadingMode.vue';
 import { pdfToolsEnabled } from '../../../composables/usePdfReadingMode.js';
 import { defaultInlineQuestion } from '../composables/useInlineAsk';
-import { pdfSourceLabel } from '../../ChatPanel/composables/pdfSourceLabel.js';
+import PdfSourceList from '../../ChatPanel/components/PdfSourceList.vue';
 import { useScrollBottom } from '../../ChatPanel/composables/useScrollBottom.js';
 import { useStreamStatus } from '../../ChatPanel/composables/useStreamStatus.js';
 import { useTools } from '../../ChatPanel/composables/useTools';
@@ -15,9 +15,10 @@ import { copyCodeBlock, copyText } from '../../ChatPanel/composables/chatCopy';
 
 const props = defineProps({
   conversation: { type: Object, required: true },
+  documentId: String,
   pageCanvas: { type: Object, default: null },
 });
-const emit = defineEmits(['rollback', 'close', 'send', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
+const emit = defineEmits(['locate', 'rollback', 'close', 'send', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
 const { renderMarkdown } = useTools();
 const underlineLabel = computed(() => props.conversation.anchor.underlineHidden ? '显示下划线' : '隐藏下划线');
 
@@ -229,12 +230,8 @@ function handleKeydown(event) {
                 {{ displayedStatus.text }}
               </div>
               <div v-if="message.content" class="inline-markdown" @click="copyCodeBlock" v-html="message.html"></div>
-              <div v-if="message.pdfSources?.length" class="inline-pdf-sources">
-                <span v-for="source in message.pdfSources" :key="source.id" class="inline-pdf-source">
-                  <span>{{ pdfSourceLabel(source) }}</span>
-                  <span class="inline-pdf-source-id">{{ source.id }}</span>
-                </span>
-              </div>
+              <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
+                :document-id="documentId" @locate="emit('locate', $event)" />
             </template>
             <template v-else>
               <div v-if="message.attachments?.length" class="inline-attachments">
@@ -372,8 +369,7 @@ function handleKeydown(event) {
 }
 
 header,
-.inline-pdf-options,
-.inline-pdf-sources {
+.inline-pdf-options {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -400,23 +396,6 @@ header,
   margin-bottom: 4px;
   color: #536278;
   font-size: 13px;
-}
-
-.inline-pdf-sources {
-  margin-top: 8px;
-}
-
-.inline-pdf-source {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  color: #206a47;
-  padding: 2px 0;
-}
-
-.inline-pdf-source-id {
-  opacity: 0.75;
-  font-size: 11px;
 }
 
 form {

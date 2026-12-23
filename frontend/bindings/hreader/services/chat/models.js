@@ -863,12 +863,107 @@ export class PDFLocation {
     }
 }
 
+export class PDFOutline {
+    /**
+     * Creates a new PDFOutline instance.
+     * @param {Partial<PDFOutline>} [$$source = {}] - The source object to create the PDFOutline.
+     */
+    constructor($$source = {}) {
+        if (!("total" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["total"] = 0;
+        }
+        if (!("offset" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["offset"] = 0;
+        }
+        if (!("entries" in $$source)) {
+            /**
+             * @member
+             * @type {PDFOutlineEntry[]}
+             */
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PDFOutline instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PDFOutline}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType21;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
+        }
+        return new PDFOutline(/** @type {Partial<PDFOutline>} */($$parsedSource));
+    }
+}
+
+export class PDFOutlineEntry {
+    /**
+     * Creates a new PDFOutlineEntry instance.
+     * @param {Partial<PDFOutlineEntry>} [$$source = {}] - The source object to create the PDFOutlineEntry.
+     */
+    constructor($$source = {}) {
+        if (!("title" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("level" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["level"] = 0;
+        }
+        if (!("page" in $$source)) {
+            /**
+             * @member
+             * @type {number | null}
+             */
+            this["page"] = null;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PDFOutlineEntry instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PDFOutlineEntry}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PDFOutlineEntry(/** @type {Partial<PDFOutlineEntry>} */($$parsedSource));
+    }
+}
+
 export class PDFQuestion {
     /**
      * Creates a new PDFQuestion instance.
      * @param {Partial<PDFQuestion>} [$$source = {}] - The source object to create the PDFQuestion.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["maxCalls"] = undefined;
+        }
         if (/** @type {any} */(false)) {
             /**
              * @member
@@ -977,26 +1072,26 @@ export class PDFQuestion {
      * @returns {PDFQuestion}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType0;
-        const $$createField7_0 = $$createType21;
-        const $$createField8_0 = $$createType8;
-        const $$createField9_0 = $$createType9;
-        const $$createField10_0 = $$createType11;
+        const $$createField7_0 = $$createType0;
+        const $$createField8_0 = $$createType23;
+        const $$createField9_0 = $$createType8;
+        const $$createField10_0 = $$createType9;
+        const $$createField11_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("images" in $$parsedSource) {
-            $$parsedSource["images"] = $$createField6_0($$parsedSource["images"]);
+            $$parsedSource["images"] = $$createField7_0($$parsedSource["images"]);
         }
         if ("imageRegions" in $$parsedSource) {
-            $$parsedSource["imageRegions"] = $$createField7_0($$parsedSource["imageRegions"]);
+            $$parsedSource["imageRegions"] = $$createField8_0($$parsedSource["imageRegions"]);
         }
         if ("anchor" in $$parsedSource) {
-            $$parsedSource["anchor"] = $$createField8_0($$parsedSource["anchor"]);
+            $$parsedSource["anchor"] = $$createField9_0($$parsedSource["anchor"]);
         }
         if ("anchors" in $$parsedSource) {
-            $$parsedSource["anchors"] = $$createField9_0($$parsedSource["anchors"]);
+            $$parsedSource["anchors"] = $$createField10_0($$parsedSource["anchors"]);
         }
         if ("initial" in $$parsedSource) {
-            $$parsedSource["initial"] = $$createField10_0($$parsedSource["initial"]);
+            $$parsedSource["initial"] = $$createField11_0($$parsedSource["initial"]);
         }
         return new PDFQuestion(/** @type {Partial<PDFQuestion>} */($$parsedSource));
     }
@@ -1106,7 +1201,7 @@ export class PDFScreenshotRegion {
      * @returns {PDFScreenshotRegion}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType22;
+        const $$createField2_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rectPercent" in $$parsedSource) {
             $$parsedSource["rectPercent"] = $$createField2_0($$parsedSource["rectPercent"]);
@@ -1251,8 +1346,8 @@ export class PDFSource {
      */
     static createFrom($$source = {}) {
         const $$createField5_0 = $$createType19;
-        const $$createField12_0 = $$createType24;
-        const $$createField13_0 = $$createType24;
+        const $$createField12_0 = $$createType26;
+        const $$createField13_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
             $$parsedSource["rects"] = $$createField5_0($$parsedSource["rects"]);
@@ -1273,6 +1368,20 @@ export class PDFToolResult {
      * @param {Partial<PDFToolResult>} [$$source = {}] - The source object to create the PDFToolResult.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {PDFOutline | null | undefined}
+             */
+            this["outline"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number[] | undefined}
+             */
+            this["unreadPages"] = undefined;
+        }
         if (!("requestId" in $$source)) {
             /**
              * @member
@@ -1325,10 +1434,18 @@ export class PDFToolResult {
      * @returns {PDFToolResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType11;
+        const $$createField0_0 = $$createType28;
+        const $$createField1_0 = $$createType29;
+        const $$createField5_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("outline" in $$parsedSource) {
+            $$parsedSource["outline"] = $$createField0_0($$parsedSource["outline"]);
+        }
+        if ("unreadPages" in $$parsedSource) {
+            $$parsedSource["unreadPages"] = $$createField1_0($$parsedSource["unreadPages"]);
+        }
         if ("sources" in $$parsedSource) {
-            $$parsedSource["sources"] = $$createField3_0($$parsedSource["sources"]);
+            $$parsedSource["sources"] = $$createField5_0($$parsedSource["sources"]);
         }
         return new PDFToolResult(/** @type {Partial<PDFToolResult>} */($$parsedSource));
     }
@@ -1385,7 +1502,7 @@ export class SessionContext {
      * @returns {SessionContext}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType25;
+        const $$createField4_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("budgets" in $$parsedSource) {
             $$parsedSource["budgets"] = $$createField4_0($$parsedSource["budgets"]);
@@ -1415,9 +1532,13 @@ const $$createType16 = InlineAnchor.createFrom;
 const $$createType17 = PDFRegion.createFrom;
 const $$createType18 = $Create.Array($$createType17);
 const $$createType19 = $Create.Array($Create.Any);
-const $$createType20 = PDFScreenshotRegion.createFrom;
+const $$createType20 = PDFOutlineEntry.createFrom;
 const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = $Create.Array($Create.Any);
-const $$createType23 = PDFLocation.createFrom;
-const $$createType24 = $Create.Nullable($$createType23);
-const $$createType25 = $Create.Array($Create.Any);
+const $$createType22 = PDFScreenshotRegion.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = $Create.Array($Create.Any);
+const $$createType25 = PDFLocation.createFrom;
+const $$createType26 = $Create.Nullable($$createType25);
+const $$createType27 = PDFOutline.createFrom;
+const $$createType28 = $Create.Nullable($$createType27);
+const $$createType29 = $Create.Array($Create.Any);

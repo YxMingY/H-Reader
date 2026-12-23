@@ -149,6 +149,15 @@
             </section>
 
             <section class="settings-section">
+              <h4>AI 阅读 PDF</h4>
+              <label for="pdf-tool-limit" class="settings-label">每次提问最多调用工具</label>
+              <select id="pdf-tool-limit" v-model.number="pdfToolLimit" class="settings-select">
+                <option v-for="limit in pdfToolLimits" :key="limit" :value="limit">{{ limit }} 次</option>
+              </select>
+              <p class="settings-hint">右侧栏和原地问共用，修改后自动保存。较高的上限适合长文档，可能增加等待时间和 API 费用。</p>
+            </section>
+
+            <section class="settings-section">
               <h4>对话使用的配置</h4>
               <div class="settings-routes">
                 <div v-for="route in routes" :key="route.id" class="routing-entry">
@@ -183,6 +192,7 @@ import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
 import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
+import { pdfToolLimit, pdfToolLimits } from '../composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
 import { ChatService } from '../../bindings/hreader/services/chat';
 

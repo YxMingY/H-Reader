@@ -9,7 +9,7 @@ const source = readFileSync(new URL('./useInlineAsk.js', import.meta.url), 'utf8
   .replace(/^import .*;\n|^export /gm, '');
 const load = new Function('computed', 'onBeforeUnmount', 'reactive', 'ref', 'watch', 'Events', 'ChatService',
   'applyStreamChunks', 'createStreamEventBuffer', 'newStreamRequestID', 'pdfScreenshotRegions', 'useChatInput',
-  'listenForPdfTools', 'noticePdfMarkerShortcut', 'pdfReadingMode', `${source}\nreturn useInlineAsk;`);
+  'listenForPdfTools', 'noticePdfMarkerShortcut', 'pdfReadingMode', `const pdfToolLimit = { value: 100 };\n${source}\nreturn useInlineAsk;`);
 
 test('stopping inline answers preserves the composer and ignores callbacks after retry', async () => {
   const handlers = new Map();
@@ -75,7 +75,7 @@ test('stopping inline answers preserves the composer and ignores callbacks after
     assert.equal(view.pending.answer.content, '');
     assert.equal(view.error, '');
     assert.deepEqual(sent[1], ['/test.pdf', 'thread', 'Original question', [image.compressedDataUrl],
-      'request-2', { documentId: 'pdf', anchors: [selection], imageRegions: [], tools: true, vision: false, proactive: false }]);
+      'request-2', { documentId: 'pdf', anchors: [selection], imageRegions: [], maxCalls: 100, tools: true, vision: false, proactive: false }]);
     handlers.get('inline_chat_done:request-2')({ data: { messages: [{ content: 'new reply' }] } });
     assert.equal(view.messages[0].content, 'new reply');
     assert.equal(notices, 1);
