@@ -41,7 +41,8 @@ func TestOnlyDeepSeekSummaryDisablesThinking(t *testing.T) {
 				t.Fatal(err)
 			}
 			conv := client.NewBudgetConversation()
-			summary, err := conv.summarizeHistory(context.Background(), "", nil)
+			conv.SetContextBudget(4096, 6)
+			summary, err := conv.summarizeHistory(context.Background(), "", 0, 0, 512)
 			if err != nil || summary != "saved summary" {
 				t.Fatalf("unexpected summary: %q, %v", summary, err)
 			}
@@ -50,7 +51,7 @@ func TestOnlyDeepSeekSummaryDisablesThinking(t *testing.T) {
 				t.Fatal(err)
 			}
 			first, second := <-requests, <-requests
-			if first.MaxTokens != 300 || first.Stream || second.Stream != true || second.Thinking != nil {
+			if first.MaxTokens != 512 || first.Stream || second.Stream != true || second.Thinking != nil {
 				t.Fatalf("unexpected summary/chat requests: %+v, %+v", first, second)
 			}
 			if provider == ProviderDeepSeek && string(first.Thinking) != `{"type":"disabled"}` {

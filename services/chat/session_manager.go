@@ -346,5 +346,5 @@ func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.Budge
 // are not available to the chat service.
 func configureConversationBudget(conv *llmkit.BudgetConversation) {
 	conv.SetMaxTokens(sidebarOutputReserve)
-	conv.SetContextBudget(defaultSidebarBudget, 4)
+	conv.SetContextBudget(defaultSidebarBudget, sidebarProtectedRounds)
 }

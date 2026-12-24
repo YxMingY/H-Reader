@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	defaultSidebarBudget = 262_144 + sidebarOutputReserve
-	sidebarOutputReserve = 4096
-	minimumSidebarBudget = 8192
-	customSidebarBudget  = 1_048_576 + sidebarOutputReserve
+	sidebarProtectedRounds = 6
+	defaultSidebarBudget   = 262_144 + sidebarOutputReserve
+	sidebarOutputReserve   = 4096
+	minimumSidebarBudget   = 8192
+	customSidebarBudget    = 1_048_576 + sidebarOutputReserve
 )
 
 type SessionContext struct {
@@ -141,7 +142,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		}
 	}
 	configureConversationBudget(conv)
-	conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), 4)
+	conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), sidebarProtectedRounds)
 	conv.SetSystemPrompt("")
 	// Image cost is fixed by llmkit's estimator; image bytes are unnecessary here.
 	for i := 0; i < imageCount; i++ {

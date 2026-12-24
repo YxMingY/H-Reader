@@ -108,8 +108,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	// Reserve both closing instructions before reading, so a full context can
 	// still ask the model to finish and correct one invalid closing response.
 	if len(definitions) > 0 {
-		used += estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: toolLimitInstruction})
-		used += estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
+		used += toolClosingCost()
 	}
 	if used > limit {
 		return fmt.Errorf("PDF question exceeds the model context budget")

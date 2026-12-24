@@ -49,6 +49,11 @@ func toolInputOverhead(options ToolStreamOptions, reserve bool) (int, error) {
 	return input, err
 }
 
+func toolClosingCost() int {
+	return estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: toolLimitInstruction}) +
+		estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
+}
+
 // Keep unused result capacity separate from the estimated request contents.
 func toolInputCosts(options ToolStreamOptions) (input, reservation int, err error) {
 	definitions, _, err := options.Registry.selectTools(options.Allowed)
@@ -60,8 +65,11 @@ func toolInputCosts(options ToolStreamOptions) (input, reservation int, err erro
 		encoded, _ := json.Marshal(definition)
 		cost += estimateText(string(encoded))
 	}
-	if len(definitions) > 0 && options.MaxCalls > 0 {
-		reservation = 1024 // Leave room for the first tool result.
+	if len(definitions) > 0 {
+		reservation = toolClosingCost()
+		if options.MaxCalls > 0 {
+			reservation += 1024 // Leave room for the first tool result.
+		}
 	}
 	return cost, reservation, nil
 }

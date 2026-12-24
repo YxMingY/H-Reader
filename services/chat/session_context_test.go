@@ -217,7 +217,7 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 		}
 		conv := (&llmkit.Client{}).NewBudgetConversation()
 		configureConversationBudget(conv)
-		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, 0), 4)
+		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, 0), sidebarProtectedRounds)
 		conv.SetSystemPrompt(pdfSystemPrompt(request))
 		conv.AddText(pdfSelectionMessage(request))
 		evidence, _, _ := preparePDFQuestion(request)

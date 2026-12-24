@@ -173,14 +173,14 @@ func TestBudgetCompactionPreservesProtectedTurnsThatFit(t *testing.T) {
 	for _, keep := range []int{3, 2} {
 		t.Run(fmt.Sprintf("keep %d turns", keep), func(t *testing.T) {
 			wantEnd := len(conv.turns) - keep
-			inputLimit := fixed + conv.estimateHistory(wantEnd, len(conv.turns))
+			inputLimit := fixed + conv.estimateHistory(wantEnd, len(conv.turns)) + conv.summaryOverhead() + 128
 			conv.SetContextBudget(inputLimit+outputReserve, 4)
 
 			plan, err := conv.planContext(0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !plan.WillCompact || plan.end != wantEnd || plan.size != inputLimit {
+			if !plan.WillCompact || plan.end != wantEnd || plan.size != inputLimit || plan.summaryTokens != 128 {
 				t.Fatalf("expected to compact %d turns and use %d tokens, got %+v", wantEnd, inputLimit, plan)
 			}
 		})
@@ -253,8 +253,13 @@ func TestContextPreviewExcludesToolReservationButUsesItForCompaction(t *testing.
 		t.Fatal("preview changed saved history")
 	}
 	options.MaxCalls = 0
-	withoutReservation, err := conv.PreviewInput(&options)
-	if err != nil || withoutReservation.WillCompact || withoutReservation.InputTokens != preview.InputTokens {
-		t.Fatalf("disabled calls must not reserve capacity or change displayed input: %+v %v", withoutReservation, err)
+	withoutResults, err := conv.PreviewInput(&options)
+	if err != nil || withoutResults.WillCompact || withoutResults.InputTokens != preview.InputTokens {
+		t.Fatalf("disabled calls must not reserve results or change displayed input: %+v %v", withoutResults, err)
+	}
+	conv.SetContextBudget(preview.InputTokens+400+toolClosingCost()-1, 1)
+	closing, err := conv.PreviewInput(&options)
+	if err != nil || !closing.WillCompact || closing.InputTooLarge {
+		t.Fatalf("closing instructions must fit even when calls are disabled: %+v %v", closing, err)
 	}
 }
