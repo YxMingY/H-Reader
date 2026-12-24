@@ -20,8 +20,18 @@ func (conv *Conversation) expandHistory(start, end int) []openai.ChatCompletionM
 			})
 		}
 		messages = append(messages, turn.User)
-		messages = append(messages, turn.ToolMessages...)
+		start := len(messages)
+		// Providers that retain reasoning can reject tool-call messages from
+		// older conversations or another model when reasoning is missing.
+		if conv.client.reasoningSource == "" || turn.ReasoningSource == conv.client.reasoningSource {
+			messages = append(messages, turn.ToolMessages...)
+		}
 		messages = append(messages, turn.Assistant)
+		if turn.ReasoningSource != conv.client.reasoningSource || conv.client.reasoningSource == "" {
+			for i := start; i < len(messages); i++ {
+				messages[i].ReasoningContent = ""
+			}
+		}
 	}
 	return messages
 }
@@ -35,7 +45,7 @@ func (conv *Conversation) estimateHistory(start, end int) int {
 }
 
 func (count tokenCounter) estimateToolMessage(message openai.ChatCompletionMessage) int {
-	size := count.estimateMessage(message)
+	size := count.estimateMessage(message) + count(message.ReasoningContent)
 	for _, call := range message.ToolCalls {
 		size += 16 + count(call.ID) + count(call.Function.Name) + count(call.Function.Arguments)
 	}

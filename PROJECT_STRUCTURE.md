@@ -95,7 +95,7 @@ hreader/
 | `traced_conversation.go`、`context_budget.go` | 管理右侧栏的摘要、预算和回溯状态。固定系统说明与会话摘要分别保存。 |
 | `context_window.go` | 为原地问选择预算内的最近完整轮次。 |
 | `request_usage.go`、`cache_usage.go` | 取得请求用量，将 DeepSeek 缓存字段适配为通用统计字段。 |
-| `deepseek.go` | 为 DeepSeek 摘要请求关闭思考模式。 |
+| `reasoning.go`、`reasoning_http.go` | 按供应商和模型适配思考强度；没有专用映射时发送通用参数，由接口决定是否接受。DeepSeek 摘要关闭思考模式。 |
 
 ### 两种会话的历史管理
 

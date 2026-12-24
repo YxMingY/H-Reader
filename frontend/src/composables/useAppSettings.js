@@ -69,10 +69,13 @@ export function useAppSettings({ chatService }) {
 
   const saveApiProfile = (profile) => save(() => chatService.SaveAPIProfile(profile));
 
-  const saveSidebarModel = (sidebar) => save(() => chatService.SaveAPISelections({
-    ...apiSettings.value.selections,
-    sidebar,
-  }));
+  const saveSidebarModel = (sidebar) => save(() => {
+    const { selections } = apiSettings.value;
+    return chatService.SaveAPISelections({
+      ...selections,
+      sidebar: { ...sidebar, reasoningLevel: selections.sidebar.reasoningLevel || '' },
+    });
+  });
 
   const saveApiSelections = async (selections) => {
     if (await save(() => chatService.SaveAPISelections(selections))) {

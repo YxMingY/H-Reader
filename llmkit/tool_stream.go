@@ -317,7 +317,7 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 	defer stream.Close()
 	activity, _ := ctx.Value(streamActivityKey{}).(func())
 	calls := make(map[int]openai.ToolCall)
-	var content strings.Builder
+	var content, reasoning strings.Builder
 	var output toolOutput
 	var usage *openai.Usage
 	for {
@@ -344,6 +344,9 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 		}
 		delta := choice.Delta
 		content.WriteString(delta.Content)
+		if conv.client.reasoningSource != "" {
+			reasoning.WriteString(delta.ReasoningContent)
+		}
 		if live != nil && len(calls) == 0 && len(delta.ToolCalls) == 0 {
 			if err := output.push(delta.Content, live); err != nil {
 				return reply, err
@@ -368,6 +371,7 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 		observer.OnUsage(usage)
 	}
 	reply.Content = content.String()
+	reply.ReasoningContent = reasoning.String()
 	if live != nil && len(calls) == 0 && !malformedToolOutput(reply.Content) && output.pending != "" {
 		if err := live(output.pending); err != nil {
 			return reply, err

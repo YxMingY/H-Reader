@@ -39,6 +39,7 @@ func estimateRequestInput(req openai.ChatCompletionRequest) int {
 }
 
 func (conv *Conversation) openObservedStream(ctx context.Context, req openai.ChatCompletionRequest) (*openai.ChatCompletionStream, error) {
+	req = conv.client.prepareRequest(ctx, req)
 	observer := requestObserver(ctx)
 	if observer.OnInput != nil {
 		observer.OnInput(estimateRequestInput(req))

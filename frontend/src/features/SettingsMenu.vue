@@ -214,7 +214,7 @@
               <div class="settings-routes">
                 <div v-for="route in routes" :key="route.id" class="routing-entry">
                   <label class="settings-label" :for="`${route.id}-api-profile`">{{ route.label }}供应商</label>
-                  <select :id="`${route.id}-api-profile`" v-model="choices[route.id].profileId" class="settings-select" :disabled="saving || editing" @change="choices[route.id].model = ''">
+                  <select :id="`${route.id}-api-profile`" v-model="choices[route.id].profileId" class="settings-select" :disabled="saving || editing" @change="resetRouteModel(route.id)">
                     <option value="">未选择供应商</option>
                     <option v-for="profile in selectableProfiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option>
                   </select>
@@ -224,6 +224,18 @@
                     <option v-for="model in modelsForRoute(route.id)" :key="model" :value="model">{{ modelLabel(route.id, model) }}</option>
                   </select>
                   <p v-if="route.id === 'sidebar'" class="settings-hint">使用截图提问时，请选择支持图片输入的模型。</p>
+                  <fieldset class="reasoning-setting" :disabled="saving || editing || !choices[route.id].model"
+                    :aria-describedby="`${route.id}-reasoning-hint`">
+                    <legend class="settings-label">思考强度<span class="sr-only">（{{ route.label }}）</span></legend>
+                    <div class="reasoning-options">
+                      <label v-for="level in reasoningOptions" :key="level.value">
+                        <input type="radio" :name="`${route.id}-reasoning`" :value="level.value"
+                          v-model="choices[route.id].reasoningLevel" />
+                        <span>{{ level.label }}</span>
+                      </label>
+                    </div>
+                    <p :id="`${route.id}-reasoning-hint`" class="settings-hint" role="status">{{ reasoningHint(route.id) }}</p>
+                  </fieldset>
                 </div>
               </div>
               <div v-if="!editing" class="settings-actions">
@@ -303,6 +315,12 @@ const modelOptions = {
 const routes = [
   { id: 'sidebar', label: '右侧栏对话' },
   { id: 'inline', label: '原地问' },
+];
+const reasoningOptions = [
+  { value: '', label: '默认' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
 ];
 const importBusy = ref(false);
 import { BookService } from '../../bindings/hreader/services/book';
@@ -402,7 +420,8 @@ function addFetchedModels() {
 }
 
 function sameSelection(a, b) {
-  return a.profileId === b.profileId && a.model === b.model;
+  return a.profileId === b.profileId && a.model === b.model &&
+    (a.reasoningLevel || '') === (b.reasoningLevel || '');
 }
 
 watch(() => props.open, (open) => {
@@ -412,17 +431,31 @@ watch(() => props.open, (open) => {
     prompts.clear();
     activePromptId.value = 'sidebar';
   }
-  for (const { id } of routes) choices[id] = { ...props.settings.selections[id] };
+  for (const { id } of routes) choices[id] = { ...props.settings.selections[id], reasoningLevel: props.settings.selections[id].reasoningLevel || '' };
 }, { immediate: true });
 
 watch(() => props.settings.selections, (next, previous) => {
   for (const { id } of routes) {
-    if (!sameSelection(next[id], previous[id])) choices[id] = { ...next[id] };
+    if (!sameSelection(next[id], previous[id])) choices[id] = { ...next[id], reasoningLevel: next[id].reasoningLevel || '' };
   }
 });
 
 function profileForRoute(id) {
   return selectableProfiles.value.find(profile => profile.id === choices[id].profileId);
+}
+
+function resetRouteModel(id) {
+  choices[id].model = '';
+}
+
+function reasoningHint(id) {
+  if (!choices[id].model) return '选择模型后可设置思考强度。';
+  const level = choices[id].reasoningLevel;
+  if (!level) return '跟随供应商和模型的默认行为。';
+  const value = profileForRoute(id)?.reasoningLevels?.[choices[id].model]?.[level];
+  if (!value) return '接口拒绝此档位时，对话会显示错误，可切回默认。';
+  if (/^\d+$/.test(value)) return `思考预算 ${value} token。`;
+  return value === level ? '保存后从下一次提问生效。' : `当前档位按供应商的 ${value} 档执行。`;
 }
 
 function modelsForRoute(id) {
@@ -876,6 +909,70 @@ const answerSizes = [
 .settings-select:focus {
   border-color: var(--accent-color);
   box-shadow: 0 0 0 3px var(--reader-tint);
+}
+
+.reasoning-setting {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.reasoning-setting legend {
+  padding: 0;
+}
+
+.reasoning-setting .sr-only,
+.reasoning-options input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.reasoning-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--reader-tint);
+}
+
+.reasoning-options label {
+  position: relative;
+}
+
+.reasoning-options span {
+  display: block;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.reasoning-options input:checked + span {
+  border-color: var(--accent-color);
+  background: white;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.reasoning-options input:focus-visible + span {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.reasoning-options input:disabled + span {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .settings-hint {

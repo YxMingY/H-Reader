@@ -19,8 +19,9 @@ type APIProfile struct {
 }
 
 type APISelection struct {
-	ProfileID string `json:"profileId"`
-	Model     string `json:"model"`
+	ProfileID      string `json:"profileId"`
+	Model          string `json:"model"`
+	ReasoningLevel string `json:"reasoningLevel,omitempty"`
 }
 
 type APISettings struct {

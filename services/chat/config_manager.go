@@ -24,12 +24,13 @@ type APIProfileInput struct {
 }
 
 type APIProfileView struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Provider string   `json:"provider"`
-	BaseURL  string   `json:"baseUrl"`
-	Models   []string `json:"models"`
-	HasKey   bool     `json:"hasKey"`
+	ID              string                       `json:"id"`
+	Name            string                       `json:"name"`
+	Provider        string                       `json:"provider"`
+	BaseURL         string                       `json:"baseUrl"`
+	Models          []string                     `json:"models"`
+	HasKey          bool                         `json:"hasKey"`
+	ReasoningLevels map[string]map[string]string `json:"reasoningLevels"`
 }
 
 type APISelections struct {
@@ -140,8 +141,12 @@ func (c *ChatService) SaveAPIProfile(input APIProfileInput) (APISettingsView, er
 		} else {
 			settings.Profiles[index] = profile
 			for _, selection := range []*config.APISelection{&settings.Sidebar, &settings.Inline} {
-				if selection.ProfileID == profile.ID && !slices.Contains(profile.Models, selection.Model) {
+				if selection.ProfileID != profile.ID {
+					continue
+				}
+				if !slices.Contains(profile.Models, selection.Model) {
 					selection.Model = ""
+					selection.ReasoningLevel = ""
 				}
 			}
 		}
@@ -172,7 +177,13 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	err := c.config.UpdateAPISettings(func(settings *config.APISettings) error {
-		for _, selection := range []config.APISelection{selections.Sidebar, selections.Inline} {
+		for _, selection := range []*config.APISelection{&selections.Sidebar, &selections.Inline} {
+			if !llmkit.ValidReasoningLevel(selection.ReasoningLevel) {
+				return errors.New("无效的思考强度")
+			}
+			if selection.Model == "" {
+				selection.ReasoningLevel = ""
+			}
 			if selection.ProfileID == "" && selection.Model == "" {
 				continue
 			}
@@ -186,7 +197,9 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 			if !slices.Contains(profile.Models, selection.Model) {
 				return fmt.Errorf("模型已从「%s」移除，请重新选择", profile.Name)
 			}
-			if _, err := c.newClient(profileClientConfig(profile, selection.Model)); err != nil {
+			cfg := profileClientConfig(profile, selection.Model)
+			cfg.ReasoningLevel = selection.ReasoningLevel
+			if _, err := c.newClient(cfg); err != nil {
 				return fmt.Errorf("无法使用 API 配置「%s」：%w", profile.Name, err)
 			}
 		}
@@ -201,16 +214,35 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 
 func apiSettingsView(settings config.APISettings) APISettingsView {
 	view := APISettingsView{
-		Profiles:   make([]APIProfileView, 0, len(settings.Profiles)),
-		Selections: APISelections{Sidebar: settings.Sidebar, Inline: settings.Inline},
+		Profiles: make([]APIProfileView, 0, len(settings.Profiles)),
+		Selections: APISelections{
+			Sidebar: effectiveAPISelection(settings, settings.Sidebar),
+			Inline:  effectiveAPISelection(settings, settings.Inline),
+		},
 	}
 	for _, profile := range settings.Profiles {
+		levels := make(map[string]map[string]string)
+		for _, model := range profile.Models {
+			if mappings := profileClientConfig(profile, model).ReasoningLevels(); len(mappings) > 0 {
+				levels[model] = mappings
+			}
+		}
 		view.Profiles = append(view.Profiles, APIProfileView{
 			ID: profile.ID, Name: profile.Name, Provider: profile.Provider, BaseURL: profile.BaseURL,
-			Models: append([]string{}, profile.Models...), HasKey: profile.APIKey != "",
+			Models: append([]string{}, profile.Models...), HasKey: profile.APIKey != "", ReasoningLevels: levels,
 		})
 	}
 	return view
+}
+
+// Imported settings may refer to a missing model or contain an invalid level.
+func effectiveAPISelection(settings config.APISettings, selection config.APISelection) config.APISelection {
+	profile, ok := settings.Profile(selection.ProfileID)
+	if !ok || selection.Model == "" || !slices.Contains(profile.Models, selection.Model) ||
+		!llmkit.ValidReasoningLevel(selection.ReasoningLevel) {
+		selection.ReasoningLevel = ""
+	}
+	return selection
 }
 
 func (c *ChatService) refreshAPISettingsLocked() APISettingsView {
@@ -230,6 +262,7 @@ func (c *ChatService) resolveAPIRoute(settings config.APISettings, selection con
 		return apiRoute{}
 	}
 	cfg := profileClientConfig(profile, selection.Model)
+	cfg.ReasoningLevel = effectiveAPISelection(settings, selection).ReasoningLevel
 	if current.id == profile.ID && current.config == cfg {
 		return current
 	}

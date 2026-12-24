@@ -48,10 +48,11 @@ func (r *RequestOptions) WithTopP(p float32) *RequestOptions {
 
 // conversationTurn keeps all model-visible messages for one completed turn.
 type conversationTurn struct {
-	Evidence     string                         `json:"evidence,omitempty"`
-	User         openai.ChatCompletionMessage   `json:"user"`
-	ToolMessages []openai.ChatCompletionMessage `json:"tool_messages,omitempty"`
-	Assistant    openai.ChatCompletionMessage   `json:"assistant"`
+	ReasoningSource string                         `json:"reasoning_source,omitempty"`
+	Evidence        string                         `json:"evidence,omitempty"`
+	User            openai.ChatCompletionMessage   `json:"user"`
+	ToolMessages    []openai.ChatCompletionMessage `json:"tool_messages,omitempty"`
+	Assistant       openai.ChatCompletionMessage   `json:"assistant"`
 }
 
 type Conversation struct {
@@ -267,6 +268,13 @@ func (conv *Conversation) trimHistory() {
 }
 
 func (conv *Conversation) commitTurn(turn conversationTurn) {
+	turn.ReasoningSource = conv.client.reasoningSource
+	if turn.ReasoningSource == "" {
+		turn.Assistant.ReasoningContent = ""
+		for i := range turn.ToolMessages {
+			turn.ToolMessages[i].ReasoningContent = ""
+		}
+	}
 	conv.turns = append(conv.turns, turn)
 	conv.trimHistory()
 	conv.CurrentMsg = NewMessageBuilder()
@@ -297,6 +305,15 @@ func (conv *Conversation) historyWithSystem() []openai.ChatCompletionMessage {
 
 // Send sends the current input and commits the full turn on success.
 func (conv *Conversation) Send(ctx context.Context) (string, error) {
+	// Some DashScope models require streaming when thinking is enabled.
+	if conv.client.streamReasoning(ctx) {
+		var answer strings.Builder
+		err := conv.SendStream(ctx, func(chunk string) error {
+			answer.WriteString(chunk)
+			return nil
+		})
+		return answer.String(), err
+	}
 	if len(conv.CurrentMsg.parts) == 0 {
 		return "", fmt.Errorf("current message is empty, please AddText or AddImage first")
 	}
@@ -317,7 +334,7 @@ func (conv *Conversation) Send(ctx context.Context) (string, error) {
 	if observer.OnInput != nil {
 		observer.OnInput(estimateRequestInput(req))
 	}
-	resp, err := conv.client.client.CreateChatCompletion(ctx, req)
+	resp, err := conv.client.client.CreateChatCompletion(ctx, conv.client.prepareRequest(ctx, req))
 	if err != nil {
 		return "", fmt.Errorf("chat error: %w", err)
 	}

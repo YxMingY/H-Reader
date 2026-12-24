@@ -197,7 +197,8 @@ func (t *BudgetConversation) requestSummary(ctx context.Context, old, source str
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		response, err := t.client.client.CreateChatCompletion(context.WithValue(ctx, summaryRequestKey{}, true), request)
+		summaryCtx := context.WithValue(ctx, summaryRequestKey{}, true)
+		response, err := t.client.client.CreateChatCompletion(summaryCtx, t.client.prepareRequest(summaryCtx, request))
 		if err != nil {
 			return "", fmt.Errorf("compact conversation: %w", err)
 		}

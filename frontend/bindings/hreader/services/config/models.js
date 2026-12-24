@@ -26,6 +26,13 @@ export class APISelection {
              */
             this["model"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["reasoningLevel"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

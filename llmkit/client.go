@@ -22,25 +22,33 @@ const (
 
 // Config 客户端配置
 type Config struct {
-	Provider ProviderType
-	APIKey   string
-	Model    string
-	BaseURL  string // 可选，为空则自动根据 Provider 设置
+	Provider       ProviderType
+	APIKey         string
+	Model          string
+	BaseURL        string // 可选，为空则自动根据 Provider 设置
+	ReasoningLevel string
 }
 
 // Client 封装后的客户端
 type Client struct {
-	client *openai.Client
-	model  string
+	client                *openai.Client
+	model                 string
+	reasoningMode         reasoningMode
+	reasoningValue        string
+	reasoningLevel        string
+	openAIReasoningParams bool
+	reasoningSource       string
 }
 
 // NewClient 创建一个新的 LLM 客户端
 func NewClient(cfg Config) (*Client, error) {
+	return newClient(cfg, openai.DefaultConfig(cfg.APIKey))
+}
+
+func newClient(cfg Config, config openai.ClientConfig) (*Client, error) {
 	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("API Key cannot be empty")
 	}
-
-	config := openai.DefaultConfig(cfg.APIKey)
 
 	// 自动设置 BaseURL
 	if cfg.BaseURL == "" {
@@ -62,16 +70,31 @@ func NewClient(cfg Config) (*Client, error) {
 		config.BaseURL = cfg.BaseURL
 	}
 
-	if strings.EqualFold(string(cfg.Provider), string(ProviderDeepSeek)) {
-		config.HTTPClient = deepSeekHTTPClient{next: config.HTTPClient}
+	cfg.Provider = ProviderType(strings.ToLower(string(cfg.Provider)))
+	mode := cfg.reasoningMode()
+	value := cfg.ReasoningLevels()[cfg.ReasoningLevel]
+	if value == "" && ValidReasoningLevel(cfg.ReasoningLevel) {
+		value = cfg.ReasoningLevel
 	}
-
+	config.HTTPClient = reasoningHTTPClient{
+		next: config.HTTPClient, provider: cfg.Provider, mode: mode, value: value,
+	}
 	config.HTTPClient = cacheUsageHTTPClient{next: config.HTTPClient}
 
-	return &Client{
-		client: openai.NewClientWithConfig(config),
-		model:  cfg.Model,
-	}, nil
+	client := &Client{
+		client:         openai.NewClientWithConfig(config),
+		model:          cfg.Model,
+		reasoningMode:  mode,
+		reasoningValue: value,
+		reasoningLevel: cfg.ReasoningLevel,
+		openAIReasoningParams: mode == reasoningOpenAI || cfg.Provider == ProviderOpenAI && cfg.nativeEndpoint() &&
+			(strings.HasPrefix(cfg.Model, "gpt-5") || strings.HasPrefix(cfg.Model, "o1") ||
+				strings.HasPrefix(cfg.Model, "o3") || strings.HasPrefix(cfg.Model, "o4")),
+	}
+	if mode == reasoningDeepSeek || mode == reasoningKimi || mode == reasoningDashScopeKimi {
+		client.reasoningSource = string(cfg.Provider) + "/" + cfg.Model
+	}
+	return client, nil
 }
 
 // ListModels returns the unique model IDs advertised by the provider.

@@ -371,3 +371,96 @@ func TestListAPIModels(t *testing.T) {
 		t.Fatal("discovery accepted rejected credentials")
 	}
 }
+
+func TestReasoningSettingsAreValidatedAndPersisted(t *testing.T) {
+	dir, path := legacyAPIConfig(t)
+	if err := os.WriteFile(path, []byte(`{"api":{"version":2,"profiles":[
+		{"id":"openai","name":"OpenAI","provider":"openai","api_key":"key","models":["gpt-5.2","gpt-4o-mini"]},
+		{"id":"deepseek","name":"DeepSeek","provider":"deepseek","api_key":"key","models":["deepseek-flash"]}
+	]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const providerError = "this model rejects reasoning_effort"
+	efforts := make(chan string, 8)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openai.ChatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		efforts <- request.ReasoningEffort
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"error":{"message":%q,"code":"unsupported_parameter"}}`, providerError)
+	}))
+	defer api.Close()
+	newClient := func(cfg llmkit.Config) (*llmkit.Client, error) {
+		cfg.BaseURL = api.URL
+		return llmkit.NewClient(cfg)
+	}
+	service := newChatService(cfg, newClient)
+	settings := service.GetAPISettings()
+	openAIProfile := settings.Profiles[0]
+	if openAIProfile.ReasoningLevels["gpt-5.2"]["high"] != "high" ||
+		len(openAIProfile.ReasoningLevels["gpt-4o-mini"]) != 0 {
+		t.Fatalf("unexpected model mapping: %+v", openAIProfile.ReasoningLevels)
+	}
+	for _, invalid := range []config.APISelection{
+		{ProfileID: openAIProfile.ID, Model: "gpt-5.2", ReasoningLevel: "turbo"},
+	} {
+		if _, err := service.SaveAPISelections(APISelections{Sidebar: invalid}); err == nil {
+			t.Fatalf("accepted invalid selection: %+v", invalid)
+		}
+	}
+	saved, err := service.SaveAPISelections(APISelections{
+		Sidebar: config.APISelection{ProfileID: openAIProfile.ID, Model: "gpt-4o-mini", ReasoningLevel: "high"},
+		Inline:  config.APISelection{ProfileID: settings.Profiles[1].ID, Model: "deepseek-flash", ReasoningLevel: "medium"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Selections.Sidebar.ReasoningLevel != "high" || saved.Selections.Inline.ReasoningLevel != "medium" {
+		t.Fatalf("reasoning settings were not saved: %+v", saved.Selections)
+	}
+	reloaded, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service = newChatService(reloaded, newClient)
+	restored := service.GetAPISettings().Selections
+	if restored.Sidebar.ReasoningLevel != "high" || restored.Inline.ReasoningLevel != "medium" {
+		t.Fatalf("reasoning settings were not restored: %+v", restored)
+	}
+	bookPath := filepath.Join(dir, "reasoning.pdf")
+	if err := os.WriteFile(bookPath, []byte("example PDF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sidebar, err := service.CreateSession(chatScopeBook, bookPath, "Reasoning")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inline, err := service.CreateInlineConversation(bookPath, InlineAnchor{PageNum: 1, X: 0.4, Y: 0.5, Quote: "excerpt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SendMessageInSession(chatScopeBook, bookPath, sidebar.SessionID, "sidebar question", nil); err == nil ||
+		!strings.Contains(err.Error(), providerError) {
+		t.Fatalf("sidebar did not return the provider error: %v", err)
+	}
+	if _, err := service.sendInlineQuestionWithPDF(context.Background(), bookPath, inline.ID, "inline question", nil, func(streamChunk) {}, nil); err == nil ||
+		!strings.Contains(err.Error(), providerError) {
+		t.Fatalf("inline did not return the provider error: %v", err)
+	}
+	if len(efforts) != 2 {
+		t.Fatalf("expected one request per route, got %d", len(efforts))
+	}
+	if sidebar, inline := <-efforts, <-efforts; sidebar != "high" || inline != "medium" {
+		t.Fatalf("incorrect request levels: sidebar=%q inline=%q", sidebar, inline)
+	}
+	if got := service.GetAPISettings().Selections; got != restored {
+		t.Fatalf("provider error changed the saved selections: %+v", got)
+	}
+}

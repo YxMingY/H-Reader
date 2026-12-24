@@ -39,7 +39,7 @@ func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) 
 				t.Fatalf("invalid total %d should fall back to default, got %d", invalid, got)
 			}
 		}
-		if slices.Contains(sidebarBudgets(maximum), sidebarOutputReserve+65_536) != tc.large {
+		if slices.Contains(sidebarBudgets(maximum, sidebarOutputReserve), sidebarOutputReserve+65_536) != tc.large {
 			t.Fatalf("unexpected 64K input preset for %+v", tc.config)
 		}
 	}
@@ -79,7 +79,7 @@ func TestCustomProviderContextSupportsLargeLimitsAndPersistence(t *testing.T) {
 			t.Fatalf("restored limit %d, want %d", got, input)
 		}
 	}
-	if !slices.Contains(sidebarBudgets(customSidebarBudget), customSidebarBudget) {
+	if !slices.Contains(sidebarBudgets(customSidebarBudget, sidebarOutputReserve), customSidebarBudget) {
 		t.Fatal("1M input preset missing")
 	}
 	if _, err := service.SetSessionContextBudget("library", "", session.SessionID, customSidebarBudget+1); err == nil {
@@ -216,7 +216,7 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		conv := (&llmkit.Client{}).NewBudgetConversation()
-		configureConversationBudget(conv)
+		configureConversationBudget(conv, apiRoute{}, defaultSidebarBudget)
 		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, 0), sidebarProtectedRounds)
 		conv.SetSystemPrompt(pdfSystemPrompt(defaultSidebarPrompt, request))
 		conv.AddText(pdfSelectionMessage(request))

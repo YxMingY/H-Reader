@@ -68,10 +68,10 @@ func maximumSidebarBudget(route apiRoute) int {
 	return customSidebarBudget
 }
 
-func sidebarBudgets(maximum int) []int {
+func sidebarBudgets(maximum, outputReserve int) []int {
 	var budgets []int
 	for _, input := range []int{4096, 8192, 12_288, 16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576} {
-		budget := input + sidebarOutputReserve
+		budget := input + outputReserve
 		if budget <= maximum {
 			budgets = append(budgets, budget)
 		}
@@ -81,7 +81,8 @@ func sidebarBudgets(maximum int) []int {
 
 func effectiveSidebarBudget(route apiRoute, saved int) int {
 	if saved >= minimumSidebarBudget && saved <= maximumSidebarBudget(route) {
-		return saved
+		minimum := minimumSidebarBudget - sidebarOutputReserve + route.client.AnswerMaxTokens(sidebarOutputReserve)
+		return max(saved, minimum)
 	}
 	return min(defaultSidebarBudget, maximumSidebarBudget(route))
 }
@@ -89,11 +90,12 @@ func effectiveSidebarBudget(route apiRoute, saved int) int {
 func (c *ChatService) sessionContext(stored *storedChatSession) SessionContext {
 	budget := effectiveSidebarBudget(c.sidebar, stored.ContextBudget)
 	maximum := maximumSidebarBudget(c.sidebar)
+	reserve := c.sidebar.client.AnswerMaxTokens(sidebarOutputReserve)
 	return SessionContext{
-		Budget: budget, InputLimit: budget - sidebarOutputReserve,
+		Budget: budget, InputLimit: budget - reserve,
 		MinInputLimit: minimumSidebarBudget - sidebarOutputReserve,
-		MaxInputLimit: maximum - sidebarOutputReserve,
-		Budgets:       sidebarBudgets(maximum),
+		MaxInputLimit: maximum - reserve,
+		Budgets:       sidebarBudgets(maximum, reserve),
 	}
 }
 
@@ -101,8 +103,10 @@ func (c *ChatService) SetSessionContextBudget(scopeType, bookPath, sessionID str
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if maximum := maximumSidebarBudget(c.sidebar); budget < minimumSidebarBudget || budget > maximum {
-		return SessionContext{}, fmt.Errorf("输入上限应介于 %d 和 %d token 之间", minimumSidebarBudget-sidebarOutputReserve, maximum-sidebarOutputReserve)
+	reserve := c.sidebar.client.AnswerMaxTokens(sidebarOutputReserve)
+	minimumInput := minimumSidebarBudget - sidebarOutputReserve
+	if maximum := maximumSidebarBudget(c.sidebar); budget < minimumInput+reserve || budget > maximum {
+		return SessionContext{}, fmt.Errorf("输入上限应介于 %d 和 %d token 之间", minimumInput, maximum-reserve)
 	}
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
@@ -145,8 +149,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 			return llmkit.ContextPreview{}, err
 		}
 	}
-	configureConversationBudget(conv)
-	conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), sidebarProtectedRounds)
+	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored.ContextBudget))
 	prompts, err := c.systemPrompts()
 	if err != nil {
 		return llmkit.ContextPreview{}, err

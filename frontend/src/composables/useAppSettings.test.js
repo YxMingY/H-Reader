@@ -19,3 +19,29 @@ test('同步后的模型选择不受较早发出的配置请求影响', async ()
   assert.equal(settings.settingsLoading.value, false);
   assert.equal(settings.settingsError.value, '');
 });
+
+test('快速切换右侧栏模型时保留已保存的思考强度', async () => {
+  let received;
+  const current = {
+    sidebar: { profileId: 'profile-1', model: 'gpt-5.2', reasoningLevel: 'high' },
+    inline: { profileId: 'profile-2', model: 'deepseek-flash', reasoningLevel: 'medium' },
+  };
+  const profiles = [{ id: 'profile-1', reasoningLevels: { 'gpt-5.1': { high: 'high' } } }];
+  const settings = useAppSettings({
+    chatService: {
+      SaveAPISelections: async selections => {
+        received = selections;
+        return { profiles, selections };
+      },
+    },
+  });
+  settings.apiSettings.value = { profiles, selections: current };
+  assert.equal(await settings.saveSidebarModel({ profileId: 'profile-1', model: 'gpt-5.1' }), true);
+  assert.deepEqual(received, {
+    sidebar: { profileId: 'profile-1', model: 'gpt-5.1', reasoningLevel: 'high' },
+    inline: current.inline,
+  });
+  assert.equal(await settings.saveSidebarModel({ profileId: 'profile-1', model: 'gpt-4o-mini' }), true);
+  assert.equal(received.sidebar.reasoningLevel, 'high');
+  assert.deepEqual(received.inline, current.inline);
+});
