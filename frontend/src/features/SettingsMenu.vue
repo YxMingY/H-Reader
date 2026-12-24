@@ -128,7 +128,7 @@
                 <label class="settings-label" for="profile-provider">供应商</label>
                 <select id="profile-provider" v-model="draft.provider" class="settings-select" :disabled="saving || draft.loadingKey" @change="changeProvider">
                   <option v-if="!providers[draft.provider]" :value="draft.provider">{{ draft.provider }}</option>
-                  <option v-for="(label, provider) in providers" :key="provider" :value="provider" :disabled="providerUnavailable(provider)">{{ label }}</option>
+                  <option v-for="(label, provider) in providers" :key="provider" :value="provider">{{ label }}</option>
                 </select>
 
                 <template v-if="draft.provider === 'custom'">
@@ -468,11 +468,6 @@ function modelLabel(id, name) {
   return preset?.multimodal ? `${name} · 支持图片` : name;
 }
 
-function providerUnavailable(provider) {
-  return provider !== 'custom' &&
-    props.settings.profiles.some(profile => profile.provider === provider && profile.id !== draft.value?.id);
-}
-
 function changeProvider() {
   draft.value.baseUrl = '';
   draft.value.apiKey = '';
@@ -507,7 +502,7 @@ async function editProfile(profile) {
     }
     return;
   }
-  const provider = Object.keys(providers).find(value => !providerUnavailable(value));
+  const provider = Object.keys(providers)[0];
   draft.value = { id: '', name: '', provider, apiKey: '', baseUrl: '', models: [] };
   changeProvider();
 }

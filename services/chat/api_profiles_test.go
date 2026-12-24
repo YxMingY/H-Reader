@@ -159,8 +159,9 @@ func TestAPIProfileRoutingSurvivesRestartAndRestoresConversations(t *testing.T) 
 		!reflect.DeepEqual(updated.Profiles[0].Models, []string{"quick-model", "new-reading-model", "new-fast-model"}) {
 		t.Fatalf("removing the selected model affected the wrong settings: %+v", updated)
 	}
-	if _, err := service.SaveAPIProfile(APIProfileInput{Name: "Duplicate", Provider: "aliyun", APIKey: "other"}); err == nil {
-		t.Fatal("supplier already configured")
+	duplicate, err := service.SaveAPIProfile(APIProfileInput{Name: "Duplicate", Provider: "aliyun", APIKey: "other"})
+	if err != nil || len(duplicate.Profiles) != len(updated.Profiles)+1 {
+		t.Fatalf("same supplier with a different key was rejected: profiles=%d err=%v", len(duplicate.Profiles), err)
 	}
 	if _, err := service.SaveAPISelections(APISelections{Sidebar: config.APISelection{ProfileID: legacyID, Model: "reading-model"}}); err == nil {
 		t.Fatal("selection accepted a removed model")
@@ -235,6 +236,80 @@ func TestAPIProfileRoutingSurvivesRestartAndRestoresConversations(t *testing.T) 
 		t.Fatal("stale settings view")
 	}
 	sendBoth(service, "after sync", incoming.Sidebar.Model, "replacement-test-key", incoming.Inline.Model, "replacement-test-key", false)
+}
+
+func TestCustomProfilesAllowSameEndpointWithDifferentKeys(t *testing.T) {
+	dir, _ := legacyAPIConfig(t)
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type observedRequest struct{ key, model string }
+	requests := make(chan observedRequest, 4)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openai.ChatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		requests <- observedRequest{key: r.Header.Get("Authorization"), model: request.Model}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"mock answer"}}]}`)
+	}))
+	defer api.Close()
+	service := newChatService(cfg, llmkit.NewClient)
+	first, err := service.SaveAPIProfile(APIProfileInput{
+		Name: "Personal", Provider: "custom", BaseURL: api.URL + "/v1", APIKey: "personal-key", Models: []string{"personal-model"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.SaveAPIProfile(APIProfileInput{
+		Name: "Work", Provider: "custom", BaseURL: api.URL + "/v1", APIKey: "work-key", Models: []string{"work-model"},
+	})
+	if err != nil {
+		t.Fatalf("same custom endpoint with a different key was rejected: %v", err)
+	}
+	selections := APISelections{
+		Sidebar: config.APISelection{ProfileID: first.Profiles[0].ID, Model: "personal-model"},
+		Inline:  config.APISelection{ProfileID: second.Profiles[1].ID, Model: "work-model"},
+	}
+	if _, err := service.SaveAPISelections(selections); err != nil {
+		t.Fatal(err)
+	}
+	bookPath := filepath.Join(dir, "paper.pdf")
+	if err := os.WriteFile(bookPath, []byte("example PDF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := service.CreateSession(chatScopeBook, bookPath, "Custom profile test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inline, err := service.CreateInlineConversation(bookPath, InlineAnchor{PageNum: 1, X: 0.4, Y: 0.5, Quote: "excerpt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SendMessageInSession(chatScopeBook, bookPath, session.SessionID, "personal request", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SendInlineQuestion(context.Background(), bookPath, inline.ID, "work request"); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for range 2 {
+		request := <-requests
+		got[request.model] = request.key
+	}
+	if got["personal-model"] != "Bearer personal-key" || got["work-model"] != "Bearer work-key" {
+		t.Fatalf("profiles did not retain independent credentials: %v", got)
+	}
+	reloaded, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := reloaded.ReadAPISettings().Profiles
+	if len(profiles) != 2 || profiles[0].BaseURL != profiles[1].BaseURL || profiles[0].APIKey == profiles[1].APIKey {
+		t.Fatalf("same-endpoint profiles were not persisted independently: %+v", profiles)
+	}
 }
 
 func TestLegacySingleAPIKeyMigratesToBothEntrances(t *testing.T) {

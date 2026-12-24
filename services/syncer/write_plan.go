@@ -508,7 +508,7 @@ func flipChoice(choice exchange.Choice) exchange.Choice {
 // choiceAliases maps a responder's portable profile ID to the initiator's ID
 // when both IDs identify the same uniquely configured supplier and endpoint.
 func choiceAliases(initiator, responder exchange.State) map[string]string {
-	type endpoint struct{ provider, url string }
+	type endpoint struct{ provider, url, key string }
 	local := map[endpoint]string{}
 	for key := range initiator.Records {
 		if key.Entity != "settings" || !strings.HasPrefix(key.ID, profileRecord) {
@@ -516,7 +516,12 @@ func choiceAliases(initiator, responder exchange.State) map[string]string {
 		}
 		id := strings.TrimPrefix(key.ID, profileRecord)
 		if profile, found := getProfile(initiator.Records, id); found {
-			e := endpoint{profile.Provider, profile.BaseURL}
+			key := initiator.Records[exchange.Key{Entity: "settings", ID: "api:key:" + id}]
+			secret := key.Data
+			if profile.Provider != "custom" {
+				secret = ""
+			}
+			e := endpoint{profile.Provider, profile.BaseURL, secret}
 			if _, duplicate := local[e]; duplicate {
 				local[e] = ""
 			} else {
@@ -534,7 +539,12 @@ func choiceAliases(initiator, responder exchange.State) map[string]string {
 			continue
 		}
 		if profile, found := getProfile(responder.Records, id); found {
-			if other := local[endpoint{profile.Provider, profile.BaseURL}]; other != "" {
+			key := responder.Records[exchange.Key{Entity: "settings", ID: "api:key:" + id}]
+			secret := key.Data
+			if profile.Provider != "custom" {
+				secret = ""
+			}
+			if other := local[endpoint{profile.Provider, profile.BaseURL, secret}]; other != "" {
 				aliases[id] = other
 			}
 		}

@@ -39,7 +39,11 @@ func endpoint(r Record) (string, error) {
 
 func (p *Plan) settings(local, other State, opt Options) error {
 	const prefix = "api:profile:"
-	suppliers := map[string]string{}
+	type supplierIdentity struct {
+		endpoint string
+		key      string
+	}
+	suppliers := map[supplierIdentity]string{}
 	for k, r := range local.Records {
 		if k.Entity != "settings" || !strings.HasPrefix(k.ID, prefix) || r.deleted() {
 			continue
@@ -49,10 +53,17 @@ func (p *Plan) settings(local, other State, opt Options) error {
 			return err
 		}
 		id := strings.TrimPrefix(k.ID, prefix)
-		if _, dup := suppliers[ep]; dup {
+		key := local.Records[Key{"settings", "api:key:" + id}].Data
+		var profile config.APIProfile
+		_ = json.Unmarshal([]byte(r.Data), &profile)
+		if profile.Provider != "custom" {
+			key = ""
+		}
+		identity := supplierIdentity{endpoint: ep, key: key}
+		if _, dup := suppliers[identity]; dup {
 			id = ""
 		} // Ambiguous legacy accounts require exact IDs.
-		suppliers[ep] = id
+		suppliers[identity] = id
 	}
 	aliases := map[string]string{}
 	unresolved := map[string]bool{}
@@ -72,7 +83,14 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		if err != nil {
 			return err
 		}
-		if mapped := suppliers[ep]; mapped != "" && mapped != src {
+		secret := remoteKey.Data
+		var profile config.APIProfile
+		_ = json.Unmarshal([]byte(in.Data), &profile)
+		if profile.Provider != "custom" {
+			secret = ""
+		}
+		identity := supplierIdentity{endpoint: ep, key: secret}
+		if mapped := suppliers[identity]; mapped != "" && mapped != src {
 			if _, collision := local.Records[k]; collision {
 				return fmt.Errorf("供应商 ID 与已有接口冲突")
 			}

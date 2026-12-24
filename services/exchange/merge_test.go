@@ -141,6 +141,46 @@ func TestReadingAndTombstones(t *testing.T) {
 	}
 }
 
+func TestSameEndpointProfilesWithDifferentKeysRemainDistinct(t *testing.T) {
+	local, remote := NewState(), NewState()
+	localProfile := config.APIProfile{
+		ID: "personal", Name: "Personal", Provider: "custom", BaseURL: "https://api.example/v1",
+		Models: []string{"personal-model"},
+	}
+	remoteProfile := config.APIProfile{
+		ID: "work", Name: "Work", Provider: "custom", BaseURL: "https://api.example/v1",
+		Models: []string{"work-model"},
+	}
+	localProfileData, _ := json.Marshal(localProfile)
+	remoteProfileData, _ := json.Marshal(remoteProfile)
+	put(local, Key{"settings", "api:profile:personal"}, 1, string(localProfileData))
+	put(local, Key{"settings", "api:key:personal"}, 1, `"personal-key"`)
+	put(local, Key{"settings", "api:sidebar"}, 1, `{"profileId":"personal","model":"personal-model"}`)
+	put(remote, Key{"settings", "api:profile:work"}, 2, string(remoteProfileData))
+	put(remote, Key{"settings", "api:key:work"}, 2, `"work-key"`)
+	put(remote, Key{"settings", "api:inline"}, 2, `{"profileId":"work","model":"work-model"}`)
+
+	plan := merge(t, local, remote, Options{})
+	for _, id := range []string{"personal", "work"} {
+		if plan.Result.Records[Key{"settings", "api:profile:" + id}].deleted() {
+			t.Fatalf("missing profile %q after merge", id)
+		}
+		if plan.Result.Records[Key{"settings", "api:key:" + id}].Data == "" {
+			t.Fatalf("missing credential for profile %q after merge", id)
+		}
+	}
+	var sidebar, inline config.APISelection
+	if err := json.Unmarshal([]byte(plan.Result.Records[Key{"settings", "api:sidebar"}].Data), &sidebar); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(plan.Result.Records[Key{"settings", "api:inline"}].Data), &inline); err != nil {
+		t.Fatal(err)
+	}
+	if sidebar.ProfileID != "personal" || inline.ProfileID != "work" {
+		t.Fatalf("profile selections were aliased: sidebar=%+v inline=%+v", sidebar, inline)
+	}
+}
+
 func TestRollbackAndDeletion(t *testing.T) {
 	a, b := NewState(), NewState()
 	session := Key{"chat_sessions", chat}
@@ -193,20 +233,11 @@ func TestKeys(t *testing.T) {
 	profile(b, "b", "url", "remote-secret", 2)
 	key := Key{"settings", "api:key:a"}
 	p := merge(t, a, b, Options{})
-	raw, err := json.Marshal(p)
-	must(t, err)
-	if len(p.Conflicts) != 1 || bytes.Contains(raw, []byte("secret")) || len(p.Result.Records) != 3 {
-		t.Fatal(string(raw))
+	if len(p.Conflicts) != 0 {
+		t.Fatal(p)
 	}
-	for _, choice := range []Choice{Local, Other} {
-		p = merge(t, a, b, Options{Choices: map[string]Choice{"a": choice}})
-		if len(p.Conflicts) > 0 || !p.Derived[key] || !strings.Contains(p.Result.Records[key].Data, map[Choice]string{Local: "local-secret", Other: "remote-secret"}[choice]) {
-			t.Fatal("key resolution")
-		}
-	}
-	p = merge(t, a, b, Options{Baseline: &a})
-	if len(p.Conflicts) != 0 || !strings.Contains(p.Result.Records[key].Data, "remote-secret") {
-		t.Fatal("baseline")
+	if !strings.Contains(p.Result.Records[key].Data, "local-secret") || !strings.Contains(p.Result.Records[Key{"settings", "api:key:b"}].Data, "remote-secret") {
+		t.Fatal("same endpoint profiles were merged")
 	}
 	b = NewState()
 	profile(b, "a", "other", "remote-secret", 3)
@@ -283,8 +314,9 @@ func TestSupplierSelectionAndChoices(t *testing.T) {
 		t.Fatal("unresolved alias", p.Result.Records[k])
 	}
 	profile(b, "b", "url", "different", 3)
-	if _, err := Merge(a, b, Options{Choices: map[string]Choice{"a": "both"}}); err == nil {
-		t.Fatal("accepted invalid choice")
+	p = merge(t, a, b, Options{})
+	if len(p.Conflicts) != 0 || len(p.Added) == 0 {
+		t.Fatal("same endpoint profiles with different keys were not kept")
 	}
 	profile(b, "third", "another", "other-secret", 4)
 	p = merge(t, NewState(), b, Options{})

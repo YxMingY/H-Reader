@@ -121,11 +121,6 @@ func (c *ChatService) SaveAPIProfile(input APIProfileInput) (APISettingsView, er
 			return errors.New("此供应商配置已不存在，请重新打开设置")
 		}
 		sameEndpoint := index >= 0 && sameSupplier(settings.Profiles[index], profile)
-		if !sameEndpoint && slices.ContainsFunc(settings.Profiles, func(old config.APIProfile) bool {
-			return sameSupplier(old, profile)
-		}) {
-			return errors.New("此供应商已配置，请编辑现有配置的模型列表")
-		}
 		if profile.APIKey == "" && sameEndpoint {
 			profile.APIKey = settings.Profiles[index].APIKey
 		}
