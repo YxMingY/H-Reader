@@ -14,7 +14,7 @@
     !define INFO_PRODUCTNAME "HReader"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "1.4.0-beta.3"
+    !define INFO_PRODUCTVERSION "1.4.1-beta"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "(c) 2025, xMing Kaede"
