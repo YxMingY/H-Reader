@@ -109,13 +109,21 @@ func TestBudgetCompatibilityPairedDevices(t *testing.T) {
 	a.ask(t, fixtureRequest{Action: "fork-pin", Token: "current branch"})
 	b.ask(t, fixtureRequest{Action: "fork-pin", Token: "other branch"})
 	b.ask(t, fixtureRequest{Action: "inline-sample"})
+	var stable [2]database.Version
 	for i, d := range []fixtureDevice{a, b, a, b} {
 		p := d.ask(t, fixtureRequest{Action: "preview", ID: []string{pa, pb}[i%2]}).Preview
 		d.ask(t, fixtureRequest{Action: "confirm", ID: []string{pa, pb}[i%2], Token: p.Confirmation})
-		for _, device := range []fixtureDevice{a, b} {
+		for j, device := range []fixtureDevice{a, b} {
 			got := device.ask(t, fixtureRequest{Action: "business"}).Business
 			if got.Sessions != 5 || got.Assets != 1 || got.Inline != 1 || got.Pins != 2 || got.BranchPins != 1 {
 				t.Fatalf("round %d: %+v", i, got)
+			}
+			current := device.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version
+			if i == 1 {
+				stable[j] = current
+			}
+			if i > 1 && stable[j] != current {
+				t.Fatalf("repeated synchronization changed version: %d, before=%+v, after=%+v", j, stable[j], current)
 			}
 		}
 	}
