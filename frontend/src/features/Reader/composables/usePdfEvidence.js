@@ -250,7 +250,11 @@ export function usePdfEvidence({ pdfDoc, bookPath, pageCanvasRefs, GoToPage, get
         ensureActive();
         return { sources };
       }
-      case 'read_pdf_page': {
+      case 'read_pdf_page': // Legacy calls in saved conversations.
+      case 'read_pdf_half': {
+        if (request.name === 'read_pdf_half' && !['left', 'right', 'top', 'bottom'].includes(args.part)) {
+          throw new Error('请选择半页读取范围');
+        }
         const { reading, toPDF } = await pageReading(doc, args.page);
         const part = args.part ?? 'full';
         const source = readPagePart(reading, part, args.offset ?? 0);

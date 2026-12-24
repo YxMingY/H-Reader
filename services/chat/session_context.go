@@ -135,7 +135,11 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	if err != nil {
 		return llmkit.ContextPreview{}, err
 	}
-	conv := (&llmkit.Client{}).NewBudgetConversation()
+	client := c.sidebar.client
+	if client == nil {
+		client = &llmkit.Client{}
+	}
+	conv := client.NewBudgetConversation()
 	if stored.LLMStateJSON != "" {
 		if err := conv.ImportJSON(stored.LLMStateJSON); err != nil {
 			return llmkit.ContextPreview{}, err
@@ -173,5 +177,24 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		options = &prepared
 	}
 	conv.AddText(message)
-	return conv.PreviewInput(options)
+	preview, err := conv.PreviewInput(options)
+	if err == nil && pdf != nil {
+		b := &preview.Breakdown
+		system := min(b.System, conv.TextTokens(prompts.Sidebar))
+		b.Document += b.System - system
+		b.System = system
+		empty := *pdf
+		empty.Initial = nil
+		empty.Anchor = nil
+		empty.Anchors = nil
+		empty.ImageRegions = nil
+		base, _, _ := preparePDFQuestion(empty)
+		overhead := min(b.Evidence, conv.TextTokens(base))
+		b.Document += overhead
+		b.Evidence -= overhead
+		draft := min(b.Draft, conv.TextTokens(pdf.Message))
+		b.Evidence += b.Draft - draft
+		b.Draft = draft
+	}
+	return preview, err
 }

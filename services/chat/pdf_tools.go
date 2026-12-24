@@ -112,11 +112,11 @@ var pdfRegistry = newPDFRegistry()
 func newPDFRegistry() llmkit.ToolRegistry {
 	registry := make(llmkit.ToolRegistry)
 	definitions := []struct{ name, description, properties, required string }{
-		{"get_pdf_outline", "List embedded PDF bookmarks with one-based PDF page numbers (null if unresolved). Depth defaults to 3, offset to 0 and limit to 100. Continue at nextOffset with the same depth.", `"depth":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}`, ""},
-		{"read_pdf_pages", "Read 1–10 full pages in order. Supply either pages or inclusive startPage and endPage. Up to 6000 characters per page and 30000 total. Continue truncated pages with read_pdf_page and nextOffset. Request unreadPages separately.", `"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1,"maxItems":10,"uniqueItems":true},"startPage":{"type":"integer","minimum":1},"endPage":{"type":"integer","minimum":1}`, ""},
+		{"get_pdf_outline", "Embedded bookmarks: 1-based PDF pages (null if unresolved). Defaults: depth 3, offset 0, limit 100. Resume at nextOffset with unchanged depth.", `"depth":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}`, ""},
+		{"read_pdf_pages", "Read 1–10 full pages in order: pages OR inclusive startPage/endPage. 6000 chars/page, 30000 total. Resume one page with offset=nextOffset. Request unreadPages separately.", `"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1,"maxItems":10,"uniqueItems":true},"startPage":{"type":"integer","minimum":1},"endPage":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0}`, ""},
 		{"search_pdf", "Search for an exact phrase in the current PDF", `"query":{"type":"string"}`, `"query"`},
-		{"read_pdf_page", "Read one PDF page or half. Defaults to full. Left/right are recommended for side-by-side columns; top/bottom for single-column pages. Results report detected layout and nextOffset when incomplete. Continue with the same page/part and that offset. Reading text is usually sufficient; request screenshots for visual content.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"offset":{"type":"integer","minimum":0}`, `"page"`},
-		{"render_pdf_region", "Capture a whole PDF page by default. For a crop, supply only one of part (page half), rectPercent (displayed-page percentages), or rect (PDF coordinates). Use for figures, tables or formulas. Requires screenshot permission.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"rect":{"type":"array","description":"PDF-space rectangle [x1,y1,x2,y2].","items":{"type":"number"},"minItems":4,"maxItems":4},` + screenshotPercentRect, `"page"`},
+		{"read_pdf_half", "Read half a page: left/right for columns, top/bottom for single-column. Returns layout; resume same page/part with offset=nextOffset. Prefer text; use screenshots for visuals.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["left","right","top","bottom"]},"offset":{"type":"integer","minimum":0}`, `"page","part"`},
+		{"render_pdf_region", "Screenshot figures, tables or formulas with permission. Default whole page; crop via exactly one of part (half), rectPercent (display %), rect (PDF coordinates).", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"rect":{"type":"array","description":"PDF-space rectangle [x1,y1,x2,y2].","items":{"type":"number"},"minItems":4,"maxItems":4},` + screenshotPercentRect, `"page"`},
 	}
 	for _, definition := range definitions {
 		err := registry.Register(llmkit.Tool{
@@ -193,7 +193,7 @@ func pdfSystemPrompt(role string, request PDFQuestion) string {
 func pdfStreamOptions(request PDFQuestion, evidence string) llmkit.ToolStreamOptions {
 	var allowed []string
 	if request.Tools {
-		allowed = []string{"search_pdf", "read_pdf_page", "get_pdf_outline", "read_pdf_pages"}
+		allowed = []string{"search_pdf", "read_pdf_half", "get_pdf_outline", "read_pdf_pages"}
 		if request.Vision {
 			allowed = append(allowed, "render_pdf_region")
 		}
@@ -255,13 +255,16 @@ func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 		case "get_pdf_outline":
 			return "正在获取 PDF 目录"
 		case "read_pdf_pages":
+			if len(args.Pages) == 1 {
+				return fmt.Sprintf("正在读取第 %d 页", args.Pages[0])
+			}
 			if len(args.Pages) > 0 {
 				return fmt.Sprintf("正在读取 %d 页正文", len(args.Pages))
 			}
 			return fmt.Sprintf("正在读取第 %d–%d 页", args.StartPage, args.EndPage)
 		case "search_pdf":
 			return "正在搜索 PDF"
-		case "read_pdf_page":
+		case "read_pdf_half", "read_pdf_page":
 			return fmt.Sprintf("正在读取第 %d 页%s", args.Page, pdfPartLabel(args.Part))
 		case "render_pdf_region":
 			if args.Page > 0 {
@@ -308,7 +311,7 @@ func preparePDFQuestion(request PDFQuestion) (string, []PDFSource, *pdfLocations
 		}, Notice: fmt.Sprintf("User image %d", image.ImageIndex)})
 	}
 	excerpts, sources := locations.addSources(initial, 0, pdfSourceCharacterLimit)
-	evidence := pdfEvidenceInstruction + "\n" + excerpts + "\nSource rects marked coordinateSpace=percent use displayed-page percentages [left,top,right,bottom], with [0,0] at the top-left and [100,100] at the bottom-right. PDF text is ordered using inferred columns. Each source reports page, part and layout. left-right means side-by-side columns; top-bottom means upper/lower halves. A truncated source is incomplete. When available, read_pdf_page can continue with the same page/part and nextOffset."
+	evidence := pdfEvidenceInstruction + "\n" + excerpts + "\nSource rects marked coordinateSpace=percent use displayed-page percentages [left,top,right,bottom], with [0,0] at the top-left and [100,100] at the bottom-right. PDF text is ordered using inferred columns. Each source reports page, part and layout. left-right means side-by-side columns; top-bottom means upper/lower halves. A truncated source is incomplete. When available, resume with offset=nextOffset: read_pdf_pages for one full page or read_pdf_half for the same page/part."
 	if request.Tools && request.Proactive {
 		evidence += "\n" + proactivePDFInstruction
 	}

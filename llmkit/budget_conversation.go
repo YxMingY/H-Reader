@@ -56,7 +56,7 @@ func (t *BudgetConversation) SendToolStream(ctx context.Context, options ToolStr
 		return t.Conversation.SendToolStream(ctx, options, callback)
 	}
 	options = t.withHistoryTool(options)
-	extra, err := toolInputOverhead(options, true)
+	extra, err := t.counter().toolInputOverhead(options, true)
 	if err != nil {
 		return err
 	}

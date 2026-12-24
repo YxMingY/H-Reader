@@ -92,6 +92,7 @@
         :may-compact="mayCompactContext"
         :input-too-large="inputTooLarge"
         :usage="lastModelUsage"
+        :preview="contextPreview"
         :busy="sending || changingContextBudget || switchingModel"
         @change-budget="updateContextBudget"
       />

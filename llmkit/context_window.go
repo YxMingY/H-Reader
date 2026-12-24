@@ -50,7 +50,7 @@ func (w *WindowConversation) SendStream(ctx context.Context, callback StreamCall
 // SendToolStream applies the recent-turn window before running the shared tool loop.
 func (w *WindowConversation) SendToolStream(ctx context.Context, options ToolStreamOptions, callback StreamCallback) error {
 	options = w.withHistoryTool(options)
-	extra, err := toolInputOverhead(options, true)
+	extra, err := w.counter().toolInputOverhead(options, true)
 	if err != nil {
 		return err
 	}
@@ -93,11 +93,12 @@ func (w *WindowConversation) sendWindowed(extra int, send func(*Conversation) er
 	}
 	conv := *w.Conversation
 	start := len(w.turns)
-	size := estimateMessage(w.CurrentMsg.Build()) + 8 + extra
+	size := w.counter().estimateMessage(w.CurrentMsg.Build()) + 8 + extra
 	if system := conv.systemMessage(); system != nil {
-		size += estimateMessage(*system)
+		size += w.counter().estimateMessage(*system)
 	}
 	limit := w.budget - conv.currentRequestOptions().MaxTokens
+	limit -= safetyMargin(limit)
 	if w.budget > 0 && size > limit {
 		return errors.New("current input exceeds the context budget; shorten the message")
 	}

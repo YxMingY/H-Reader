@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
+  preview: Object,
   settings: { type: Object, required: true },
   estimated: { type: Number, default: null },
   mayCompact: Boolean,
@@ -45,6 +46,17 @@ function cacheStats(requests) {
   };
 }
 
+const groups = [
+  ['基础开销', { system: '系统提示词', document: '文档信息与阅读规则', tools: '工具定义', framing: '消息格式' }],
+  ['会话内容', { history: '历史对话', summary: '历史摘要', evidence: '摘录与工具记录', images: '图片（估算）', draft: '当前输入' }],
+];
+const details = computed(() => groups.map(([label, fields]) => {
+  const rows = Object.entries(fields).map(([key, name]) => [name, props.preview?.breakdown?.[key] ?? 0]);
+  return { label, rows, total: rows.reduce((sum, [, value]) => sum + value, 0) };
+}));
+const lastActual = computed(() => props.usage.at(-1)?.inputTokens);
+const remaining = computed(() => Math.max(0, props.settings.inputLimit - props.estimated -
+  (props.preview?.safetyTokens || 0) - (props.preview?.toolReserve || 0)));
 const lastCache = computed(() => cacheStats(props.usage));
 
 function togglePanel(panel) {
@@ -82,7 +94,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
 <template>
   <div ref="bar" class="chat-context-status" @keydown="closeOnEscape">
     <div class="chat-context-size" :title="budgetHint">
-      <span>上下文约</span>
+      <span>预计输入</span>
       <span class="estimate-accessible">{{ estimated == null ? '暂无估算' : format.format(estimated) }}</span>
       <span class="estimated-full" aria-hidden="true">{{ estimated == null ? '—' : format.format(estimated) }}</span>
       <span class="estimated-short" aria-hidden="true">{{ estimated == null ? '—' : compact.format(estimated) }}</span>
@@ -113,6 +125,18 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
     >缓存 {{ lastCache.ratio }}</button>
 
     <div v-if="open === 'budget'" class="context-popover context-popover-left">
+      <section v-if="preview?.breakdown && estimated != null" class="usage-details">
+        <strong>预计输入 {{ format.format(estimated) }}<span>{{ percent.format(estimated / settings.inputLimit) }}</span></strong>
+        <progress :max="settings.inputLimit" :value="estimated" aria-label="预计输入占比" />
+        <template v-for="group in details" :key="group.label">
+          <strong>{{ group.label }}<span>{{ format.format(group.total) }}</span></strong>
+          <div v-for="[name, value] in group.rows" :key="name">{{ name }}<span>{{ format.format(value) }}</span></div>
+        </template>
+        <strong>剩余可用<span>{{ format.format(remaining) }}</span></strong>
+        <small>已扣除安全余量 {{ format.format(preview.safetyTokens) }} 和工具预留 {{ format.format(preview.toolReserve) }}，另为回答预留 {{ format.format(reserve) }}。</small>
+        <div v-if="lastActual != null">上次请求实际输入<span>{{ format.format(lastActual) }}</span></div>
+      </section>
+      <div class="context-note">输入上限</div>
       <div class="context-presets" aria-label="常用输入上限">
         <button
           v-for="input in inputOptions"
@@ -236,7 +260,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
   white-space: normal;
 }
 
-.context-popover-left { left: 0; }
+.context-popover-left { left: 0; max-height: min(55vh, 490px); }
+.usage-details { color: #526170; font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.usage-details strong, .usage-details div { display: flex; justify-content: space-between; }
+.usage-details strong { margin-top: 4px; color: #24374b; }
+.usage-details div { padding-left: 8px; }
+.usage-details progress { width: 100%; height: 6px; accent-color: #277865; }
+.usage-details small { display: block; margin: 4px 0; font-size: 11px; }
 .context-popover-right { right: 0; }
 
 .context-presets, .custom-limit {

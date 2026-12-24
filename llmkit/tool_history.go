@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -28,45 +29,45 @@ func (conv *Conversation) expandHistory(start, end int) []openai.ChatCompletionM
 func (conv *Conversation) estimateHistory(start, end int) int {
 	total := 0
 	for _, message := range conv.expandHistory(start, end) {
-		total += estimateToolMessage(message)
+		total += conv.counter().estimateToolMessage(message)
 	}
 	return total
 }
 
-func estimateToolMessage(message openai.ChatCompletionMessage) int {
-	size := estimateMessage(message)
+func (count tokenCounter) estimateToolMessage(message openai.ChatCompletionMessage) int {
+	size := count.estimateMessage(message)
 	for _, call := range message.ToolCalls {
-		size += 16 + estimateText(call.ID) + estimateText(call.Function.Name) + estimateText(call.Function.Arguments)
+		size += 16 + count(call.ID) + count(call.Function.Name) + count(call.Function.Arguments)
 	}
 	return size
 }
 
-func toolInputOverhead(options ToolStreamOptions, reserve bool) (int, error) {
-	input, reservation, err := toolInputCosts(options)
+func (count tokenCounter) toolInputOverhead(options ToolStreamOptions, reserve bool) (int, error) {
+	input, reservation, err := count.toolInputCosts(options)
 	if reserve {
 		input += reservation
 	}
 	return input, err
 }
 
-func toolClosingCost() int {
-	return estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: toolLimitInstruction}) +
-		estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
+func (count tokenCounter) toolClosingCost() int {
+	return count.estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: toolLimitInstruction}) +
+		count.estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
 }
 
 // Keep unused result capacity separate from the estimated request contents.
-func toolInputCosts(options ToolStreamOptions) (input, reservation int, err error) {
+func (count tokenCounter) toolInputCosts(options ToolStreamOptions) (input, reservation int, err error) {
 	definitions, _, err := options.Registry.selectTools(options.Allowed)
 	if err != nil {
 		return 0, 0, err
 	}
-	cost := 8 + estimateText(options.Evidence)
+	cost := 8 + count(options.Evidence)
 	for _, definition := range definitions {
 		encoded, _ := json.Marshal(definition)
-		cost += estimateText(string(encoded))
+		cost += count(string(encoded))
 	}
 	if len(definitions) > 0 {
-		reservation = toolClosingCost()
+		reservation = count.toolClosingCost()
 		if options.MaxCalls > 0 {
 			reservation += 1024 // Leave room for the first tool result.
 		}
@@ -78,7 +79,7 @@ const recallHistoryToolName = "recall_tool_history"
 
 // Bind the recall function before the wrapper selects a slice of model history.
 func (conv *Conversation) withHistoryTool(options ToolStreamOptions) ToolStreamOptions {
-	if !options.RecallHistory {
+	if !options.RecallHistory || !slices.ContainsFunc(conv.turns, func(turn conversationTurn) bool { return turn.Evidence != "" || len(turn.ToolMessages) > 0 }) {
 		return options
 	}
 	registry := make(ToolRegistry, len(options.Registry)+1)

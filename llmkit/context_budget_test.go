@@ -23,7 +23,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		reply := "answer " + strings.Repeat("a", 380)
+		reply := "answer " + strings.Repeat("a", 760)
 		if strings.HasPrefix(req.Messages[0].Content, "Summarize") {
 			summaries++
 			summarySource = req.Messages[1].Content
@@ -52,7 +52,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 	conv.SetMaxTokens(400)
 	conv.SetContextBudget(3600, 4)
 	for i := 0; i < 5; i++ {
-		conv.AddText(fmt.Sprintf("question %d %s", i, strings.Repeat("q", 380)))
+		conv.AddText(fmt.Sprintf("question %d %s", i, strings.Repeat("q", 760)))
 		if _, err := conv.Send(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestBudgetCompactionAndRollback(t *testing.T) {
 		}}},
 		{Role: openai.ChatMessageRoleTool, ToolCallID: "call_earliest", Content: "tool evidence on page 6"},
 	}
-	conv.AddText(strings.Repeat("n", 2300))
+	conv.AddText(strings.Repeat("n", 4600))
 	fail = true
 	if _, err := conv.Send(context.Background()); err == nil || conv.covered != 0 || len(conv.turns) != 5 {
 		t.Fatalf("failed send changed state: covered=%d history=%d err=%v", conv.covered, len(conv.turns), err)
@@ -164,17 +164,17 @@ func TestBudgetCompactionPreservesProtectedTurnsThatFit(t *testing.T) {
 	conv.SetMaxTokens(outputReserve)
 	for i := 0; i < 6; i++ {
 		conv.commitTurn(conversationTurn{
-			User:      openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("q", 600)},
-			Assistant: openai.ChatCompletionMessage{Role: "assistant", Content: strings.Repeat("a", 600)},
+			User:      openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("q", 1200)},
+			Assistant: openai.ChatCompletionMessage{Role: "assistant", Content: strings.Repeat("a", 1200)},
 		})
 	}
 	conv.AddText("continue")
-	fixed := estimateMessage(conv.CurrentMsg.Build()) + 8 + conv.systemPromptSize(conv.summary)
+	fixed := conv.counter().estimateMessage(conv.CurrentMsg.Build()) + 8 + conv.systemPromptSize(conv.summary)
 	for _, keep := range []int{3, 2} {
 		t.Run(fmt.Sprintf("keep %d turns", keep), func(t *testing.T) {
 			wantEnd := len(conv.turns) - keep
 			inputLimit := fixed + conv.estimateHistory(wantEnd, len(conv.turns)) + conv.summaryOverhead() + 128
-			conv.SetContextBudget(inputLimit+outputReserve, 4)
+			conv.SetContextBudget(inputLimit+inputLimit/19+outputReserve, 4)
 
 			plan, err := conv.planContext(0)
 			if err != nil {
@@ -193,8 +193,8 @@ func TestContextPreviewMatchesCompactionPlanWithoutChangingHistory(t *testing.T)
 	conv.SetMaxTokens(400)
 	for i := 0; i < 6; i++ {
 		conv.commitTurn(conversationTurn{
-			User:      openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("q", 600)},
-			Assistant: openai.ChatCompletionMessage{Role: "assistant", Content: strings.Repeat("a", 600)},
+			User:      openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("q", 1200)},
+			Assistant: openai.ChatCompletionMessage{Role: "assistant", Content: strings.Repeat("a", 1200)},
 		})
 	}
 	conv.AddText("continue")
@@ -211,7 +211,7 @@ func TestContextPreviewMatchesCompactionPlanWithoutChangingHistory(t *testing.T)
 		t.Fatalf("larger budget: %+v %v", preview, err)
 	}
 	conv.ClearCurrentInput()
-	conv.AddText(strings.Repeat("x", 50000))
+	conv.AddText(strings.Repeat("x", 100000))
 	preview, err = conv.PreviewInput(nil)
 	if err != nil || preview.WillCompact || !preview.InputTooLarge {
 		t.Fatalf("oversized input: %+v %v", preview, err)
@@ -230,6 +230,7 @@ func TestContextPreviewExcludesToolReservationButUsesItForCompaction(t *testing.
 		})
 	}
 	conv.AddText("continue")
+	conv.turns[0].Evidence = "saved result"
 	options := ToolStreamOptions{RecallHistory: true, MaxCalls: 12, Evidence: "Cite PDF sources."}
 	actual, err := conv.EstimatedToolInputTokens(options)
 	if err != nil {
@@ -257,9 +258,31 @@ func TestContextPreviewExcludesToolReservationButUsesItForCompaction(t *testing.
 	if err != nil || withoutResults.WillCompact || withoutResults.InputTokens != preview.InputTokens {
 		t.Fatalf("disabled calls must not reserve results or change displayed input: %+v %v", withoutResults, err)
 	}
-	conv.SetContextBudget(preview.InputTokens+400+toolClosingCost()-1, 1)
+	conv.SetContextBudget(preview.InputTokens+400+conv.counter().toolClosingCost()-1, 1)
 	closing, err := conv.PreviewInput(&options)
 	if err != nil || !closing.WillCompact || closing.InputTooLarge {
 		t.Fatalf("closing instructions must fit even when calls are disabled: %+v %v", closing, err)
+	}
+}
+
+func TestOfflinePreviewAccounting(t *testing.T) {
+	for _, model := range []string{"gpt-4o", "gpt-4", "custom"} {
+		conv := (&Client{model: model}).NewBudgetConversation()
+		conv.SetContextBudget(32000, 3)
+		conv.SetMaxTokens(4000)
+		conv.SetSystemPrompt("阅读助手")
+		conv.AddText("hello world")
+		conv.AddImageBase64("")
+		opts := ToolStreamOptions{RecallHistory: true, Evidence: "PDF"}
+		preview, err := conv.PreviewInput(&opts)
+		b := preview.Breakdown
+		if err != nil || b.Tools != 0 || b.Images != 1536 || preview.SafetyTokens != 1400 || preview.InputTokens != b.System+b.Images+b.Evidence+b.Framing+b.Draft || model != "custom" && b.Draft != 2 {
+			t.Fatalf("%s: %+v %v", model, preview, err)
+		}
+		conv.turns = append(conv.turns, conversationTurn{Evidence: "saved page"})
+		next, err := conv.PreviewInput(&opts)
+		if err != nil || next.Breakdown.Tools == 0 {
+			t.Fatalf("missing recall: %+v %v", next, err)
+		}
 	}
 }

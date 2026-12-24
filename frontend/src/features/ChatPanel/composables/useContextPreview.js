@@ -4,8 +4,11 @@ import { pdfScreenshotRegions } from './pdfScreenshotRegions.js';
 function draftTokens(draft) {
   const text = draft.text.trim() || (draft.imageCount > 0 ? '请解释图片' : '');
   let units = 0;
-  for (const char of text) units += char.codePointAt(0) < 128 ? 1 : 3;
-  return Math.ceil(units / 2);
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    units += code >= 48 && code <= 57 ? 4 : code < 128 ? 3 : code > 65535 ? 30 : 12;
+  }
+  return Math.ceil(units / 12);
 }
 
 function sameContext(left, right) {
@@ -20,9 +23,13 @@ export function useContextPreview(input, requestPreview) {
     // Anchor edits, tool changes and navigation need a fresh complete estimate.
     // Text edits can update the last confirmed estimate without dropping tools.
     if (confirmed && sameContext(confirmed.draft, draft) && !draft.sending) {
+      const { breakdown, inputTokens } = confirmed.result;
+      const oldDraft = breakdown?.draft ?? draftTokens(confirmed.draft);
+      const nextDraft = draft.text === confirmed.draft.text ? oldDraft : draftTokens(draft);
       preview.value = {
         ...confirmed.result,
-        inputTokens: confirmed.result.inputTokens + draftTokens(draft) - draftTokens(confirmed.draft),
+        ...(breakdown && { breakdown: { ...breakdown, draft: nextDraft } }),
+        inputTokens: inputTokens + nextDraft - oldDraft,
       };
     } else {
       confirmed = null;

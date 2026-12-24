@@ -234,10 +234,10 @@ test('page and half reading return percentage positions', async () => {
     items.push(line(`RIGHT ${row}`, 330, 700 - row * 22, 240));
   }
   const { run } = readerFor(items);
-  const initial = await run('read_pdf_page', { page: 1, part: 'left' });
+  const initial = await run('read_pdf_half', { page: 1, part: 'left' });
   assert.equal(initial.sources[0].part, 'left');
   assert.equal(initial.structures, undefined);
-  const result = await run('read_pdf_page', { page: 1, part: 'left' });
+  const result = await run('read_pdf_half', { page: 1, part: 'left' });
   assert.deepEqual(result.sources[0], initial.sources[0]);
   assert.equal(result.sources[0].rects[0][0], 0);
   const search = await run('search_pdf', { query: 'RIGHT 3' });
@@ -410,6 +410,11 @@ test('batch reads preserve order, bound output, mark empty pages and reject inva
   const { pdfDoc, run } = readerFor([line('字'.repeat(6010), 20, 650)]);
   pdfDoc.value.numPages = 15;
   const read = args => run('read_pdf_pages', args);
+  const resumed = await read({ pages: [1], offset: 6000 });
+  assert.equal(resumed.sources[0].text, '字'.repeat(10));
+  await assert.rejects(read({ pages: [1, 2], offset: 1 }), /单页/);
+  await assert.rejects(read({ pages: [1], offset: -1 }), /偏移/);
+  await assert.rejects(run('read_pdf_half', { page: 1, part: 'full' }), /半页/);
   const batch = await read({ startPage: 2, endPage: 8 });
   assert.deepEqual(batch.sources.map(s => s.page), [2,3,4,5,6]);
   assert.deepEqual(batch.unreadPages, [7,8]);

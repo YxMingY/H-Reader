@@ -78,19 +78,19 @@ test('typing retains the complete estimate during debounce and pending requests'
   await flush();
   input.value = { ...input.value, text: 'hello中文' };
   await nextTick();
-  assert.equal(preview.value.inputTokens, 1503);
+  assert.equal(preview.value.inputTokens, 1502);
   t.mock.timers.tick(200);
   await flush();
-  assert.equal(preview.value.inputTokens, 1503);
+  assert.equal(preview.value.inputTokens, 1502);
   input.value = { ...input.value, text: 'hello中文ab' };
   await nextTick();
-  assert.equal(preview.value.inputTokens, 1504);
+  assert.equal(preview.value.inputTokens, 1502);
   resolvers[1]({ inputTokens: 99999, willCompact: true });
   await flush();
-  assert.equal(preview.value.inputTokens, 1504);
+  assert.equal(preview.value.inputTokens, 1502);
   t.mock.timers.tick(200);
   await flush();
-  resolvers[2]({ inputTokens: 1504, willCompact: false });
+  resolvers[2]({ inputTokens: 1502, willCompact: false });
   await flush();
   input.value = { ...input.value, text: 'hello' };
   await nextTick();
@@ -126,7 +126,7 @@ test('typing from an empty draft increases the estimate and clearing restores it
     async () => ({ inputTokens: 1554, willCompact: false })));
   t.mock.timers.tick(200);
   await flush();
-  for (const [text, expected] of [['你', 1556], ['你好', 1557], ['你好啊', 1559], ['', 1554], ['  ', 1554]]) {
+  for (const [text, expected] of [['你', 1555], ['你好', 1556], ['你好啊', 1557], ['', 1554], ['  ', 1554]]) {
     input.value = { ...input.value, text };
     await nextTick();
     assert.equal(preview.value.inputTokens, expected);

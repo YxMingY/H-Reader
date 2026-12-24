@@ -193,7 +193,7 @@ func TestToolContextLimitStillStreamsFinalAnswer(t *testing.T) {
 	conv.AddText("Explain this.")
 	registry := ToolRegistry{}
 	if err := registry.Register(Tool{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`), Run: func(context.Context, json.RawMessage) (ToolResult, error) {
-		return ToolResult{Text: strings.Repeat("E", 2600)}, nil
+		return ToolResult{Text: strings.Repeat("E", 5200)}, nil
 	}}); err != nil {
 		t.Fatal(err)
 	}

@@ -45,7 +45,7 @@ func TestFixedSystemPromptSurvivesSummaryLifecycle(t *testing.T) {
 func TestFixedSystemPromptCountsTowardBudget(t *testing.T) {
 	conv := (&Client{}).NewBudgetConversation()
 	before := conv.EstimatedHistoryTokens()
-	conv.SetSystemPrompt(strings.Repeat("fixed instructions ", 100))
+	conv.SetSystemPrompt(strings.Repeat("fixed instructions ", 200))
 	if conv.EstimatedHistoryTokens() <= before+500 {
 		t.Fatal("fixed instructions are missing from the context estimate")
 	}

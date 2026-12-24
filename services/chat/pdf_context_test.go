@@ -46,7 +46,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 			if input.ToolCallID == "recall" {
 				recalledRef = strings.Contains(input.Content, saved[0].Ref)
 				message = openai.ChatCompletionMessage{ToolCalls: []openai.ToolCall{{ID: "read", Type: "function", Function: openai.FunctionCall{
-					Name: "read_pdf_page", Arguments: `{"page":6,"part":"left"}`,
+					Name: "read_pdf_half", Arguments: `{"page":6,"part":"left"}`,
 				}}}}
 			}
 			if input.ToolCallID == "read" {
@@ -90,7 +90,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 	}
 	conv.SetContextBudget(16000, 4)
 	registry := make(llmkit.ToolRegistry)
-	if err := registry.Register(llmkit.Tool{Name: "read_pdf_page", Parameters: json.RawMessage(`{"type":"object"}`),
+	if err := registry.Register(llmkit.Tool{Name: "read_pdf_half", Parameters: json.RawMessage(`{"type":"object"}`),
 		Run: func(_ context.Context, args json.RawMessage) (llmkit.ToolResult, error) {
 			var request struct {
 				Page int
@@ -104,7 +104,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	conv.AddText("Restore the original selected paragraph")
-	if err := conv.SendToolStream(context.Background(), llmkit.ToolStreamOptions{Registry: registry, Allowed: []string{"read_pdf_page"}, RecallHistory: true, MaxCalls: 2}, func(string) error { return nil }); err != nil {
+	if err := conv.SendToolStream(context.Background(), llmkit.ToolStreamOptions{Registry: registry, Allowed: []string{"read_pdf_half"}, RecallHistory: true, MaxCalls: 2}, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if !recalledRef || !readRef {
@@ -164,7 +164,7 @@ func TestPDFContextLimitsWholeSourcesAndExposesContinuation(t *testing.T) {
 func TestPDFToolsUseSharedConfiguration(t *testing.T) {
 	options := pdfStreamOptions(PDFQuestion{Tools: true}, "")
 	if options.MaxCalls != 50 || !options.RecallHistory ||
-		!slices.Equal(options.Allowed, []string{"search_pdf", "read_pdf_page", "get_pdf_outline", "read_pdf_pages"}) {
+		!slices.Equal(options.Allowed, []string{"search_pdf", "read_pdf_half", "get_pdf_outline", "read_pdf_pages"}) {
 		t.Fatalf("unexpected tool configuration: %+v", options)
 	}
 	if status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamFinalizing}); status != "正在整理回答" {
@@ -200,7 +200,7 @@ func TestPDFScreenshotSchemaAndPermission(t *testing.T) {
 	if !strings.Contains(string(schema.Properties["part"]), `"left"`) {
 		t.Fatal("missing half-page screenshot")
 	}
-	for _, name := range []string{"read_pdf_page", "render_pdf_region"} {
+	for _, name := range []string{"read_pdf_half", "render_pdf_region"} {
 		if !json.Valid(options.Registry[name].Parameters) {
 			t.Fatal("invalid tool schema")
 		}
@@ -241,7 +241,7 @@ func TestPDFPageRangeAndContinuationPersist(t *testing.T) {
 		t.Fatal("backend truncation cannot be resumed")
 	}
 	for _, part := range []string{"left", "right", "top", "bottom"} {
-		status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamReading, ToolName: "read_pdf_page", Arguments: json.RawMessage(fmt.Sprintf(`{"page":3,"part":%q}`, part))})
+		status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamReading, ToolName: "read_pdf_half", Arguments: json.RawMessage(fmt.Sprintf(`{"page":3,"part":%q}`, part))})
 		if !strings.Contains(status, pdfPartLabel(part)) {
 			t.Fatal(status)
 		}

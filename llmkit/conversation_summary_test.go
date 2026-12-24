@@ -188,7 +188,7 @@ func TestBudgetSummaryOutputGrowthRequestsShorterNotes(t *testing.T) {
 		if summaryTestRequest(request) {
 			calls++
 			if calls == 1 {
-				return strings.Repeat("wide ", 400), nil
+				return strings.Repeat("wide ", 800), nil
 			}
 			if calls == 2 && request.MaxTokens >= 512 {
 				t.Fatal("summary retry did not reduce its output limit")
@@ -200,7 +200,7 @@ func TestBudgetSummaryOutputGrowthRequestsShorterNotes(t *testing.T) {
 	conv := client.NewBudgetConversation()
 	conv.SetContextBudget(3500, 6)
 	conv.SetMaxTokens(400)
-	conv.commitTurn(summaryTestTurn(strings.Repeat("a", 6000), "previous"))
+	conv.commitTurn(summaryTestTurn(strings.Repeat("a", 12000), "previous"))
 	for i := 0; i < 6; i++ {
 		conv.commitTurn(summaryTestTurn("recent", "recent answer"))
 	}

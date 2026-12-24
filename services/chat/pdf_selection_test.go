@@ -92,12 +92,12 @@ func TestSidebarSelectionPositionsSurviveSave(t *testing.T) {
 func TestSidebarSelectionToolUsesPageAndPart(t *testing.T) {
 	sidebar := pdfStreamOptions(selectionQuestion(), "")
 	for _, options := range []llmkit.ToolStreamOptions{sidebar, pdfStreamOptions(PDFQuestion{Tools: true}, "")} {
-		schema := string(options.Registry["read_pdf_page"].Parameters)
-		if strings.Contains(schema, `"selection"`) || !strings.Contains(schema, `"required":["page"]`) {
+		schema := string(options.Registry["read_pdf_half"].Parameters)
+		if strings.Contains(schema, `"selection"`) || !strings.Contains(schema, `"required":["page","part"]`) {
 			t.Fatal("unexpected page tool schema", schema)
 		}
 	}
-	status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamReading, ToolName: "read_pdf_page", Arguments: json.RawMessage(`{"page":5,"part":"left"}`)})
+	status := pdfToolStatus(llmkit.ToolStreamProgress{Phase: llmkit.ToolStreamReading, ToolName: "read_pdf_half", Arguments: json.RawMessage(`{"page":5,"part":"left"}`)})
 	if !strings.Contains(status, "第 5 页") {
 		t.Fatal(status)
 	}
@@ -119,7 +119,7 @@ func TestSidebarSelectionModelRequestAndHistory(t *testing.T) {
 			if last.Role != "user" || last.Content != pdfSelectionMessage(request) || strings.Contains(last.Content, "HALF PAGE CONTENT") {
 				t.Error("first model request did not contain the selection-only user message")
 			}
-			response.ToolCalls = []openai.ToolCall{{ID: "read", Type: "function", Function: openai.FunctionCall{Name: "read_pdf_page", Arguments: `{"page":5,"part":"left"}`}}}
+			response.ToolCalls = []openai.ToolCall{{ID: "read", Type: "function", Function: openai.FunctionCall{Name: "read_pdf_half", Arguments: `{"page":5,"part":"left"}`}}}
 		} else {
 			if last.Role != "tool" || !strings.Contains(last.Content, "HALF PAGE CONTENT") {
 				t.Error("on-demand tool result missing")
@@ -139,7 +139,7 @@ func TestSidebarSelectionModelRequestAndHistory(t *testing.T) {
 	conv.SetContextBudget(16000, 4)
 	conv.AddText(pdfSelectionMessage(request))
 	options := pdfStreamOptions(request, "")
-	read := options.Registry["read_pdf_page"]
+	read := options.Registry["read_pdf_half"]
 	read.Run = func(_ context.Context, args json.RawMessage) (llmkit.ToolResult, error) {
 		var input struct {
 			Page int
@@ -150,7 +150,7 @@ func TestSidebarSelectionModelRequestAndHistory(t *testing.T) {
 		}
 		return llmkit.ToolResult{Text: "HALF PAGE CONTENT"}, nil
 	}
-	options.Registry["read_pdf_page"] = read
+	options.Registry["read_pdf_half"] = read
 	if err := conv.SendToolStream(context.Background(), options, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

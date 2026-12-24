@@ -74,32 +74,22 @@ func renderSummarySections(sections []summarySection) string {
 
 // splitSummarySection keeps the message role, turn number and tool identity
 // with every fragment of an unusually large text or tool result.
-func splitSummarySection(section summarySection, limit int) ([]string, error) {
+func (t *BudgetConversation) splitSummarySection(section summarySection, limit int) ([]string, error) {
 	var fragments []string
-	available := limit - estimateText(section.header+"\n\n") - 1
+	available := limit - t.counter()(section.header+"\n\n") - 1
 	if available <= 0 {
 		return nil, fmt.Errorf("summary context is too small for the message metadata")
 	}
-	text := section.text
+	text := []rune(section.text)
 	for len(text) > 0 {
-		end := 0
-		units := 0
-		for i, char := range text {
-			cost := 1
-			if char >= 128 {
-				cost = 3
-			}
-			if units+cost > available*2 {
-				end = i
-				break
-			}
-			units += cost
-			end = len(text)
+		end := min(len(text), available*4)
+		for end > 0 && t.counter()(section.header+string(text[:end])+"\n\n") > limit {
+			end /= 2
 		}
 		if end == 0 {
 			return nil, fmt.Errorf("summary context is too small for the message text")
 		}
-		fragments = append(fragments, section.header+text[:end]+"\n\n")
+		fragments = append(fragments, section.header+string(text[:end])+"\n\n")
 		text = text[end:]
 	}
 	if len(fragments) == 0 {
@@ -108,16 +98,16 @@ func splitSummarySection(section summarySection, limit int) ([]string, error) {
 	return fragments, nil
 }
 
-func summaryRequestCost() int {
-	return estimateMessage(openai.ChatCompletionMessage{Content: summaryInstruction}) +
-		estimateMessage(openai.ChatCompletionMessage{Content: summaryUserPrefix + summarySourcePrefix}) + 8
+func (t *BudgetConversation) summaryRequestCost() int {
+	return t.counter().estimateMessage(openai.ChatCompletionMessage{Content: summaryInstruction}) +
+		t.counter().estimateMessage(openai.ChatCompletionMessage{Content: summaryUserPrefix + summarySourcePrefix}) + 8
 }
 
 // summarizeHistory uses bounded requests with rolling notes. A turn is kept
 // together whenever possible; oversized turns use labeled text fragments.
 // Neither the original history nor the draft is modified by an internal request.
 func (t *BudgetConversation) summarizeHistory(ctx context.Context, old string, start, end, maxOutput int) (string, error) {
-	capacity := t.budget - summaryRequestCost()
+	capacity := t.budget - safetyMargin(t.budget) - t.summaryRequestCost()
 	output := min(maxOutput, capacity/4)
 	// Leave room for a previous summary, the input batch, and the next summary.
 	sourceLimit := capacity - 2*output - 2
@@ -143,7 +133,7 @@ func (t *BudgetConversation) summarizeHistory(ctx context.Context, old string, s
 		return nil
 	}
 	appendBlock := func(block string) error {
-		size := estimateText(block)
+		size := t.counter()(block)
 		if batchTokens+size > sourceLimit {
 			if err := flush(); err != nil {
 				return err
@@ -155,11 +145,11 @@ func (t *BudgetConversation) summarizeHistory(ctx context.Context, old string, s
 	}
 	appendSections := func(sections []summarySection) error {
 		whole := renderSummarySections(sections)
-		if estimateText(whole) <= sourceLimit {
+		if t.counter()(whole) <= sourceLimit {
 			return appendBlock(whole)
 		}
 		for _, section := range sections {
-			fragments, err := splitSummarySection(section, sourceLimit)
+			fragments, err := t.splitSummarySection(section, sourceLimit)
 			if err != nil {
 				return err
 			}
@@ -171,7 +161,7 @@ func (t *BudgetConversation) summarizeHistory(ctx context.Context, old string, s
 		}
 		return nil
 	}
-	if estimateText(previous) > output {
+	if t.counter()(previous) > output {
 		previous = ""
 		if err := appendSections([]summarySection{{"Saved notes\n", old}}); err != nil {
 			return "", err
@@ -221,7 +211,7 @@ func (t *BudgetConversation) requestSummary(ctx context.Context, old, source str
 			return "", err
 		}
 		summary := strings.TrimSpace(response.Choices[0].Message.Content)
-		size := estimateText(summary)
+		size := t.counter()(summary)
 		if size <= limit {
 			return summary, nil
 		}

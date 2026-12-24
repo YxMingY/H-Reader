@@ -29,11 +29,11 @@ func requestObserver(ctx context.Context) RequestObserver {
 func estimateRequestInput(req openai.ChatCompletionRequest) int {
 	size := 8
 	for _, message := range req.Messages {
-		size += estimateToolMessage(message)
+		size += modelCounter(req.Model).estimateToolMessage(message)
 	}
 	for _, tool := range req.Tools {
 		encoded, _ := json.Marshal(tool)
-		size += estimateText(string(encoded))
+		size += modelCounter(req.Model)(string(encoded))
 	}
 	return size
 }

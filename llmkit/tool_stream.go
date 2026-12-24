@@ -38,6 +38,14 @@ func (g *toolRepeatGuard) repeated(name string, args json.RawMessage) bool {
 }
 
 type toolBudgetKey struct{}
+type toolCounterKey struct{}
+
+func toolCounter(ctx context.Context) tokenCounter {
+	if count, ok := ctx.Value(toolCounterKey{}).(tokenCounter); ok {
+		return count
+	}
+	return estimateText
+}
 
 // ToolTextFits lets structured tools shorten their output before assigning citations.
 func ToolTextFits(ctx context.Context, text string, image bool) bool {
@@ -45,7 +53,7 @@ func ToolTextFits(ctx context.Context, text string, image bool) bool {
 	if image {
 		limit -= 1600
 	}
-	return !ok || estimateText(text) <= limit
+	return !ok || toolCounter(ctx)(text) <= limit
 }
 
 type ToolStreamPhase string
@@ -93,22 +101,24 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	request := conv.currentRequestOptions()
 	history := conv.historyWithSystem()
 	evidence := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: options.Evidence}
+	ctx = context.WithValue(ctx, toolCounterKey{}, conv.counter())
 	reserve := request.MaxTokens
 	if limit <= 0 {
 		limit = 262_144 + reserve
 	}
-	used := reserve + estimateMessage(original) + estimateMessage(evidence)
+	limit -= safetyMargin(limit - reserve)
+	used := reserve + 8 + conv.counter().estimateMessage(original) + conv.counter().estimateMessage(evidence)
 	for _, definition := range definitions {
 		encoded, _ := json.Marshal(definition)
-		used += estimateText(string(encoded))
+		used += conv.counter()(string(encoded))
 	}
 	for _, message := range history {
-		used += estimateToolMessage(message)
+		used += conv.counter().estimateToolMessage(message)
 	}
 	// Reserve both closing instructions before reading, so a full context can
 	// still ask the model to finish and correct one invalid closing response.
 	if len(definitions) > 0 {
-		used += toolClosingCost()
+		used += conv.counter().toolClosingCost()
 	}
 	if used > limit {
 		return fmt.Errorf("PDF question exceeds the model context budget")
@@ -176,7 +186,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 				progress(ToolStreamProgress{Phase: ToolStreamRetrying, DiscardText: true})
 			}
 			instruction := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction}
-			if used+estimateMessage(instruction) <= limit {
+			if used+conv.counter().estimateMessage(instruction) <= limit {
 				history = append(history, instruction)
 			}
 			continue
@@ -212,7 +222,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 		}
 		history = append(history, reply)
 		serialized, _ := json.Marshal(reply)
-		used += estimateText(string(serialized))
+		used += conv.counter()(string(serialized))
 		var images []openai.ChatCompletionMessage
 		for index, call := range reply.ToolCalls {
 			if err := ctx.Err(); err != nil {
@@ -250,19 +260,19 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 				builder.AddText("Image for tool call " + call.ID)
 				builder.AddImageBase64(result.Image)
 				image := builder.Build()
-				imageCost := max(1024, estimateMessage(image))
+				imageCost := max(1024, conv.counter().estimateMessage(image))
 				if imageCost < allowance {
 					images = append(images, image)
 					used += imageCost
 					allowance -= imageCost
 				}
 			}
-			if estimateText(result.Text) > allowance {
+			if conv.counter()(result.Text) > allowance {
 				runes := []rune(result.Text)
 				result.Text = string(runes[:min(len(runes), allowance)]) + " [truncated]"
 			}
 			history = append(history, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleTool, ToolCallID: call.ID, Content: result.Text})
-			used += estimateText(result.Text) + 16
+			used += conv.counter()(result.Text) + 16
 		}
 		if used > limit {
 			return fmt.Errorf("tool calls exceeded the model context budget")

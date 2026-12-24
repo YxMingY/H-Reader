@@ -27,22 +27,22 @@ func (t *BudgetConversation) systemPromptSize(summary string) int {
 	conv := *t.Conversation
 	conv.setSystemSummary(summaryBackground(summary))
 	if system := conv.systemMessage(); system != nil {
-		return estimateMessage(*system)
+		return t.counter().estimateMessage(*system)
 	}
 	return 0
 }
 
 // EstimatedToolInputTokens includes the evidence and tool definitions.
 func (t *BudgetConversation) EstimatedToolInputTokens(options ToolStreamOptions) (int, error) {
-	return toolInputOverhead(t.withHistoryTool(options), false)
+	return t.counter().toolInputOverhead(t.withHistoryTool(options), false)
 }
 
 // estimateMessage uses a conservative text heuristic and a fixed image allowance.
 // Provider-side counts depend on the model and image dimensions.
-func estimateMessage(message openai.ChatCompletionMessage) int {
-	size := 8 + estimateText(message.Content)
+func (count tokenCounter) estimateMessage(message openai.ChatCompletionMessage) int {
+	size := 8 + count(message.Content)
 	for _, part := range message.MultiContent {
-		size += estimateText(part.Text)
+		size += count(part.Text)
 		if part.ImageURL != nil {
 			size += 1536
 		}
@@ -50,24 +50,15 @@ func estimateMessage(message openai.ChatCompletionMessage) int {
 	return size
 }
 
-func estimateText(text string) int {
-	size := 0
-	for _, char := range text {
-		if char < 128 {
-			size++
-		} else {
-			size += 3
-		}
-	}
-	return (size + 1) / 2
-}
-
 // ContextPreview reports estimated request contents without unused reservations.
 // Compaction eligibility still includes the same reservations as sending.
 type ContextPreview struct {
-	InputTokens   int  `json:"inputTokens"`
-	WillCompact   bool `json:"willCompact"`
-	InputTooLarge bool `json:"inputTooLarge"`
+	Breakdown     InputBreakdown `json:"breakdown"`
+	SafetyTokens  int            `json:"safetyTokens"`
+	ToolReserve   int            `json:"toolReserve"`
+	InputTokens   int            `json:"inputTokens"`
+	WillCompact   bool           `json:"willCompact"`
+	InputTooLarge bool           `json:"inputTooLarge"`
 }
 
 type contextPlan struct {
@@ -82,7 +73,7 @@ func (t *BudgetConversation) PreviewInput(options *ToolStreamOptions) (ContextPr
 	extra, reservation := 0, 0
 	if options != nil {
 		var err error
-		extra, reservation, err = toolInputCosts(t.withHistoryTool(*options))
+		extra, reservation, err = t.counter().toolInputCosts(t.withHistoryTool(*options))
 		if err != nil {
 			return ContextPreview{}, err
 		}
@@ -90,6 +81,9 @@ func (t *BudgetConversation) PreviewInput(options *ToolStreamOptions) (ContextPr
 	plan, err := t.planContext(extra + reservation)
 	plan.InputTokens = max(0, plan.InputTokens-reservation)
 	plan.InputTooLarge = err != nil
+	plan.ToolReserve = reservation
+	plan.SafetyTokens = safetyMargin(t.budget - t.currentRequestOptions().MaxTokens)
+	plan.Breakdown = t.breakdown(options, extra)
 	return plan.ContextPreview, nil
 }
 
@@ -98,11 +92,12 @@ func (t *BudgetConversation) inputLimit() int {
 	if options == nil {
 		options = DefaultOptions()
 	}
-	return t.budget - options.MaxTokens
+	limit := t.budget - options.MaxTokens
+	return limit - safetyMargin(limit)
 }
 
 func (t *BudgetConversation) summaryOverhead() int {
-	return t.systemPromptSize("x") - t.systemPromptSize("") - estimateText("x")
+	return t.systemPromptSize("x") - t.systemPromptSize("") - t.counter()("x")
 }
 
 func desiredSummaryTokens(sourceTokens int) int {
@@ -113,7 +108,7 @@ func (t *BudgetConversation) planContext(extra int) (contextPlan, error) {
 	if t.CurrentMsg == nil || len(t.CurrentMsg.parts) == 0 {
 		return contextPlan{}, fmt.Errorf("current message is empty")
 	}
-	fixed := estimateMessage(t.CurrentMsg.Build()) + 8 + extra + t.systemPromptSize("")
+	fixed := t.counter().estimateMessage(t.CurrentMsg.Build()) + 8 + extra + t.systemPromptSize("")
 	return t.planCompaction(fixed, false)
 }
 
@@ -133,7 +128,7 @@ func (t *BudgetConversation) planCompaction(fixed int, manual bool) (contextPlan
 	// Reserve space for the new summary as we choose the oldest complete turns.
 	// Protected turns are only removed when there is insufficient actual space.
 	target := limit * 3 / 4
-	source := estimateText(t.summary)
+	source := t.counter()(t.summary)
 	olderEnd := max(end, len(t.turns)-t.protected)
 	for end < olderEnd && (manual || bare+overhead+desiredSummaryTokens(source) > target) {
 		cost := t.estimateHistory(end, end+1)
@@ -208,7 +203,7 @@ func (t *BudgetConversation) CompactHistory(ctx context.Context) (bool, error) {
 	}
 	fixed := t.systemPromptSize("") + 8
 	if t.CurrentMsg != nil && len(t.CurrentMsg.parts) > 0 {
-		fixed += estimateMessage(t.CurrentMsg.Build())
+		fixed += t.counter().estimateMessage(t.CurrentMsg.Build())
 	}
 	plan, err := t.planCompaction(fixed, true)
 	if err != nil || !plan.WillCompact {

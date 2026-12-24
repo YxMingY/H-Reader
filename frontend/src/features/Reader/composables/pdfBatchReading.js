@@ -17,6 +17,10 @@ export function batchPages({ pages, startPage, endPage }, count) {
 
 export async function readPdfBatch(doc, args, pageReading, check) {
   const pages = batchPages(args, doc.numPages);
+  const offset = args.offset === undefined ? 0 : args.offset;
+  if (!Number.isSafeInteger(offset) || offset < 0 || (args.offset !== undefined && pages.length !== 1)) {
+    throw new Error('续读偏移量必须为非负整数且仅支持单页');
+  }
   const sources = [];
   let remaining = 30000;
   for (let i = 0; i < pages.length && remaining; i += 3) {
@@ -24,7 +28,7 @@ export async function readPdfBatch(doc, args, pageReading, check) {
     const group = await Promise.all(pages.slice(i, i + 3).map(page => pageReading(doc, page)));
     check();
     for (const { reading, toPDF } of group) {
-      const source = readPagePart(reading, 'full', 0, Math.min(PAGE_READ_LIMIT, remaining));
+      const source = readPagePart(reading, 'full', offset, Math.min(PAGE_READ_LIMIT, remaining));
       sources.push({ ...source, rects: source.rects.map(toPDF) });
       remaining -= [...source.text].length;
       if (!remaining) break;

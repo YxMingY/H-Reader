@@ -16,6 +16,27 @@ export class ContextPreview {
      * @param {Partial<ContextPreview>} [$$source = {}] - The source object to create the ContextPreview.
      */
     constructor($$source = {}) {
+        if (!("breakdown" in $$source)) {
+            /**
+             * @member
+             * @type {InputBreakdown}
+             */
+            this["breakdown"] = (new InputBreakdown());
+        }
+        if (!("safetyTokens" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["safetyTokens"] = 0;
+        }
+        if (!("toolReserve" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["toolReserve"] = 0;
+        }
         if (!("inputTokens" in $$source)) {
             /**
              * @member
@@ -47,7 +68,98 @@ export class ContextPreview {
      * @returns {ContextPreview}
      */
     static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("breakdown" in $$parsedSource) {
+            $$parsedSource["breakdown"] = $$createField0_0($$parsedSource["breakdown"]);
+        }
         return new ContextPreview(/** @type {Partial<ContextPreview>} */($$parsedSource));
     }
 }
+
+export class InputBreakdown {
+    /**
+     * Creates a new InputBreakdown instance.
+     * @param {Partial<InputBreakdown>} [$$source = {}] - The source object to create the InputBreakdown.
+     */
+    constructor($$source = {}) {
+        if (!("system" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["system"] = 0;
+        }
+        if (!("document" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["document"] = 0;
+        }
+        if (!("tools" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tools"] = 0;
+        }
+        if (!("history" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["history"] = 0;
+        }
+        if (!("summary" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["summary"] = 0;
+        }
+        if (!("evidence" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["evidence"] = 0;
+        }
+        if (!("images" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["images"] = 0;
+        }
+        if (!("draft" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["draft"] = 0;
+        }
+        if (!("framing" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["framing"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InputBreakdown instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InputBreakdown}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new InputBreakdown(/** @type {Partial<InputBreakdown>} */($$parsedSource));
+    }
+}
+
+// Private type creation functions
+const $$createType0 = InputBreakdown.createFrom;

@@ -108,7 +108,7 @@ func TestSessionPreviewUsesSavedHistoryAndCurrentPDFWithoutWriting(t *testing.T)
 	}
 	var turns []map[string]any
 	for i := 0; i < 8; i++ {
-		turns = append(turns, map[string]any{"user": map[string]string{"role": "user", "content": strings.Repeat("q", 2000)}, "assistant": map[string]string{"role": "assistant", "content": strings.Repeat("a", 2000)}})
+		turns = append(turns, map[string]any{"user": map[string]string{"role": "user", "content": strings.Repeat("q", 4000)}, "assistant": map[string]string{"role": "assistant", "content": strings.Repeat("a", 4000)}})
 	}
 	state, _ := json.Marshal(map[string]any{"turns": turns})
 	stored.LLMStateJSON = string(state)
@@ -171,7 +171,7 @@ func TestEmptySessionPreviewDoesNotInventImageQuestion(t *testing.T) {
 			}
 			previous = got
 		}
-		if got := preview("请解释图片", 0); got != empty+8 {
+		if got := preview("请解释图片", 0); got != empty+5 {
 			t.Fatalf("empty preview must omit the five-character image question: %d vs %d", got, empty)
 		}
 		if preview("", 1) != preview("请解释图片", 1) {
