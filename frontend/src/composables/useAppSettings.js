@@ -1,4 +1,25 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { preferences } from '../preferences.js';
+
+export const defaultAnswerSize = 13;
+export const minAnswerSize = 12;
+export const maxAnswerSize = 24;
+
+function answerSize(key) {
+  return computed({
+    get() {
+      const size = Number(preferences.getItem(key));
+      return Number.isInteger(size) && size >= minAnswerSize && size <= maxAnswerSize
+        ? size : defaultAnswerSize;
+    },
+    set(size) {
+      preferences.setItem(key, String(size));
+    },
+  });
+}
+
+export const sidebarAnswerSize = answerSize('hreader.sidebarAnswerSize');
+export const inlineAnswerSize = answerSize('hreader.inlineAnswerSize');
 
 export function useAppSettings({ chatService }) {
   const apiSettings = ref({ profiles: [], selections: { sidebar: { profileId: '', model: '' }, inline: { profileId: '', model: '' } } });

@@ -1,4 +1,5 @@
 <script setup>
+import { inlineAnswerSize } from '../../../composables/useAppSettings.js';
 import PanelHandles from './PanelHandles.vue';
 import { useFloatingPanel } from '../composables/useFloatingPanel.js';
 import { confirmDelete, confirmEdit } from '../../../composables/useToast.js';
@@ -229,7 +230,8 @@ function handleKeydown(event) {
               <div v-if="displayedStatus?.index === index" class="inline-answer-status" role="status">
                 {{ displayedStatus.text }}
               </div>
-              <div v-if="message.content" class="inline-markdown" @click="copyCodeBlock" v-html="message.html"></div>
+              <div v-if="message.content" class="inline-markdown"
+                :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" v-html="message.html"></div>
               <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
                 :document-id="documentId" @locate="emit('locate', $event)" />
             </template>

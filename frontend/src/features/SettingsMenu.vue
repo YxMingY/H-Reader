@@ -25,6 +25,16 @@
               {{ theme.label }}
             </label>
           </div>
+          <h4>AI 回答字号</h4>
+          <div v-for="option in answerSizes" :key="option.id" class="answer-size">
+            <label :for="option.id">{{ option.label }}</label>
+            <input :id="option.id" v-model.number="option.size.value" type="range"
+              :min="minAnswerSize" :max="maxAnswerSize" step="1" />
+            <output :for="option.id">{{ option.size.value }} px</output>
+            <button type="button" class="settings-button secondary"
+              :aria-label="`恢复${option.label}回答默认字号`" :disabled="option.size.value === defaultAnswerSize"
+              @click="option.size.value = defaultAnswerSize">恢复默认</button>
+          </div>
           <h4>书架封面</h4>
           <button class="settings-button" type="button" @click="clearCovers">清理封面缓存 · {{ coverSize }}</button>
           <h4>远程书库</h4>
@@ -229,6 +239,10 @@
 </template>
 
 <script setup>
+import {
+  defaultAnswerSize, minAnswerSize, maxAnswerSize, sidebarAnswerSize, inlineAnswerSize,
+} from '../composables/useAppSettings.js';
+
 import { computed, reactive, ref, watch } from 'vue';
 import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
@@ -520,9 +534,28 @@ async function submitSelections() {
   if (!await canClose()) return;
   emit('save-selections', { sidebar: { ...choices.sidebar }, inline: { ...choices.inline } });
 }
+
+const answerSizes = [
+  { id: 'sidebar-answer-size', label: '右侧聊天栏', size: sidebarAnswerSize },
+  { id: 'inline-answer-size', label: '原地问', size: inlineAnswerSize },
+];
 </script>
 
 <style scoped>
+.answer-size {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) 3em auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-size input {
+  width: 100%;
+  margin: 0;
+}
+
 .fetched-models {
   min-width: 0;
   margin: 10px 0 0;

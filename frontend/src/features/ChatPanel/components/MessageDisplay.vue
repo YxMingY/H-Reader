@@ -31,6 +31,7 @@
           <div
             v-if="message.content"
             class="chat-message-content markdown-body"
+            :style="{ fontSize: sidebarAnswerSize + 'px' }"
             @click="copyCodeBlock"
             v-html="getRenderedHtml(index)"
           ></div>
@@ -112,6 +113,7 @@
 </template>
 
 <script setup>
+import { sidebarAnswerSize } from '../../../composables/useAppSettings.js';
 import PdfSelectionList from './PdfSelectionList.vue';
 /**
  * MessageDisplay - 消息展示组件
@@ -662,7 +664,7 @@ onBeforeUnmount(() => {
   padding: 0;
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: 0.92em;
   line-height: 1.6;
   white-space: pre;
   overflow-wrap: normal;

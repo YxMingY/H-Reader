@@ -49,8 +49,17 @@ export function useScaleAdjust(
         });
     };
 
-    const ZoomIn = () => resizePages(pageWidth.value * ZOOM_STEP);
-    const ZoomOut = () => resizePages(pageWidth.value / ZOOM_STEP);
+    const zoomAtCenter = (width) => {
+        const container = readerContainer.value;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        resizePages(width, {
+            x: rect.left + container.clientLeft + container.clientWidth / 2,
+            y: rect.top + container.clientTop + container.clientHeight / 2,
+        });
+    };
+    const ZoomIn = () => zoomAtCenter(pageWidth.value * ZOOM_STEP);
+    const ZoomOut = () => zoomAtCenter(pageWidth.value / ZOOM_STEP);
 
     /**
      * 根据窗口大小自适应画布宽度

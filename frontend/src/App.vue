@@ -471,8 +471,8 @@ const handleKeyDown = (event) => {
     void readerRef.value?.openPdfFind();
     return;
   }
-  // 检查是否是 Ctrl+Q（Mac 上是 Cmd+Q）
-  if ((event.ctrlKey || event.metaKey) && event.key === 'q') {
+  // macOS 上将 Command+Q 留给应用退出。
+  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'q') {
     // 只有在阅读器视图时才生效
     if (view.value === 'reader') {
       event.preventDefault();
