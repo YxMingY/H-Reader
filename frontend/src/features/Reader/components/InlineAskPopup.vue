@@ -19,7 +19,7 @@ const props = defineProps({
   documentId: String,
   pageCanvas: { type: Object, default: null },
 });
-const emit = defineEmits(['locate', 'rollback', 'close', 'send', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
+const emit = defineEmits(['locate', 'rollback', 'close', 'send', 'continue-answer', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
 const { renderMarkdown } = useTools();
 const underlineLabel = computed(() => props.conversation.anchor.underlineHidden ? '显示下划线' : '隐藏下划线');
 
@@ -234,6 +234,15 @@ function handleKeydown(event) {
                 :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" v-html="message.html"></div>
               <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
                 :document-id="documentId" @locate="emit('locate', $event)" />
+              <div v-if="message.answerStatus" class="inline-answer-status inline-answer-completion">
+                <span>{{ message.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}</span>
+                <button
+                  v-if="index === conversation.messages.length - 1 && !conversation.pending"
+                  type="button"
+                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                  @click="emit('continue-answer')"
+                >继续回答</button>
+              </div>
             </template>
             <template v-else>
               <div v-if="message.attachments?.length" class="inline-attachments">
@@ -398,6 +407,14 @@ header,
   margin-bottom: 4px;
   color: #536278;
   font-size: 13px;
+}
+
+.inline-answer-completion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 form {

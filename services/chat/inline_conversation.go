@@ -279,6 +279,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 
 	var answer string
 	var sources []PDFSource
+	var answerStatus llmkit.StreamAnswerStatus
 	if emit == nil {
 		ctx, cancel := context.WithTimeout(ctx, chatTimeout)
 		defer cancel()
@@ -289,6 +290,9 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	} else {
 		ctx, cancel := llmkit.WithStreamTimeouts(ctx, streamFirstTimeout, streamIdleTimeout, streamTotalTimeout)
 		defer cancel()
+		ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
+			answerStatus = status
+		})
 		var reply strings.Builder
 		callback := func(chunk string) error {
 			if chunk != "" {
@@ -328,7 +332,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	now := time.Now().Format(time.RFC3339)
 	stored.Messages = append(stored.Messages,
 		ChatMessageRecord{Role: "user", Content: question, Attachments: images, CreatedAt: now},
-		ChatMessageRecord{Role: "assistant", Content: answer, PDFSources: sources, CreatedAt: now},
+		ChatMessageRecord{Role: "assistant", Content: answer, PDFSources: sources, CreatedAt: now, AnswerStatus: string(answerStatus)},
 	)
 	if err := beginChatStreamSave(ctx); err != nil {
 		return InlineConversation{}, err

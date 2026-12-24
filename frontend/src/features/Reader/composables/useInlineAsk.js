@@ -218,7 +218,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     if (delayedRefresh.has(view.id)) void retryDeferredSync().catch(() => {});
   }
 
-  async function start(attempt, attachments, question, readingMode) {
+  async function start(attempt, attachments, question, readingMode, reuseContext) {
     const { view, requestID, disposers } = attempt;
     if (!view.id) {
       const created = await ChatService.CreateInlineConversation(view.path, view.anchor);
@@ -247,8 +247,10 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       })),
       Events.On(`inline_chat_done:${requestID}`, onCurrent(updated => {
         view.messages = updated.messages;
-        view.question = '';
-        view.attachments = [];
+        if (!reuseContext) {
+          view.question = '';
+          view.attachments = [];
+        }
         finish(attempt);
       })),
       Events.On(`inline_chat_error:${requestID}`, onCurrent(error => {
@@ -256,11 +258,11 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
         finish(attempt);
       })),
     );
-    const evidence = getPdfEvidence();
-    const imageRegions = pdfScreenshotRegions(attachments, evidence.documentId());
     let pdf = null;
     const tools = readingMode !== 'disabled';
-    if (tools || view.anchor.selection || imageRegions.length) {
+    const evidence = reuseContext ? null : getPdfEvidence();
+    const imageRegions = evidence ? pdfScreenshotRegions(attachments, evidence.documentId()) : [];
+    if (evidence && (tools || view.anchor.selection || imageRegions.length)) {
       const context = evidence.inlinePdfContext(view.anchor, view.path);
       const controller = new AbortController();
       const stopListening = listenForPdfTools({
@@ -305,16 +307,19 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     }
   }
 
-  async function send(view) {
+  async function send(view, reuseContext = false) {
     if (view.loading || view.sending || view.processingPaste || !view.loaded || deletedIds.has(view.id)) return;
-    const attachments = [...view.attachments];
-    const question = view.question.trim() || defaultInlineQuestion;
+    if (reuseContext && !view.messages.at(-1)?.answerStatus) return;
+    const attachments = reuseContext ? [] : [...view.attachments];
+    const question = reuseContext
+      ? '请从上一条回答中断的位置继续，沿用已有的 PDF 资料和引用编号。'
+      : view.question.trim() || defaultInlineQuestion;
     view.sending = true;
     view.error = '';
     view.pasteFeedback = '';
     const attempt = { view, requestID: newStreamRequestID(), disposers: [] };
     requests.set(view.key, attempt);
-    attempt.started = start(attempt, attachments, question, pdfReadingMode.value);
+    attempt.started = start(attempt, attachments, question, pdfReadingMode.value, reuseContext);
     try {
       if (!await attempt.started && !view.stopping) finish(attempt);
     } catch (error) {

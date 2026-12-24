@@ -76,9 +76,23 @@ test('stopping inline answers preserves the composer and ignores callbacks after
     assert.equal(view.error, '');
     assert.deepEqual(sent[1], ['/test.pdf', 'thread', 'Original question', [image.compressedDataUrl],
       'request-2', { documentId: 'pdf', anchors: [selection], imageRegions: [], maxCalls: 100, tools: true, vision: false, proactive: false }]);
-    handlers.get('inline_chat_done:request-2')({ data: { messages: [{ content: 'new reply' }] } });
+    const partial = { role: 'assistant', content: 'new reply', answerStatus: 'length' };
+    handlers.get('inline_chat_done:request-2')({ data: { messages: [partial] } });
     assert.equal(view.messages[0].content, 'new reply');
     assert.equal(notices, 1);
     assert.equal(view.question, '');
+
+    view.question = 'Unsent draft';
+    view.attachments = [image];
+    await inline.send(view, true);
+    assert.deepEqual(sent[2], ['/test.pdf', 'thread', '请从上一条回答中断的位置继续，沿用已有的 PDF 资料和引用编号。', [],
+      'request-3', null]);
+    assert.equal(controllers.length, 2);
+    handlers.get('inline_chat_done:request-3')({ data: { messages: [partial, { role: 'assistant', content: 'continued' }] } });
+    assert.equal(view.messages.at(-1).content, 'continued');
+    assert.equal(view.question, 'Unsent draft');
+    assert.deepEqual(view.attachments, [image]);
+    await inline.send(view, true);
+    assert.equal(sent.length, 3);
   } finally { app.unmount(); }
 });

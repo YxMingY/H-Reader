@@ -926,6 +926,7 @@ defineExpose({
       @close="closeInlineAsk"
       @rollback="rollbackInline(inlineAsk, $event)"
       @send="sendInlineQuestion(inlineAsk)"
+      @continue-answer="sendInlineQuestion(inlineAsk, true)"
       @stop="stopInlineQuestion(inlineAsk)"
       @retry="loadInlineConversation(inlineAsk)"
       @update:question="inlineAsk.question = $event"

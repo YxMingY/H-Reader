@@ -127,9 +127,13 @@ func TestInlineStreamSendsAndPersistsImages(t *testing.T) {
 		}
 		requests <- request
 		w.Header().Set("Content-Type", "text/event-stream")
+		if request.Messages[len(request.Messages)-1].Content == "请继续回答" {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Continued answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Formula $x\"}}]}\n\n")
 		w.(http.Flusher).Flush()
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"^2$.\"}}]}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"^2$.\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer api.Close()
 
@@ -169,8 +173,20 @@ func TestInlineStreamSendsAndPersistsImages(t *testing.T) {
 	saved, err := (&ChatService{}).LoadInlineConversation(bookPath, thread.ID)
 	if err != nil || len(saved.Messages) != 2 || saved.Messages[0].Content != "请解释图片" ||
 		len(saved.Messages[0].Attachments) != 1 || saved.Messages[0].Attachments[0] != image ||
-		saved.Messages[1].Content != "Formula $x^2$." {
+		saved.Messages[1].Content != "Formula $x^2$." || saved.Messages[1].AnswerStatus != "length" {
 		t.Fatalf("unexpected saved transcript: %+v, %v", saved.Messages, err)
+	}
+	continued, err := service.sendInlineQuestionWithPDF(context.Background(), bookPath, thread.ID, "请继续回答", nil, func(streamChunk) {}, nil)
+	if err != nil || len(continued.Messages) != 4 || continued.Messages[1].AnswerStatus != "length" ||
+		continued.Messages[3].Content != "Continued answer" || continued.Messages[3].AnswerStatus != "" {
+		t.Fatalf("unexpected continued transcript: %+v, %v", continued.Messages, err)
+	}
+	request = <-requests
+	if n := len(request.Messages); n < 3 || request.Messages[n-2].Role != "assistant" || request.Messages[n-2].Content != "Formula $x^2$." || len(request.Tools) != 0 {
+		t.Fatalf("continuation did not reuse the previous answer without tools: %+v", request)
+	}
+	if _, err = service.RollbackInlineRound(bookPath, thread.ID, 4, continued.Messages[3].CreatedAt); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = service.RollbackInlineRound(bookPath, thread.ID, 2, saved.Messages[1].CreatedAt); err != nil {
 		t.Fatal(err)
