@@ -10,6 +10,11 @@ const committing = ref(false)
 const receipt = ref(null)
 const selections = ref({})
 const enableDefault = ref(false)
+function promptLabel(id) {
+  if (id === 'prompts:sidebar') return '右侧栏 AI';
+  if (id === 'prompts:inline') return '原地问 AI';
+  return '';
+}
 const unresolved = computed(() => (result.value?.ChoiceProfiles || []).some(id => !selections.value[id]))
 const complete = computed(() => receipt.value?.Local === 'confirmed' && receipt.value?.Peer === 'confirmed')
 const sideName = computed(() => state.value.peers?.[syncDevice.value]?.Name || '另一台设备')
@@ -302,32 +307,36 @@ function close() {
               <tr><th scope="row">聊天分支</th><td>{{ result.Local.Branches }}</td><td>{{ result.Remote.Branches }}</td></tr>
               <tr><th scope="row">跳过</th><td>{{ result.Local.Skipped }}</td><td>{{ result.Remote.Skipped }}</td></tr>
               <tr><th scope="row">缺少的附件</th><td>{{ bytes(result.Local.AttachmentBytes) }}</td><td>{{ bytes(result.Remote.AttachmentBytes) }}</td></tr>
-              <tr><th scope="row">API Key 冲突</th><td>{{ result.Local.KeyConflicts?.length || 0 }}</td><td>{{ result.Remote.KeyConflicts?.length || 0 }}</td></tr>
+              <tr><th scope="row">配置冲突</th><td>{{ result.Local.KeyConflicts?.length || 0 }}</td><td>{{ result.Remote.KeyConflicts?.length || 0 }}</td></tr>
             </tbody>
           </table>
           <fieldset v-for="profile in result.ChoiceProfiles || []" :key="profile">
-            <legend>为 {{ result.ChoiceDetails?.[profile]?.LocalName || result.ChoiceDetails?.[profile]?.RemoteName || profile }} 选择接口与 Key</legend>
+            <legend v-if="promptLabel(profile)">选择要保留的{{ promptLabel(profile) }}提示词</legend>
+            <legend v-else>为 {{ result.ChoiceDetails?.[profile]?.LocalName || result.ChoiceDetails?.[profile]?.RemoteName || profile }} 选择接口与 Key</legend>
             <label>
               <input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="local">
               {{ state.name || '本机' }}（本机）
+              <span v-if="promptLabel(profile)" class="prompt-choice">{{ result.ChoiceDetails?.[profile]?.LocalName }}</span>
               <small v-if="result.ChoiceDetails?.[profile]?.LocalEndpoint">{{ result.ChoiceDetails[profile].LocalEndpoint }}</small>
             </label>
             <label>
               <input v-model="selections[profile]" type="radio" :name="'key-' + profile" value="other">
               {{ sideName }}（另一台设备）
+              <span v-if="promptLabel(profile)" class="prompt-choice">{{ result.ChoiceDetails?.[profile]?.RemoteName }}</span>
               <small v-if="result.ChoiceDetails?.[profile]?.RemoteEndpoint">{{ result.ChoiceDetails[profile].RemoteEndpoint }}</small>
             </label>
           </fieldset>
           <label v-if="result.DefaultSyncAvailable">
             <input v-model="enableDefault" type="checkbox">
             以后默认与此设备同步
-            <small>适用于两台设备，双向同步包含供应商配置和 API Key。可在任一端关闭。</small>
+            <small>适用于两台设备，双向同步包含自定义提示词、供应商配置和 API Key。可在任一端关闭。</small>
           </label>
           <p v-if="!result.Confirmation">此连接支持只读预览。</p>
           <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">
-            <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} API Key 冲突`">
+            <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} 配置冲突`">
               <li v-for="conflict in direction.KeyConflicts" :key="conflict.ProfileID">
-                {{ side }}配置 {{ conflict.ProfileID }} 的 Key 冲突（本机 {{ side === '本机' ? conflict.LocalHint : conflict.OtherHint }}，对方 {{ side === '本机' ? conflict.OtherHint : conflict.LocalHint }}）
+                <template v-if="promptLabel(conflict.ProfileID)">{{ promptLabel(conflict.ProfileID) }} 提示词冲突</template>
+                <template v-else>{{ side }}配置 {{ conflict.ProfileID }} 的 Key 冲突（本机 {{ side === '本机' ? conflict.LocalHint : conflict.OtherHint }}，对方 {{ side === '本机' ? conflict.OtherHint : conflict.LocalHint }}）</template>
               </li>
             </ul>
           </template>
@@ -352,6 +361,7 @@ function close() {
 </template>
 
 <style scoped>
+.prompt-choice { display: block; margin: 6px 0 6px 22px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto; font: inherit; }
 .preview-backdrop { position: fixed; inset: 0; z-index: 100001; display: grid; place-items: center; background: #12233c66; }
 .preview-dialog { box-sizing: border-box; width: min(540px, 92vw); max-height: 85vh; overflow: auto; padding: 22px; border-radius: 14px; background: white; color: #293951; font-size: 14px; overflow-wrap: anywhere; }
 h3 { margin: 0 0 14px; }
@@ -368,7 +378,7 @@ tbody th { font-weight: 400; }
 footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 button { padding: 7px 12px; border: 1px solid #d5dfea; border-radius: 8px; background: #edf4ff; color: #225bbf; font: inherit; cursor: pointer; }
 [role="alert"] { color: #b43838; }
-fieldset { margin: 12px 0 0; border: 1px solid #d5dfea; border-radius: 8px; }
+fieldset { min-width: 0; margin: 12px 0 0; border: 1px solid #d5dfea; border-radius: 8px; }
 fieldset label { display: block; padding: 4px 0; }
 .receipt { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; }
 .receipt dd { margin: 0; }

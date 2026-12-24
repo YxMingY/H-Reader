@@ -51,20 +51,4 @@ export const preferences = {
     });
     return pending;
   },
-  // Commit an explicitly saved preference only after native persistence succeeds.
-  // A null value deletes the key. Callers receive errors and can retain drafts.
-  saveItem(key, value) {
-    const operation = pending.then(async () => {
-      if (!persist) throw new Error('偏好设置尚未初始化');
-      const snapshot = { ...desired };
-      if (value === null) delete snapshot[key];
-      else snapshot[key] = value;
-      await persist(snapshot);
-      desired = snapshot;
-      if (value === null) delete values.value[key];
-      else values.value[key] = value;
-    });
-    pending = operation.catch(() => {});
-    return operation;
-  },
 };

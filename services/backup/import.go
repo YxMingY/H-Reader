@@ -63,7 +63,7 @@ func Prepare(ctx context.Context, path string) (*Import, error) {
 }
 
 func (i *Import) plan(mode string, choices map[string]string) (exchange.Plan, error) {
-	opt := exchange.Options{Choices: map[string]exchange.Choice{}}
+	opt := exchange.Options{Backup: true, RestorePrompts: i.files[database.PromptFile] != nil, Choices: map[string]exchange.Choice{}}
 	for id, c := range choices {
 		opt.Choices[id] = exchange.Choice(c)
 	}

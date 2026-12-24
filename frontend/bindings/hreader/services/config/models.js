@@ -96,3 +96,45 @@ export class LibraryEntry {
         return new LibraryEntry(/** @type {Partial<LibraryEntry>} */($$parsedSource));
     }
 }
+
+export class PromptSettings {
+    /**
+     * Creates a new PromptSettings instance.
+     * @param {Partial<PromptSettings>} [$$source = {}] - The source object to create the PromptSettings.
+     */
+    constructor($$source = {}) {
+        if (!("version" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["version"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["sidebar"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["inline"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PromptSettings instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PromptSettings}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PromptSettings(/** @type {Partial<PromptSettings>} */($$parsedSource));
+    }
+}

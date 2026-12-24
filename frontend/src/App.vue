@@ -189,6 +189,7 @@ import { isMacPlatform } from './composables/keyboardPlatform.js';
 import Bookshelf from './features/Bookshelf/Bookshelf.vue';
 import Reader from './features/Reader/Reader.vue';
 import ChatPanel from './features/ChatPanel/ChatPanel.vue';
+import { reloadPrompts } from './prompts.js';
 import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
 import { SyncDisplayVersion } from '../bindings/hreader/networkservice.js';
@@ -376,6 +377,7 @@ async function beforeImport() {
 
 async function afterImport() {
   await initializePreferences(preferenceService);
+  await reloadPrompts();
   pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
   pdfToolLimit.value = savedPdfToolLimit();
   sidebarSendShortcut.value = preferences.getItem('hreader.sidebarSendShortcut') || 'enter';
@@ -394,6 +396,7 @@ async function refreshSynchronizedData(records) {
   if (!records || records.some(k => k.Entity === 'settings')) {
     work.push((async () => {
       await initializePreferences(preferenceService);
+      await reloadPrompts();
       pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
       if (!await loadApiSettings()) throw new Error('读取 API 配置失败');
     })());

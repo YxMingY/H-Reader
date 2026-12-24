@@ -263,12 +263,15 @@ func writePlan(tx *sql.Tx, device string, p Plan, assets map[string]int64, sessi
 func SettingsFiles(p Plan, local, other map[string][]byte, preferences bool) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	apiChanged, modeChanged := false, false
+	var promptChanges []Key
 	for _, k := range slices.Concat(p.Added, p.Updated, p.Deleted) {
 		if k.Entity != "settings" {
 			continue
 		}
 		if strings.HasPrefix(k.ID, "api:") {
 			apiChanged = true
+		} else if config.IsPromptID(k.ID) {
+			promptChanges = append(promptChanges, k)
 		} else {
 			modeChanged = true
 		}
@@ -304,6 +307,31 @@ func SettingsFiles(p Plan, local, other map[string][]byte, preferences bool) (ma
 		slices.SortFunc(api.Profiles, func(a, b config.APIProfile) int { return strings.Compare(a.ID, b.ID) })
 		files["data/providers.json"], _ = json.Marshal(api)
 	}
+	if len(promptChanges) > 0 {
+		prompts := config.PromptSettings{Version: 1}
+		if data := local[database.PromptFile]; len(data) > 0 {
+			if err := json.Unmarshal(data, &prompts); err != nil {
+				return nil, err
+			}
+		}
+		for _, k := range promptChanges {
+			var value string
+			if raw := p.Result.Records[k].Data; raw != "" {
+				if err := json.Unmarshal([]byte(raw), &value); err != nil {
+					return nil, err
+				}
+			}
+			if k.ID == config.SidebarPromptID {
+				prompts.Sidebar = value
+			} else {
+				prompts.Inline = value
+			}
+		}
+		if err := prompts.Validate(); err != nil {
+			return nil, err
+		}
+		files[database.PromptFile], _ = json.Marshal(prompts)
+	}
 	const path = "config/preferences.json"
 	if modeChanged || preferences {
 		prefs := map[string]string{}
@@ -321,7 +349,7 @@ func SettingsFiles(p Plan, local, other map[string][]byte, preferences bool) (ma
 				return nil, err
 			}
 			for key, value := range incoming {
-				if key != "hreader.pdfReadingMode" {
+				if key != "hreader.pdfReadingMode" && key != config.LegacySidebarPrompt && key != config.LegacyInlinePrompt {
 					prefs[key] = value
 				}
 			}

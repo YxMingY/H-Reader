@@ -835,6 +835,23 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "uncache":
 		svc.InvalidateAll()
 		return nil
+	case "legacy-prompts":
+		p := config.PromptSettings{Version: 1, Sidebar: req.Token, Inline: req.Signal}
+		data, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(os.Getenv("HREADER_SYNC_FIXTURE_ROOT"), database.PromptFile), data, 0600); err != nil {
+			return err
+		}
+		return database.TrackSettings("prompts", p.Entries(), nil)
+	case "save-prompt":
+		var text *string
+		if req.Token != "" {
+			text = &req.Token
+		}
+		_, err := (&config.PromptService{}).Save(req.ID, text)
+		return err
 	case "save-api", "move-api", "profile-api":
 		url := "https://example.test/v1"
 		if strings.HasPrefix(req.Signal, "http://127.0.0.1:") {

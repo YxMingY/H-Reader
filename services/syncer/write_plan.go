@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/exchange"
 	"hreader/services/network"
@@ -594,6 +595,10 @@ func stateVersions(state exchange.State) []database.Change {
 func sharedChoiceKeys(a, b exchange.State, selected map[string]exchange.Choice) []string {
 	var keys []string
 	for id := range selected {
+		if config.IsPromptID(id) {
+			keys = append(keys, id)
+			continue
+		}
 		key := exchange.Key{Entity: "settings", ID: keyRecord + id}
 		if a.Records[key].Data != "" && b.Records[key].Data != "" {
 			keys = append(keys, key.ID)
@@ -647,6 +652,14 @@ func describeChoices(local, peer exchange.State, aliases map[string]string, ids 
 	}
 	result := make(map[string]ChoiceDescription, len(ids))
 	for _, id := range ids {
+		if config.IsPromptID(id) {
+			k := exchange.Key{Entity: "settings", ID: id}
+			var detail ChoiceDescription
+			_ = json.Unmarshal([]byte(local.Records[k].Data), &detail.LocalName)
+			_ = json.Unmarshal([]byte(peer.Records[k].Data), &detail.RemoteName)
+			result[id] = detail
+			continue
+		}
 		own, _ := getProfile(local.Records, id)
 		remote, found := getProfile(peer.Records, id)
 		if !found && remoteIDs[id] != "" {

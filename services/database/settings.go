@@ -11,10 +11,22 @@ import (
 // Only fingerprints enter SQLite. Reconciliation on load also repairs the
 // gap if the application quit after publishing JSON but before SQLite commit.
 func TrackSettings(group string, entries map[string]any, publish func() error) error {
-	if group != "api" && group != "preferences" {
+	return trackSettings(group, func() (map[string]any, error) { return entries, nil }, publish)
+}
+
+func UpdatePrompts(load func() (map[string]any, error), publish func() error) error {
+	return trackSettings("prompts", load, publish)
+}
+
+func trackSettings(group string, load func() (map[string]any, error), publish func() error) error {
+	if group != "api" && group != "preferences" && group != "prompts" {
 		return errors.New("未知配置类别")
 	}
 	return runBusiness(func(_ *Store, tx *sql.Tx) error {
+		entries, err := load()
+		if err != nil {
+			return err
+		}
 		prefix := group + ":"
 		rows, err := tx.Query("SELECT id FROM settings WHERE substr(id,1,?)=?", len(prefix), prefix)
 		if err != nil {

@@ -1,9 +1,9 @@
 import { computed, reactive, ref, watch } from 'vue';
-import { preferences } from '../preferences.js';
+import { savedPrompt, savePrompt } from '../prompts.js';
 
 export const promptEntries = [
-  { id: 'sidebar', label: '右侧栏 AI', key: 'hreader.sidebarSystemPrompt', scope: '用于书籍和书架中的右侧栏对话。' },
-  { id: 'inline', label: '原地问 AI', key: 'hreader.inlineSystemPrompt', scope: '用于 PDF 内的原地问对话。' },
+  { id: 'sidebar', label: '右侧栏 AI', scope: '用于书籍和书架中的右侧栏对话。' },
+  { id: 'inline', label: '原地问 AI', scope: '用于 PDF 内的原地问对话。' },
 ];
 
 export function useSystemPrompts(getDefaults) {
@@ -32,8 +32,8 @@ export function useSystemPrompts(getDefaults) {
       if (promptEntries.some(({ id }) => typeof defaults?.[id] !== 'string' || !defaults[id].trim())) {
         throw new Error('默认提示词内容无效');
       }
-      for (const { id, key } of promptEntries) {
-        const custom = preferences.getItem(key);
+      for (const { id } of promptEntries) {
+        const custom = savedPrompt(id);
         const saved = custom ?? defaults[id];
         editors[id] = { defaultValue: defaults[id], saved, custom: custom !== null, draft: saved, saving: false, error: '' };
       }
@@ -44,10 +44,10 @@ export function useSystemPrompts(getDefaults) {
     }
   }
 
-  // A backup import or preference reload may change the saved value while the
+  // A backup import or device sync may change the saved value while the
   // settings dialog is open. Refresh clean editors and keep unsaved drafts.
-  for (const { id, key } of promptEntries) {
-    watch(() => preferences.getItem(key), custom => {
+  for (const { id } of promptEntries) {
+    watch(() => savedPrompt(id), custom => {
       const editor = editors[id];
       if (!editor) return;
       const wasDirty = editor.draft !== editor.saved;
@@ -71,7 +71,7 @@ export function useSystemPrompts(getDefaults) {
     editor.saving = true;
     editor.error = '';
     try {
-      await preferences.saveItem(entry.key, custom);
+      await savePrompt(entry.id, custom);
       editor.custom = custom !== null;
       editor.saved = custom ?? editor.defaultValue;
       editor.draft = editor.saved;

@@ -1,6 +1,8 @@
 import { createApp } from 'vue'
 import * as service from '../bindings/hreader/services/config/preferenceservice.js'
 import { Status } from '../bindings/hreader/migrationservice.js'
+import * as promptService from '../bindings/hreader/services/config/promptservice.js'
+import { initializePrompts } from './prompts.js'
 import { initializePreferences } from './preferences.js'
 
 async function start() {
@@ -13,6 +15,7 @@ async function start() {
     })
   }
   await initializePreferences(service)
+  await initializePrompts(promptService)
   const { default: App } = await import('./App.vue')
   createApp(App).mount('#app')
 }

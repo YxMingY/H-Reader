@@ -1,22 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { effectScope } from 'vue';
-import { initializePreferences, preferences } from '../preferences.js';
+import { initializePrompts, reloadPrompts, savedPrompt } from '../prompts.js';
 import { promptEntries, useSystemPrompts } from './useSystemPrompts.js';
 
-test('prompt editors load defaults, isolate drafts, preserve failed changes and reset local keys', async t => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  t.after(() => {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original);
-    else delete globalThis.localStorage;
-  });
+test('prompt editors load defaults, isolate drafts, preserve failed changes and reset overrides', async t => {
   const [sidebar, inline] = promptEntries;
   let disk = { unrelated: 'keep' };
   let fail = false;
-  await initializePreferences({ Initialize: () => disk, async Save(snapshot) {
+  await initializePrompts({ Load: () => disk, async Save(entry, value) {
     if (fail) throw new Error('write failed');
-    disk = snapshot;
+    disk = { ...disk, [entry]: value };
+    if (value === null) delete disk[entry];
+    return disk;
   } });
   const scope = effectScope();
   t.after(() => scope.stop());
@@ -33,7 +29,7 @@ test('prompt editors load defaults, isolate drafts, preserve failed changes and 
   prompts.editors.sidebar.draft = ' \n ';
   await prompts.save(sidebar);
   assert.match(prompts.editors.sidebar.error, /不能为空/);
-  assert.equal(preferences.getItem(sidebar.key), null);
+  assert.equal(savedPrompt(sidebar.id), null);
   const value = '中文\nExplain $x^2$.';
   prompts.editors.sidebar.draft = value;
   prompts.editors.inline.draft = 'Inline custom';
@@ -62,10 +58,15 @@ test('prompt editors load defaults, isolate drafts, preserve failed changes and 
   await prompts.save(sidebar, true);
   assert.equal(prompts.editors.sidebar.draft, defaults.sidebar);
   assert.equal(prompts.editors.sidebar.custom, false);
-  assert.deepEqual(disk, { unrelated: 'keep', [inline.key]: 'Inline custom' });
+  assert.deepEqual(disk, { unrelated: 'keep', [inline.id]: 'Inline custom' });
   prompts.editors.inline.draft = 'Discard me';
+  disk = { sidebar: 'Synced sidebar', inline: 'Synced inline' };
+  await reloadPrompts();
+  assert.equal(prompts.editors.sidebar.draft, 'Synced sidebar');
+  assert.equal(prompts.editors.inline.saved, 'Synced inline');
+  assert.equal(prompts.editors.inline.draft, 'Discard me');
   prompts.clear();
   await prompts.load();
-  assert.equal(prompts.editors.inline.draft, 'Inline custom');
+  assert.equal(prompts.editors.inline.draft, 'Synced inline');
   assert.equal(prompts.dirty.value, false);
 });

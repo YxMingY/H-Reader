@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"hreader/services/config"
+	"hreader/services/database"
 	"hreader/services/exchange"
 )
 
@@ -54,6 +55,9 @@ func unpackArchive(ctx context.Context, path, dir string) (Manifest, exchange.St
 		switch name {
 		case "checksums.json":
 			limit = 32 << 20
+		case database.PromptFile:
+			// Two independent 8 MiB values plus the versioned JSON envelope.
+			limit = (16 << 20) + 1024
 		case "manifest.json", "data/providers.json", "config/preferences.json":
 			limit = 8 << 20
 		case "data/snapshot.db":
@@ -139,6 +143,26 @@ func unpackArchive(ctx context.Context, path, dir string) (Manifest, exchange.St
 	defer db.Close()
 	if err = validateDB(ctx, db, m, sums); err != nil {
 		return fail(err)
+	}
+	if files[database.PromptFile] == nil {
+		var hasVersions bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM record_versions WHERE entity='settings' AND record_id IN (?,?))`, config.SidebarPromptID, config.InlinePromptID).Scan(&hasVersions); err != nil {
+			return fail(err)
+		}
+		if hasVersions {
+			return fail(fmt.Errorf("备份缺少提示词配置"))
+		}
+	}
+	// Older full backups stored both overrides alongside local preferences.
+	if m.Preferences && files[database.PromptFile] == nil {
+		var prefs map[string]string
+		if err := json.Unmarshal(files["config/preferences.json"], &prefs); err != nil {
+			return fail(err)
+		}
+		legacy := config.PromptSettings{Version: 1, Sidebar: prefs[config.LegacySidebarPrompt], Inline: prefs[config.LegacyInlinePrompt]}
+		if legacy.Sidebar != "" || legacy.Inline != "" {
+			files[database.PromptFile], _ = json.Marshal(legacy)
+		}
 	}
 	state, err := exchange.ReadSnapshot(ctx, db, files)
 	if err != nil {
@@ -298,7 +322,7 @@ func validateState(s exchange.State, m Manifest) error {
 		hash, id, _ := strings.Cut(k.ID, ":")
 		switch k.Entity {
 		case "settings":
-			if m.Scope != "full" || k.ID != "preferences:pdfReadingMode" && (!m.Providers || !strings.HasPrefix(k.ID, "api:")) {
+			if m.Scope != "full" || k.ID != "preferences:pdfReadingMode" && !config.IsPromptID(k.ID) && (!m.Providers || !strings.HasPrefix(k.ID, "api:")) {
 				return fmt.Errorf("配置超出备份范围")
 			}
 			continue

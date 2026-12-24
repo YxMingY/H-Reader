@@ -50,6 +50,10 @@ func pendingConfigurationUpdate(local, peer exchange.State, plan, other exchange
 
 func pendingReferences(state exchange.State, profile string, first, second []string) map[string]database.Change {
 	refs := map[string]database.Change{}
+	if config.IsPromptID(profile) {
+		refs[profile] = state.Records[exchange.Key{Entity: "settings", ID: profile}].Version
+		return refs
+	}
 	for _, id := range []string{"api:profile:" + profile, "api:key:" + profile} {
 		if value, ok := state.Records[exchange.Key{Entity: "settings", ID: id}]; ok {
 			refs[id] = value.Version

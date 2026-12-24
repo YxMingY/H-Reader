@@ -47,7 +47,7 @@ func TestPromptOverridesApplyToExistingSessionsWithoutEnteringSnapshots(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefs := &config.PreferenceService{}
+	prompts := &config.PromptService{}
 	const a = "QA-sidebar-role\n$A$"
 	const b = "QA-inline-role\n$B$"
 	assertRole := func(want, other string) {
@@ -66,8 +66,14 @@ func TestPromptOverridesApplyToExistingSessionsWithoutEnteringSnapshots(t *testi
 		{map[string]string{"hreader.sidebarSystemPrompt": a, "hreader.inlineSystemPrompt": b}, a, b},
 		{map[string]string{"hreader.inlineSystemPrompt": b}, defaultSidebarPrompt, b},
 	} {
-		if err := prefs.Save(tc.settings); err != nil {
-			t.Fatal(err)
+		for entry, key := range map[string]string{"sidebar": config.LegacySidebarPrompt, "inline": config.LegacyInlinePrompt} {
+			var value *string
+			if text, ok := tc.settings[key]; ok {
+				value = &text
+			}
+			if _, err := prompts.Save(entry, value); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err = service.SendMessageInSession(chatScopeBook, path, session.SessionID, "hello", nil); err != nil {
 			t.Fatal(err)
@@ -122,7 +128,8 @@ func TestCustomPDFRoleAndPreview(t *testing.T) {
 	}
 	before := preview()
 	custom := strings.Repeat("x", 4000)
-	if err := (&config.PreferenceService{}).Save(map[string]string{"hreader.sidebarSystemPrompt": custom}); err != nil {
+	value := custom
+	if _, err := (&config.PromptService{}).Save("sidebar", &value); err != nil {
 		t.Fatal(err)
 	}
 	if preview() <= before {

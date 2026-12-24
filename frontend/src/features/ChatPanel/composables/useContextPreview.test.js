@@ -203,36 +203,31 @@ test('preview includes screenshot coordinates without PDF tool permissions', asy
 
 test('saving a sidebar prompt invalidates the estimate and ignores stale responses', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { preferences, initializePreferences } = await import('../../../preferences.js');
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  t.after(() => {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original);
-    else delete globalThis.localStorage;
-  });
-  await initializePreferences({ Initialize: () => ({}), Save() {} });
-  const key = 'hreader.sidebarSystemPrompt';
+  const { initializePrompts, savedPrompt, savePrompt } = await import('../../../prompts.js');
+  let disk = {};
+  await initializePrompts({ Load: () => disk, Save: (id, value) => (disk = { ...disk, [id]: value }) });
+  const key = 'sidebar';
   const scope = effectScope();
   t.after(() => scope.stop());
   const resolvers = [];
   const preview = scope.run(() => useContextPreview(() => ({
     sessionId: 'one', scopeType: 'library', text: 'question', imageCount: 0,
-    systemPrompt: preferences.getItem(key),
+    systemPrompt: savedPrompt(key),
   }), () => new Promise(resolve => resolvers.push(resolve))));
   t.mock.timers.tick(200);
   await flush();
   resolvers[0]({ inputTokens: 500 });
   await flush();
   assert.equal(preview.value.inputTokens, 500);
-  await preferences.saveItem('hreader.inlineSystemPrompt', 'Inline only');
+  await savePrompt('inline', 'Inline only');
   await flush();
   assert.equal(preview.value.inputTokens, 500);
-  await preferences.saveItem(key, 'Sidebar prompt');
+  await savePrompt(key, 'Sidebar prompt');
   await flush();
   assert.equal(preview.value, null);
   t.mock.timers.tick(200);
   await flush();
-  await preferences.saveItem(key, null);
+  await savePrompt(key, null);
   await flush();
   resolvers[1]({ inputTokens: 800 });
   await flush();

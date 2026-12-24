@@ -66,7 +66,7 @@ func readProfileVersion(ctx context.Context, s *Store, conn querier) (Version, m
 		return Version{}, nil, nil, err
 	}
 	files := map[string][]byte{}
-	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
+	for _, name := range []string{"data/providers.json", "config/preferences.json", PromptFile} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), name))
 		if os.IsNotExist(err) {
 			continue
@@ -83,7 +83,7 @@ func readProfileVersion(ctx context.Context, s *Store, conn querier) (Version, m
 
 func configVersion(files map[string][]byte, secret []byte) string {
 	hash := hmac.New(sha256.New, secret)
-	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
+	for _, name := range []string{"data/providers.json", "config/preferences.json", PromptFile} {
 		data, ok := files[name]
 		if !ok {
 			_, _ = hash.Write([]byte(name + "\x00missing\x00"))
@@ -189,7 +189,7 @@ func SnapshotTo(ctx context.Context, path string, hashes []string, providers, pr
  OR (entity='assets' AND record_id IN (SELECT hash FROM main.assets))
  OR (entity='chat_rollbacks' AND record_id IN (SELECT id FROM main.chat_rollbacks))`
 	if full {
-		versions += ` OR (operation='delete' AND entity IN ('books','chat_messages','chat_rollbacks')) OR (entity='settings' AND record_id='preferences:pdfReadingMode')`
+		versions += ` OR (operation='delete' AND entity IN ('books','chat_messages','chat_rollbacks')) OR (entity='settings' AND record_id IN ('preferences:pdfReadingMode','prompts:sidebar','prompts:inline'))`
 		if providers {
 			versions += ` OR (entity='settings' AND record_id LIKE 'api:%')`
 		}
@@ -235,7 +235,7 @@ func SnapshotTo(ctx context.Context, path string, hashes []string, providers, pr
 }
 
 func (s *Snapshot) readConfig(providers, prefs bool) error {
-	for _, name := range []string{"data/providers.json", "config/preferences.json"} {
+	for _, name := range []string{"data/providers.json", "config/preferences.json", PromptFile} {
 		if name == "data/providers.json" && !providers {
 			continue
 		}

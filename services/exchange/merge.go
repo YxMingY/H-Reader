@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"hreader/services/config"
 )
 
 type Choice string
@@ -17,13 +19,14 @@ const (
 )
 
 type Options struct {
-	DeferProgress     string
-	Baseline          *State
-	LocalSettings     map[string]bool
-	OtherSettings     map[string]bool
-	Choices           map[string]Choice
-	OnlyNew           bool
-	DeferKeyConflicts bool
+	Backup, RestorePrompts bool
+	DeferProgress          string
+	Baseline               *State
+	LocalSettings          map[string]bool
+	OtherSettings          map[string]bool
+	Choices                map[string]Choice
+	OnlyNew                bool
+	DeferKeyConflicts      bool
 }
 type Conflict struct{ ProfileID, LocalHint, OtherHint string }
 type Plan struct {
@@ -83,6 +86,20 @@ func Merge(local, other State, opt Options) (Plan, error) {
 			if strings.HasPrefix(k.ID, "api:") {
 				continue
 			}
+			// Legacy overrides have no edit timestamps. Preserve both until a user
+			// selects one. The shared choice receives a new version on both devices.
+			if !opt.Backup && config.IsPromptID(k.ID) && exists && !old.deleted() && !r.deleted() && old.Data != r.Data && old.Version.ChangedMS == 0 && r.Version.ChangedMS == 0 {
+				switch opt.Choices[k.ID] {
+				case Local, Other:
+					if opt.Choices[k.ID] == Other {
+						result.Records[k] = r
+					}
+					p.Derived[k] = true
+				default:
+					p.Conflicts = append(p.Conflicts, Conflict{ProfileID: k.ID})
+				}
+				continue
+			}
 			if !exists || r.Version.CompareVersion(old.Version) > 0 {
 				result.Records[k] = r
 			}
@@ -127,6 +144,13 @@ func Merge(local, other State, opt Options) (Plan, error) {
 	if err := p.settings(local, other, opt); err != nil {
 		return Plan{}, err
 	}
+	if opt.DeferKeyConflicts {
+		for _, conflict := range p.Conflicts {
+			if config.IsPromptID(conflict.ProfileID) {
+				p.DeferredConfig[conflict.ProfileID] = []string{conflict.ProfileID}
+			}
+		}
+	}
 	if err := p.links(local, other, routes, opt.OnlyNew); err != nil {
 		return Plan{}, err
 	}
@@ -144,7 +168,7 @@ func (p *Plan) diff(local, other State) {
 			unchanged = reflect.DeepEqual(local.Chats[k.ID], result.Chats[k.ID])
 		}
 		// Selecting the local key is itself an operation to propagate.
-		if p.Derived[k] && strings.HasPrefix(k.ID, "api:key:") {
+		if p.Derived[k] && (strings.HasPrefix(k.ID, "api:key:") || config.IsPromptID(k.ID)) {
 			unchanged = false
 		}
 		if unchanged {

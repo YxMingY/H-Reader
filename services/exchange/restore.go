@@ -3,6 +3,8 @@ package exchange
 import (
 	"maps"
 	"strings"
+
+	"hreader/services/config"
 )
 
 // Restore covers all reading data for full backups, or just the listed
@@ -16,7 +18,7 @@ func Restore(local, other State, full, providers, mode bool, opt Options) (Plan,
 	}
 	scoped := func(k Key) bool {
 		if k.Entity == "settings" {
-			return full && ((providers && strings.HasPrefix(k.ID, "api:")) || (mode && k.ID == "preferences:pdfReadingMode"))
+			return full && ((opt.RestorePrompts && config.IsPromptID(k.ID)) || (providers && strings.HasPrefix(k.ID, "api:")) || (mode && k.ID == "preferences:pdfReadingMode"))
 		}
 		if full {
 			return true

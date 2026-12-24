@@ -245,6 +245,18 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, files map[string][]byte) (Sta
 		put("api:inline", api.Inline)
 		put("api:sidebar", api.Sidebar)
 	}
+	if data, ok := files[database.PromptFile]; ok {
+		var prompts config.PromptSettings
+		if err := json.Unmarshal(data, &prompts); err != nil {
+			return State{}, err
+		}
+		if err := prompts.Validate(); err != nil {
+			return State{}, err
+		}
+		for name, value := range prompts.Entries() {
+			put("prompts:"+name, value)
+		}
+	}
 	if data := files["config/preferences.json"]; len(data) > 0 {
 		var prefs map[string]string
 		if err := json.Unmarshal(data, &prefs); err != nil {

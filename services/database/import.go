@@ -14,6 +14,8 @@ import (
 
 var ErrPreviewStale = errors.New("本机数据已变化，请重新预览")
 
+const PromptFile = "data/prompts.json"
+
 const journalName = ".import-recovery.json"
 
 type journal struct {
@@ -48,7 +50,7 @@ func atomicFile(path string, b []byte) error {
 }
 
 func portablePath(dir, name string) (string, error) {
-	if name != "config/preferences.json" && name != "data/providers.json" {
+	if name != "config/preferences.json" && name != "data/providers.json" && name != PromptFile {
 		return "", fmt.Errorf("无效的配置路径")
 	}
 	return filepath.Join(filepath.Dir(dir), name), nil

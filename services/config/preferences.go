@@ -1,8 +1,10 @@
 package config
 
 import (
-	"hreader/services/database"
+	"maps"
 	"sync"
+
+	"hreader/services/database"
 )
 
 type PreferenceService struct{ mu sync.Mutex }
@@ -18,17 +20,30 @@ func (s *PreferenceService) Initialize(legacy map[string]string) (map[string]str
 	if err := readOptional(&prefs, "config", "preferences.json"); err != nil {
 		return nil, err
 	}
-	if prefs != nil {
-		return prefs, trackPreferences(prefs, nil)
+	fresh := prefs == nil
+	if fresh {
+		prefs = maps.Clone(legacy)
+		if prefs == nil {
+			prefs = map[string]string{}
+		}
 	}
-	if err := writeSettings(legacy, "config", "preferences.json"); err != nil {
+	before := len(prefs)
+	if err := migratePrompts(prefs); err != nil {
 		return nil, err
 	}
-	return legacy, trackPreferences(legacy, nil)
+	if fresh || len(prefs) != before {
+		if err := writeSettings(prefs, "config", "preferences.json"); err != nil {
+			return nil, err
+		}
+	}
+	return prefs, trackPreferences(prefs, nil)
 }
 func (s *PreferenceService) Save(prefs map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prefs = maps.Clone(prefs)
+	delete(prefs, LegacySidebarPrompt)
+	delete(prefs, LegacyInlinePrompt)
 	return trackPreferences(prefs, func() error { return writeSettings(prefs, "config", "preferences.json") })
 }
 
@@ -38,14 +53,4 @@ func trackPreferences(prefs map[string]string, publish func() error) error {
 		entries["pdfReadingMode"] = mode
 	}
 	return database.TrackSettings("preferences", entries, publish)
-}
-
-// ReadPromptOverrides reads only local settings. Unlike Initialize this has no
-// migration, tracking or write side effects, including during draft previews.
-func ReadPromptOverrides() (sidebar, inline string, err error) {
-	var prefs map[string]string
-	if err = readOptional(&prefs, "config", "preferences.json"); err != nil {
-		return "", "", err
-	}
-	return prefs["hreader.sidebarSystemPrompt"], prefs["hreader.inlineSystemPrompt"], nil
 }

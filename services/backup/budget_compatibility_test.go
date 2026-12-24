@@ -110,9 +110,14 @@ func assertBudgetCompatibility(t *testing.T, root string) {
 	}
 	prefs, err := (&config.PreferenceService{}).Initialize(nil)
 	must(t, err)
-	for key, want := range compatibilityPreferences {
-		if prefs[key] != want {
-			t.Fatalf("preference %s changed", key)
+	sidebar, inline, err := config.ReadPromptOverrides()
+	must(t, err)
+	if sidebar != compatibilityPreferences[config.LegacySidebarPrompt] || inline != compatibilityPreferences[config.LegacyInlinePrompt] {
+		t.Fatal("prompt migration lost text")
+	}
+	for key := range compatibilityPreferences {
+		if _, ok := prefs[key]; ok {
+			t.Fatal("legacy prompt left in preferences")
 		}
 	}
 	after, err := database.CurrentVersion(t.Context())
@@ -170,9 +175,15 @@ func TestBudgetStorageCompatibility(t *testing.T) {
 			path = filepath.Join(root, "full.hreader")
 		}
 		must(t, Export(t.Context(), path, Options{Full: true, Preferences: include}, nil))
-		prefs := string(unpack(t, path)["config/preferences.json"])
+		files := unpack(t, path)
+		prefs := string(files["config/preferences.json"])
+		var p config.PromptSettings
+		must(t, json.Unmarshal(files[database.PromptFile], &p))
+		if p.Sidebar != compatibilityPreferences[config.LegacySidebarPrompt] || p.Inline != compatibilityPreferences[config.LegacyInlinePrompt] {
+			t.Fatal("missing backup prompts")
+		}
 		for key := range compatibilityPreferences {
-			if strings.Contains(prefs, key) != include {
+			if strings.Contains(prefs, key) {
 				t.Fatalf("unexpected preference export (include=%v): %s", include, prefs)
 			}
 		}

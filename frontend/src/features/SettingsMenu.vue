@@ -49,7 +49,7 @@
         </section>
 
         <section v-else-if="section === 'prompts'" class="settings-section">
-          <p class="settings-hint prompt-intro">自定义 AI 的角色与回答风格。保存后从下一次请求起生效，适用于已有和新建的会话。设置保存在本机。</p>
+          <p class="settings-hint prompt-intro">自定义 AI 的角色与回答风格。保存后从下一次请求起生效，适用于已有和新建的会话。自定义提示词会随阅读数据同步，并包含在完整备份中。</p>
           <p class="settings-hint">文档信息、工具权限和引用规则由应用自动管理。</p>
           <p v-if="prompts.loading.value" class="settings-hint" role="status">正在读取默认提示词…</p>
           <template v-else-if="prompts.loadError.value">
@@ -92,7 +92,7 @@
         <DevicePanel v-else-if="section === 'devices'" />
         <section v-else-if="section === 'data'" class="settings-section">
           <h4>导出备份</h4>
-          <p class="settings-hint">将全部书籍的阅读记录、笔记、聊天、图片和 AI 阅读模式保存为 .hreader 文件。备份不包含 PDF 原文件和书库路径。</p>
+          <p class="settings-hint">将全部书籍的阅读记录、笔记、聊天、图片，以及自定义提示词和 AI 阅读模式保存为 .hreader 文件。备份不包含 PDF 原文件和书库路径。</p>
           <label><input type="checkbox" v-model="includeProviders"> 包含供应商、模型选择和 API Key</label>
           <p v-if="includeProviders" class="settings-hint">API Key 将以明文保存，请妥善保管备份文件。</p>
           <label><input type="checkbox" v-model="includePreferences"> 包含本机软件偏好</label>

@@ -182,6 +182,9 @@ func validWriteSetting(state exchange.State, id, data string) bool {
 	case id == "api:inline" || id == "api:sidebar":
 		var selection config.APISelection
 		return data == "" || json.Unmarshal([]byte(data), &selection) == nil
+	case config.IsPromptID(id):
+		var text string
+		return data == "" || json.Unmarshal([]byte(data), &text) == nil && strings.TrimSpace(text) != ""
 	case id == "preferences:pdfReadingMode":
 		var mode string
 		return data == "" || json.Unmarshal([]byte(data), &mode) == nil
