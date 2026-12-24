@@ -44,22 +44,23 @@ func TestImportIndependentProfiles(t *testing.T) {
 		return nil
 	}))
 	job, p := preview(t, path, "merge")
-	if len(p.Conflicts) != 1 || p.Books != 3 || p.Added == 0 {
+	if len(p.Conflicts) != 0 || p.Books != 3 || p.Added == 0 {
 		t.Fatal(p)
-	}
-	if _, err = job.Commit(t.Context(), nil, false); err == nil {
-		t.Fatal("accepted unresolved key")
 	}
 	if _, err := database.Progress(hash); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("preview changed data")
 	}
-	_, err = job.Commit(t.Context(), map[string]string{"local": "other"}, true)
+	_, err = job.Commit(t.Context(), nil, true)
 	must(t, err)
 	must(t, database.Close())
 	cfg, err = config.LoadConfig()
 	must(t, err)
-	if cfg.API.Profiles[0].APIKey != "synthetic-private" {
-		t.Fatal("credential missing")
+	keys := make(map[string]string)
+	for _, profile := range cfg.API.Profiles {
+		keys[profile.ID] = profile.APIKey
+	}
+	if len(cfg.API.Profiles) != 2 || keys["local"] != "local-key" || keys["synthetic-id"] != "synthetic-private" {
+		t.Fatal("merge did not preserve both independent custom profiles and their keys")
 	}
 	prefs, err := (&config.PreferenceService{}).Initialize(nil)
 	must(t, err)
