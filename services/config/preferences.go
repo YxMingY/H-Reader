@@ -39,3 +39,13 @@ func trackPreferences(prefs map[string]string, publish func() error) error {
 	}
 	return database.TrackSettings("preferences", entries, publish)
 }
+
+// ReadPromptOverrides reads only local settings. Unlike Initialize this has no
+// migration, tracking or write side effects, including during draft previews.
+func ReadPromptOverrides() (sidebar, inline string, err error) {
+	var prefs map[string]string
+	if err = readOptional(&prefs, "config", "preferences.json"); err != nil {
+		return "", "", err
+	}
+	return prefs["hreader.sidebarSystemPrompt"], prefs["hreader.inlineSystemPrompt"], nil
+}

@@ -344,7 +344,7 @@ export class ChatMessageRecord {
  * 包含三部分：
  *   - Summary:  会话元数据（标题、时间等）
  *   - Messages: UI 显示的消息列表
- *   - LLMState: TracedConversation.ExportJSON() 序列化后的状态
+ *   - LLMState: BudgetConversation.ExportJSON() 序列化后的状态
  */
 export class ChatSessionDetail {
     /**
@@ -377,7 +377,7 @@ export class ChatSessionDetail {
         }
         if (!("llm_state_json" in $$source)) {
             /**
-             * TracedConversation 状态
+             * BudgetConversation 状态
              * @member
              * @type {string}
              */
@@ -1508,6 +1508,41 @@ export class SessionContext {
             $$parsedSource["budgets"] = $$createField4_0($$parsedSource["budgets"]);
         }
         return new SessionContext(/** @type {Partial<SessionContext>} */($$parsedSource));
+    }
+}
+
+export class SystemPrompts {
+    /**
+     * Creates a new SystemPrompts instance.
+     * @param {Partial<SystemPrompts>} [$$source = {}] - The source object to create the SystemPrompts.
+     */
+    constructor($$source = {}) {
+        if (!("sidebar" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["sidebar"] = "";
+        }
+        if (!("inline" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["inline"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SystemPrompts instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SystemPrompts}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SystemPrompts(/** @type {Partial<SystemPrompts>} */($$parsedSource));
     }
 }
 

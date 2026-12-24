@@ -63,7 +63,7 @@ func TestPDFReferenceCanBeRecalledAndReadAfterSummaryAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	conv := client.NewBudgetConversation()
-	conv.SetSystemPrompt(pdfSystemPrompt(PDFQuestion{BookPath: "/test/Paper.pdf", DocumentID: "document", PageCount: 9, Tools: true}))
+	conv.SetSystemPrompt(pdfSystemPrompt(defaultSidebarPrompt, PDFQuestion{BookPath: "/test/Paper.pdf", DocumentID: "document", PageCount: 9, Tools: true}))
 	conv.SetContextBudget(16000, 4)
 	conv.SetMaxTokens(300)
 	for i := 0; i < 5; i++ {
@@ -250,7 +250,7 @@ func TestPDFPageRangeAndContinuationPersist(t *testing.T) {
 
 func TestPDFSystemPromptReflectsDocumentAndToolAvailability(t *testing.T) {
 	request := PDFQuestion{BookPath: "/private/papers/论文.pdf", DocumentID: "doc-42", PageCount: 18, Tools: true}
-	prompt := pdfSystemPrompt(request)
+	prompt := pdfSystemPrompt(defaultSidebarPrompt, request)
 	for _, want := range []string{"论文.pdf", "doc-42", `"pageCount":18`, "无须用户上传"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q in PDF prompt", want)
@@ -265,7 +265,7 @@ func TestPDFSystemPromptReflectsDocumentAndToolAvailability(t *testing.T) {
 		t.Fatal("prompt exposed full local path")
 	}
 	request.Tools = false
-	prompt = pdfSystemPrompt(request)
+	prompt = pdfSystemPrompt(defaultSidebarPrompt, request)
 	if !strings.Contains(prompt, "未启用 PDF 工具") || strings.Contains(prompt, "直接调用") {
 		t.Fatal("disabled tools described as available")
 	}
@@ -286,14 +286,14 @@ func TestSidebarPDFRequestInstallsCurrentSystemInstructions(t *testing.T) {
 	service := &ChatService{}
 	recorder := &pdfSystemPromptRecorder{}
 	request := PDFQuestion{BookPath: "/test/First.pdf", DocumentID: "first", PageCount: 12, Tools: true}
-	if _, err := service.sendPDFQuestion(context.Background(), recorder, request, func(string) error { return nil }, nil); err != nil {
+	if _, err := service.sendPDFQuestion(context.Background(), recorder, defaultSidebarPrompt, request, func(string) error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(recorder.system, "First.pdf") || !strings.Contains(recorder.system, "无须用户上传") || len(recorder.options.Allowed) == 0 {
 		t.Fatal("unattached PDF request did not install document access instructions and tools")
 	}
 	request.BookPath, request.DocumentID, request.Tools = "/test/Second.pdf", "second", false
-	if _, err := service.sendPDFQuestion(context.Background(), recorder, request, func(string) error { return nil }, nil); err != nil {
+	if _, err := service.sendPDFQuestion(context.Background(), recorder, defaultSidebarPrompt, request, func(string) error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(recorder.system, "First.pdf") || !strings.Contains(recorder.system, "Second.pdf") || len(recorder.options.Allowed) != 0 {
@@ -348,11 +348,11 @@ func TestProactivePDFReadingOnlyAppendsToCurrentEvidence(t *testing.T) {
 	for _, tools := range []bool{true, false} {
 		request := PDFQuestion{BookPath: "/test/Paper.pdf", DocumentID: "document", PageCount: 9, Tools: tools}
 		baseline, proactive := &pdfSystemPromptRecorder{}, &pdfSystemPromptRecorder{}
-		if _, err := service.sendPDFQuestion(context.Background(), baseline, request, nil, nil); err != nil {
+		if _, err := service.sendPDFQuestion(context.Background(), baseline, defaultSidebarPrompt, request, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		request.Proactive = true
-		if _, err := service.sendPDFQuestion(context.Background(), proactive, request, nil, nil); err != nil {
+		if _, err := service.sendPDFQuestion(context.Background(), proactive, defaultSidebarPrompt, request, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if baseline.system != proactive.system || !slices.Equal(baseline.options.Allowed, proactive.options.Allowed) {

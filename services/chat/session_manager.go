@@ -261,7 +261,7 @@ func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID str
 	}
 
 	// 重新导出状态
-	newState, err := conv.ExportJSON()
+	newState, err := exportSessionState(conv)
 	if err != nil {
 		return 0, err
 	}
@@ -315,7 +315,7 @@ func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID str
 //
 // 参数 llmStateJSON 可以是：
 //   - 空字符串：创建全新会话（无历史）
-//   - 有效 JSON：从保存的状态恢复会话（包括完整对话历史和思路摘要）
+//   - 有效 JSON：从保存的状态恢复会话（包括完整对话历史和历史摘要）
 //
 // 返回：
 //   - 初始化后的 BudgetConversation 对象

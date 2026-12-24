@@ -143,7 +143,11 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	}
 	configureConversationBudget(conv)
 	conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), sidebarProtectedRounds)
-	conv.SetSystemPrompt("")
+	prompts, err := c.systemPrompts()
+	if err != nil {
+		return llmkit.ContextPreview{}, err
+	}
+	conv.SetSystemPrompt(prompts.Sidebar)
 	// Image cost is fixed by llmkit's estimator; image bytes are unnecessary here.
 	for i := 0; i < imageCount; i++ {
 		conv.AddImageBase64("")
@@ -163,7 +167,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		pdf.BookPath = bookPath
 		pdf.Message = message
 		message = pdfSelectionMessage(*pdf)
-		conv.SetSystemPrompt(pdfSystemPrompt(*pdf))
+		conv.SetSystemPrompt(pdfSystemPrompt(prompts.Sidebar, *pdf))
 		evidence, _, _ := preparePDFQuestion(*pdf)
 		prepared := pdfStreamOptions(*pdf, evidence)
 		options = &prepared

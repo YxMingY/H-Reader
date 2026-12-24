@@ -120,13 +120,23 @@ export function GetAPISettings() {
 }
 
 /**
+ * GetDefaultSystemPrompts supplies the same defaults used by the request paths.
+ * @returns {$CancellablePromise<$models.SystemPrompts>}
+ */
+export function GetDefaultSystemPrompts() {
+    return $Call.ByID(3302394546).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
  * ListAPIModels queries a provider using the unsaved settings in the editor.
  * @param {$models.APIProfileInput} input
  * @returns {$CancellablePromise<string[]>}
  */
 export function ListAPIModels(input) {
     return $Call.ByID(3834073183, input).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -136,7 +146,7 @@ export function ListAPIModels(input) {
  */
 export function ListInlineConversations(bookPath) {
     return $Call.ByID(3179582622, bookPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType6($result);
     }));
 }
 
@@ -156,7 +166,7 @@ export function ListInlineConversations(bookPath) {
  */
 export function ListSessions(scopeType, bookPath) {
     return $Call.ByID(4236221610, scopeType, bookPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType7($result);
     }));
 }
 
@@ -189,7 +199,7 @@ export function LoadInlineConversation(bookPath, id) {
  */
 export function LoadSession(scopeType, bookPath, sessionID) {
     return $Call.ByID(3040301557, scopeType, bookPath, sessionID).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType8($result);
     }));
 }
 
@@ -217,7 +227,7 @@ export function PrepareSessionMessageEdit(scopeType, bookPath, sessionID) {
  */
 export function PreviewSessionQuestion(scopeType, bookPath, sessionID, message, imageCount, pdf) {
     return $Call.ByID(3625152075, scopeType, bookPath, sessionID, message, imageCount, pdf).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType8($result);
+        return $$createType9($result);
     }));
 }
 
@@ -306,7 +316,7 @@ export function SendInlineQuestion(bookPath, id, question) {
  * 
  * 流程：
  *  1. 从文件加载会话状态（包括 LLMStateJSON 和 Messages）
- *  2. 恢复 TracedConversation 对象（从 LLMStateJSON 反序列化）
+ *  2. 恢复 BudgetConversation 对象（从 LLMStateJSON 反序列化）
  *  3. 添加图片和文本到消息缓冲
  *  4. 调用 LLM API（阻塞最多 120 秒）
  *  5. 序列化新状态到文件（原子操作：临时文件 + rename）
@@ -345,7 +355,7 @@ export function SetInlineUnderlineHidden(bookPath, id, hidden) {
  */
 export function SetSessionContextBudget(scopeType, bookPath, sessionID, budget) {
     return $Call.ByID(965985315, scopeType, bookPath, sessionID, budget).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType9($result);
+        return $$createType10($result);
     }));
 }
 
@@ -448,10 +458,11 @@ export function UpdateSessionTitle(scopeType, bookPath, sessionID, title) {
 const $$createType0 = $models.InlineConversation.createFrom;
 const $$createType1 = $models.ChatSessionSummary.createFrom;
 const $$createType2 = $models.APISettingsView.createFrom;
-const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = $models.InlineConversationMarker.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Array($$createType1);
-const $$createType7 = $models.ChatSessionDetail.createFrom;
-const $$createType8 = llmkit$0.ContextPreview.createFrom;
-const $$createType9 = $models.SessionContext.createFrom;
+const $$createType3 = $models.SystemPrompts.createFrom;
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $models.InlineConversationMarker.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $Create.Array($$createType1);
+const $$createType8 = $models.ChatSessionDetail.createFrom;
+const $$createType9 = llmkit$0.ContextPreview.createFrom;
+const $$createType10 = $models.SessionContext.createFrom;

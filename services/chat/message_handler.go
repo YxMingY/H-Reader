@@ -68,7 +68,11 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
-	conv.SetSystemPrompt("")
+	prompts, err := c.systemPrompts()
+	if err != nil {
+		return "", err
+	}
+	conv.SetSystemPrompt(prompts.Sidebar)
 	conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), sidebarProtectedRounds)
 
 	for _, imgPath := range imagePaths {
@@ -85,7 +89,7 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
-	state, err := conv.ExportJSON()
+	state, err := exportSessionState(conv)
 	if err != nil {
 		return "", err
 	}
@@ -160,8 +164,13 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			return
 		}
 
+		prompts, err := c.systemPrompts()
+		if err != nil {
+			emit("chat_stream_error", err.Error())
+			return
+		}
 		if pdf == nil {
-			conv.SetSystemPrompt("")
+			conv.SetSystemPrompt(prompts.Sidebar)
 		}
 		conv.SetContextBudget(effectiveSidebarBudget(c.sidebar, stored.ContextBudget), sidebarProtectedRounds)
 
@@ -203,7 +212,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 		var anchors []PDFAnchor
 		if pdf != nil {
 			anchors = pdf.selectionAnchors()
-			sources, err = c.sendPDFQuestion(ctx, conv, *pdf, cb, func(progress llmkit.ToolStreamProgress) {
+			sources, err = c.sendPDFQuestion(ctx, conv, prompts.Sidebar, *pdf, cb, func(progress llmkit.ToolStreamProgress) {
 				if progress.DiscardText {
 					full = ""
 				}
@@ -224,7 +233,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			return
 		}
 
-		state, err := conv.ExportJSON()
+		state, err := exportSessionState(conv)
 		if err != nil {
 			emit("chat_stream_error", err.Error())
 			return
