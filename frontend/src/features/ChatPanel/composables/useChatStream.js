@@ -43,6 +43,7 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
   // ========================================
 
   /** 当前流式响应的会话 ID：用于验证事件来源 */
+  const retryableAnswer = ref(false);
   const streamSessionId = ref('');
   
   /** 当前流式响应的 assistant 消息索引：用于追加内容 */
@@ -77,7 +78,7 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
  * 
  * 事件类型：
  * - chat_chunk: 带序号的流式分片
- * - chat_done: 完整回复（字符串）
+ * - chat_done: 保存后的完整消息
  * - chat_stream_error: 错误消息（字符串）
  */
 
@@ -110,12 +111,12 @@ function restoreFailedSend() {
       (scopeType === 'book' && (props.bookPath !== bookPath || props.readerRef !== reader))) return;
 
   messages.value = messages.value.filter(message => message !== user && message !== pendingAnswer);
-  if (text) draft.value = draft.value ? `${text}\n${draft.value}` : text;
+  if (text && !pendingSend.reuseContext) draft.value = draft.value ? `${text}\n${draft.value}` : text;
   attachments.value = [...new Set([...images, ...attachments.value])];
   pdfDraftAnchors.value = [...new Set([...anchors, ...pdfDraftAnchors.value])];
 }
 
-const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnchor } = {}) => {
+const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnchor, reuseContext = false } = {}) => {
   if (sending.value) return;
 
   // 步骤 1: 验证输入
@@ -126,7 +127,7 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
   const anchors = pdfAnchor ? [pdfAnchor] : (content === undefined ? [...pdfDraftAnchors.value] : []);
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
-  const useTools = Boolean(documentId && pdfToolsEnabled.value);
+  const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
   const proactive = useTools && proactivePdfReading.value;
   const outgoingAttachments = includeAttachments ? [...attachments.value] : [];
 
@@ -140,8 +141,9 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
 
   // 步骤 2: 初始化状态
   errorMessage.value = '';
+  retryableAnswer.value = false;
   sending.value = true;
-  const attempt = { text: originalText, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
+  const attempt = { text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
   pendingSend = attempt;
 
   try {
@@ -291,9 +293,11 @@ const onStreamDone = async (event) => {
   pendingSend.completed = true;
   stopStreamEvents();
 
-  const full = event?.data;
-  if (pendingAnswer && typeof full === 'string') {
-    pendingAnswer.content = full;
+  const result = event?.data;
+  if (pendingAnswer && typeof result?.content === 'string') {
+    Object.assign(pendingAnswer, result, { status: '' });
+  } else if (pendingAnswer && typeof result === 'string') {
+    pendingAnswer.content = result;
     pendingAnswer.status = '';
   }
 
@@ -334,9 +338,12 @@ const onStreamDone = async (event) => {
 
 const onStreamError = (event) => {
   if (!pendingSend) return;
+  const canRetryInComposer = !pendingSend.reuseContext;
   restoreFailedSend();
   resetStreamingState();
-  errorMessage.value = String(event?.data || '流式回复失败');
+  const result = event?.data;
+  retryableAnswer.value = canRetryInComposer && result?.retryable === true && Boolean(draft.value || attachments.value.length);
+  errorMessage.value = String(result?.message || result || '流式回复失败');
 };
 
 /**
@@ -400,6 +407,7 @@ onBeforeUnmount(abandonStream);
 return {
   streamSessionId,
   streamAssistantIndex,
+  retryableAnswer,
   streamInputEstimate,
   resetStreamingState,
   sendMessage,

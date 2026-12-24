@@ -89,6 +89,9 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
+	if strings.TrimSpace(reply) == "" {
+		return "", llmkit.ErrEmptyStreamAnswer
+	}
 	state, err := exportSessionState(conv)
 	if err != nil {
 		return "", err
@@ -189,6 +192,11 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 
 		// 流式回调：每收到一个文本块就发送给前端
 		var full string
+		var narration []string
+		var answerStatus llmkit.StreamAnswerStatus
+		ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
+			answerStatus = status
+		})
 		var sequence int
 		emitChunk := func(chunk streamChunk) {
 			chunk.Sequence = sequence
@@ -216,7 +224,10 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 				if progress.DiscardText {
 					full = ""
 				}
-				emitChunk(streamChunk{Status: pdfToolStatus(progress), Reset: progress.DiscardText})
+				if progress.Narration != "" {
+					narration = append(narration, progress.Narration)
+				}
+				emitChunk(streamChunk{Status: pdfToolStatus(progress), Reset: progress.DiscardText, Narration: progress.Narration})
 			})
 		} else {
 			ctx = llmkit.WithStreamRetry(ctx, func() {
@@ -225,11 +236,18 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			})
 			err = conv.SendStream(ctx, cb)
 		}
-		if err != nil || ctx.Err() != nil {
-			if err == nil {
-				err = ctx.Err()
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil && strings.TrimSpace(full) == "" {
+			err = llmkit.ErrEmptyStreamAnswer
+		}
+		if err != nil {
+			if errors.Is(err, llmkit.ErrEmptyStreamAnswer) {
+				emit("chat_stream_error", map[string]any{"message": err.Error(), "retryable": true})
+			} else {
+				emit("chat_stream_error", streamErrorMessage(ctx, err))
 			}
-			emit("chat_stream_error", streamErrorMessage(ctx, err))
 			return
 		}
 
@@ -247,7 +265,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 		// 保存用户消息时记录附件（图片）
 		stored.Messages = append(stored.Messages,
 			ChatMessageRecord{Role: "user", Content: text, Attachments: imagePaths, PDFAnchors: anchors, CreatedAt: timestamp},
-			ChatMessageRecord{Role: "assistant", Content: full, PDFSources: sources, ModelUsage: usage, CreatedAt: timestamp},
+			ChatMessageRecord{Role: "assistant", Content: full, PDFSources: sources, ModelUsage: usage, CreatedAt: timestamp, ToolNarration: narration, AnswerStatus: string(answerStatus)},
 		)
 		stored.MessageCount = len(stored.Messages)
 		stored.LastMessagePreview = clippedPreview(full)
@@ -266,7 +284,7 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 			return
 		}
 
-		emit("chat_done", full)
+		emit("chat_done", stored.Messages[len(stored.Messages)-1])
 		if autoTitle {
 			job := sessionTitleJob{
 				client: c.sidebar.client, scope: scope, sessionID: sessionID,

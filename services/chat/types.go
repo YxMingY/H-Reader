@@ -54,14 +54,16 @@ type ChatSessionSummary struct {
 //   - 向前端返回完整对话历史供 UI 渲染
 //   - 独立于 LLM 状态存储（应用层维护的消息列表）
 type ChatMessageRecord struct {
-	ModelUsage  []ModelRequestUsage `json:"modelUsage,omitempty"`
-	PDFAnchor   *PDFAnchor          `json:"pdfAnchor,omitempty"`
-	PDFAnchors  []PDFAnchor         `json:"pdfAnchors,omitempty"`
-	PDFSources  []PDFSource         `json:"pdfSources,omitempty"`
-	Role        string              `json:"role"`                  // "user" 或 "assistant"
-	Content     string              `json:"content"`               // 消息内容（文本）
-	Attachments []string            `json:"attachments,omitempty"` // 附件列表（图片路径或 base64）
-	CreatedAt   string              `json:"created_at"`            // RFC3339 时间戳
+	ToolNarration []string            `json:"toolNarration,omitempty"`
+	AnswerStatus  string              `json:"answerStatus,omitempty"`
+	ModelUsage    []ModelRequestUsage `json:"modelUsage,omitempty"`
+	PDFAnchor     *PDFAnchor          `json:"pdfAnchor,omitempty"`
+	PDFAnchors    []PDFAnchor         `json:"pdfAnchors,omitempty"`
+	PDFSources    []PDFSource         `json:"pdfSources,omitempty"`
+	Role          string              `json:"role"`                  // "user" 或 "assistant"
+	Content       string              `json:"content"`               // 消息内容（文本）
+	Attachments   []string            `json:"attachments,omitempty"` // 附件列表（图片路径或 base64）
+	CreatedAt     string              `json:"created_at"`            // RFC3339 时间戳
 }
 
 // ChatSessionDetail 完整会话详情（前端查看会话时返回）
@@ -128,8 +130,9 @@ type storedChatSession struct {
 
 // streamChunk carries the zero-based position assigned before Wails dispatch.
 type streamChunk struct {
-	Sequence int    `json:"sequence"`
-	Text     string `json:"text"`
-	Status   string `json:"status,omitempty"`
-	Reset    bool   `json:"reset,omitempty"`
+	Sequence  int    `json:"sequence"`
+	Text      string `json:"text"`
+	Status    string `json:"status,omitempty"`
+	Reset     bool   `json:"reset,omitempty"`
+	Narration string `json:"narration,omitempty"`
 }

@@ -28,6 +28,10 @@
           <div v-if="displayedStatus?.index === index" class="chat-answer-status" role="status">
             {{ displayedStatus.text }}
           </div>
+          <details v-if="message.toolNarration?.length" class="chat-tool-narration">
+            <summary>查阅过程</summary>
+            <p v-for="(text, step) in message.toolNarration" :key="step">{{ text }}</p>
+          </details>
           <div
             v-if="message.content"
             class="chat-message-content markdown-body"
@@ -35,6 +39,19 @@
             @click="copyCodeBlock"
             v-html="getRenderedHtml(index)"
           ></div>
+          <div v-if="message.answerStatus" class="chat-answer-status chat-answer-completion">
+            <span>{{ message.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}</span>
+            <button
+              v-if="index === messages.length - 1"
+              class="chat-continue-button"
+              type="button"
+              :disabled="continuationDisabled"
+              @click="emit('continue-answer')"
+            >继续回答</button>
+          </div>
+          <div v-else-if="!message.content && message.pdfSources?.length" class="chat-answer-status">
+            此轮没有保存回答正文
+          </div>
         </template>
         <!-- 用户消息：显示文本和图片附件 -->
         <div v-else class="chat-message-user">
@@ -138,6 +155,7 @@ import { copyCodeBlock, copyText } from '../composables/chatCopy';
 // ========================================
 
 const props = defineProps({
+  continuationDisabled: Boolean,
   /** 消息列表数据 */
   messages: {
     type: Array,
@@ -198,7 +216,8 @@ const emit = defineEmits([
   /** 滚动事件，向父组件传递 */
   'scroll',
   /** 编辑消息事件，传递消息内容 */
-  'edit-message'
+  'edit-message',
+  'continue-answer'
 ]);
 
 // ========================================
@@ -484,7 +503,7 @@ onBeforeUnmount(() => {
 
 .chat-answer-status {
   margin-bottom: 4px;
-  color: #536278;
+  color: var(--text-secondary, var(--reader-ink));
   font-size: 13px;
 }
 
@@ -553,6 +572,62 @@ onBeforeUnmount(() => {
 .attachment-image:hover {
   transform: scale(1.05);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.chat-tool-narration {
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--reader-line);
+  background: var(--reader-group);
+  color: var(--reader-ink);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.chat-tool-narration summary {
+  cursor: pointer;
+}
+
+.chat-tool-narration p {
+  margin: 0.35rem 0 0.35rem 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-answer-completion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 8px;
+}
+
+.chat-continue-button {
+  padding: 2px 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--reader-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-continue-button:hover:not(:disabled),
+.chat-continue-button:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chat-continue-button:focus-visible,
+.chat-tool-narration summary:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.chat-continue-button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .chat-message.assistant {

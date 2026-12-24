@@ -109,6 +109,7 @@ func (c *ChatService) LoadSession(scopeType, bookPath, sessionID string) (ChatSe
 		return ChatSessionDetail{}, err
 	}
 
+	restoreToolNarration(stored)
 	detail := ChatSessionDetail{
 		Context:  c.sessionContext(stored),
 		Summary:  summaryFromStoredSession(stored),
@@ -117,6 +118,29 @@ func (c *ChatService) LoadSession(scopeType, bookPath, sessionID string) (ChatSe
 	}
 
 	return detail, nil
+}
+
+// Older sidebar sessions kept the narration only in their model history.
+func restoreToolNarration(stored *storedChatSession) {
+	var answers []string
+	var indexes []int
+	var needsNarration bool
+	for i, message := range stored.Messages {
+		if message.Role == "assistant" {
+			answers = append(answers, message.Content)
+			indexes = append(indexes, i)
+			needsNarration = needsNarration || len(message.ToolNarration) == 0
+		}
+	}
+	if !needsNarration || !strings.Contains(stored.LLMStateJSON, `"tool_messages"`) {
+		return
+	}
+	for i, narration := range llmkit.SavedToolNarration(stored.LLMStateJSON, answers) {
+		message := &stored.Messages[indexes[i]]
+		if len(message.ToolNarration) == 0 {
+			message.ToolNarration = narration
+		}
+	}
 }
 
 // DeleteSession 删除指定会话

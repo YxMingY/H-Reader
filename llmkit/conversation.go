@@ -367,12 +367,20 @@ func (conv *Conversation) SendStream(ctx context.Context, callback StreamCallbac
 		if err != nil {
 			return err
 		}
+		if err := reply.finishError(); err != nil {
+			return err
+		}
 		malformed := malformedToolOutput(reply.Content) || len(reply.ToolCalls) > 0
-		if !malformed && (attempt == 0 || strings.TrimSpace(reply.Content) != "") {
-			conv.commitTurn(conversationTurn{User: userMsg, Assistant: reply})
+		empty := strings.TrimSpace(reply.Content) == ""
+		if !malformed && !empty {
+			conv.commitTurn(conversationTurn{User: userMsg, Assistant: reply.ChatCompletionMessage})
+			reply.reportStatus(ctx)
 			return nil
 		}
 		if attempt > 0 || (emitted && reset == nil) {
+			if !malformed && empty {
+				return ErrEmptyStreamAnswer
+			}
 			return errMalformedToolOutput
 		}
 		if reset != nil {

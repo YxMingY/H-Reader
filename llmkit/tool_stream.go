@@ -3,6 +3,7 @@ package llmkit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -71,6 +72,7 @@ type ToolStreamProgress struct {
 	Calls, MaxCalls int
 	Phase           ToolStreamPhase
 	DiscardText     bool
+	Narration       string
 	ToolName        string
 	Arguments       json.RawMessage
 }
@@ -119,6 +121,8 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	// still ask the model to finish and correct one invalid closing response.
 	if len(definitions) > 0 {
 		used += conv.counter().toolClosingCost()
+	} else {
+		used += conv.counter().estimateMessage(openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
 	}
 	if used > limit {
 		return fmt.Errorf("PDF question exceeds the model context budget")
@@ -157,6 +161,9 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 		if err != nil {
 			return err
 		}
+		if err := reply.finishError(); err != nil {
+			return err
+		}
 		if finalizing && (len(reply.ToolCalls) > 0 || strings.TrimSpace(reply.Content) == "" || malformedToolOutput(reply.Content)) {
 			if progress != nil {
 				progress(ToolStreamProgress{Phase: ToolStreamFinalizing, DiscardText: true})
@@ -166,13 +173,27 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 				history = append(history, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
 				continue
 			}
-			reply = openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: toolLimitFallback}
+			if len(reply.ToolCalls) == 0 && strings.TrimSpace(reply.Content) == "" {
+				return ErrEmptyStreamAnswer
+			}
+			reply = streamRound{ChatCompletionMessage: openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: toolLimitFallback}}
 			// The fallback did not arrive through the model stream.
 			if live != nil {
 				if err := callback(reply.Content); err != nil {
 					return err
 				}
 			}
+		}
+		if len(reply.ToolCalls) == 0 && strings.TrimSpace(reply.Content) == "" {
+			if retryingFinalAnswer {
+				return ErrEmptyStreamAnswer
+			}
+			retryingFinalAnswer = true
+			if progress != nil {
+				progress(ToolStreamProgress{Phase: ToolStreamRetrying, DiscardText: true})
+			}
+			history = append(history, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: finalAnswerInstruction})
+			continue
 		}
 		if malformedToolOutput(reply.Content) {
 			if retryingFinalAnswer {
@@ -191,7 +212,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 			}
 			continue
 		}
-		if retryingFinalAnswer && (len(reply.ToolCalls) > 0 || strings.TrimSpace(reply.Content) == "") {
+		if retryingFinalAnswer && len(reply.ToolCalls) > 0 {
 			return errMalformedToolOutput
 		}
 		if len(reply.ToolCalls) == 0 {
@@ -204,8 +225,9 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 				Evidence:     options.Evidence,
 				User:         original,
 				ToolMessages: history[toolStart:toolEnd],
-				Assistant:    reply,
+				Assistant:    reply.ChatCompletionMessage,
 			})
+			reply.reportStatus(ctx)
 			return nil
 		}
 		if len(req.Tools) == 0 {
@@ -218,10 +240,10 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 			continue
 		}
 		if progress != nil {
-			progress(ToolStreamProgress{Phase: ToolStreamThinking, DiscardText: true})
+			progress(ToolStreamProgress{Phase: ToolStreamThinking, DiscardText: true, Narration: strings.TrimSpace(reply.Content)})
 		}
-		history = append(history, reply)
-		serialized, _ := json.Marshal(reply)
+		history = append(history, reply.ChatCompletionMessage)
+		serialized, _ := json.Marshal(reply.ChatCompletionMessage)
 		used += conv.counter()(string(serialized))
 		var images []openai.ChatCompletionMessage
 		for index, call := range reply.ToolCalls {
@@ -285,9 +307,10 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 	}
 }
 
-func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatCompletionRequest, live StreamCallback) (openai.ChatCompletionMessage, error) {
-	reply := openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant}
-	stream, err := conv.openObservedStream(ctx, req)
+func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatCompletionRequest, live StreamCallback) (streamRound, error) {
+	reply := streamRound{ChatCompletionMessage: openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant}}
+	boundary := streamBoundary{}
+	stream, err := conv.openObservedStream(context.WithValue(ctx, streamBoundaryKey{}, &boundary), req)
 	if err != nil {
 		return reply, err
 	}
@@ -299,7 +322,8 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 	var usage *openai.Usage
 	for {
 		response, err := stream.Recv()
-		if err == io.EOF && ctx.Err() == nil {
+		if (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) && ctx.Err() == nil {
+			reply.interrupted = (boundary.observed && !boundary.done && reply.finish == "") || errors.Is(err, io.ErrUnexpectedEOF)
 			break
 		}
 		if err != nil {
@@ -315,6 +339,9 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 			continue
 		}
 		choice := response.Choices[0]
+		if choice.FinishReason != "" && choice.FinishReason != openai.FinishReasonNull {
+			reply.finish = choice.FinishReason
+		}
 		delta := choice.Delta
 		content.WriteString(delta.Content)
 		if live != nil && len(calls) == 0 && len(delta.ToolCalls) == 0 {

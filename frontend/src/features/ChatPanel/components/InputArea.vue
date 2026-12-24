@@ -98,7 +98,7 @@
       <span class="composer-shortcut" :title="shortcutLabel">{{ shortcutLabel }}</span>
       <!-- 发送和停止共用一个按钮 -->
       <button class="chat-header-btn primary" type="button" @click="sending ? emit('stop-message') : sendMessage()" :disabled="sending ? stopping : sendDisabled">
-        {{ sending ? '停止' : '发送' }}
+        {{ sending ? '停止' : retryableAnswer ? '重试' : '发送' }}
       </button>
     </div>
 
@@ -143,6 +143,7 @@ const props = defineProps({
     required: true
   },
   stopping: Boolean,
+  retryableAnswer: Boolean,
   /** 是否正在发送消息 */
   sending: {
     type: Boolean,

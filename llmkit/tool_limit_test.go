@@ -26,7 +26,6 @@ func TestToolLimitFinalizesAndPreservesHistory(t *testing.T) {
 		{name: "corrects_extra_call", invalidFinals: 1, invalidKind: "call"},
 		{name: "repeated_calls_save_fallback", invalidFinals: 2, invalidKind: "call"},
 		{name: "repeated_dsml_saves_fallback", invalidFinals: 2, invalidKind: "dsml"},
-		{name: "empty_answers_save_fallback", invalidFinals: 2, invalidKind: "empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []openai.ChatCompletionRequest

@@ -246,6 +246,20 @@ export class ChatMessageRecord {
         if (/** @type {any} */(false)) {
             /**
              * @member
+             * @type {string[] | undefined}
+             */
+            this["toolNarration"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["answerStatus"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
              * @type {ModelRequestUsage[] | undefined}
              */
             this["modelUsage"] = undefined;
@@ -313,26 +327,30 @@ export class ChatMessageRecord {
      * @returns {ChatMessageRecord}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType6;
-        const $$createField1_0 = $$createType8;
-        const $$createField2_0 = $$createType9;
-        const $$createField3_0 = $$createType11;
-        const $$createField6_0 = $$createType0;
+        const $$createField0_0 = $$createType0;
+        const $$createField2_0 = $$createType6;
+        const $$createField3_0 = $$createType8;
+        const $$createField4_0 = $$createType9;
+        const $$createField5_0 = $$createType11;
+        const $$createField8_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("toolNarration" in $$parsedSource) {
+            $$parsedSource["toolNarration"] = $$createField0_0($$parsedSource["toolNarration"]);
+        }
         if ("modelUsage" in $$parsedSource) {
-            $$parsedSource["modelUsage"] = $$createField0_0($$parsedSource["modelUsage"]);
+            $$parsedSource["modelUsage"] = $$createField2_0($$parsedSource["modelUsage"]);
         }
         if ("pdfAnchor" in $$parsedSource) {
-            $$parsedSource["pdfAnchor"] = $$createField1_0($$parsedSource["pdfAnchor"]);
+            $$parsedSource["pdfAnchor"] = $$createField3_0($$parsedSource["pdfAnchor"]);
         }
         if ("pdfAnchors" in $$parsedSource) {
-            $$parsedSource["pdfAnchors"] = $$createField2_0($$parsedSource["pdfAnchors"]);
+            $$parsedSource["pdfAnchors"] = $$createField4_0($$parsedSource["pdfAnchors"]);
         }
         if ("pdfSources" in $$parsedSource) {
-            $$parsedSource["pdfSources"] = $$createField3_0($$parsedSource["pdfSources"]);
+            $$parsedSource["pdfSources"] = $$createField5_0($$parsedSource["pdfSources"]);
         }
         if ("attachments" in $$parsedSource) {
-            $$parsedSource["attachments"] = $$createField6_0($$parsedSource["attachments"]);
+            $$parsedSource["attachments"] = $$createField8_0($$parsedSource["attachments"]);
         }
         return new ChatMessageRecord(/** @type {Partial<ChatMessageRecord>} */($$parsedSource));
     }

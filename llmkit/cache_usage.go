@@ -21,8 +21,12 @@ func (client cacheUsageHTTPClient) Do(request *http.Request) (*http.Response, er
 	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 || response.Body == nil {
 		return response, err
 	}
-	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
-		response.Body = &cacheUsageStream{body: response.Body, reader: bufio.NewReader(response.Body)}
+	boundary, _ := request.Context().Value(streamBoundaryKey{}).(*streamBoundary)
+	if boundary != nil || strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		if boundary != nil {
+			*boundary = streamBoundary{observed: true}
+		}
+		response.Body = &cacheUsageStream{body: response.Body, reader: bufio.NewReader(response.Body), boundary: boundary}
 		return response, nil
 	}
 	body, err := io.ReadAll(response.Body)
@@ -71,10 +75,11 @@ func normalizeCacheUsage(body []byte) []byte {
 
 // Transform one SSE line at a time so text remains available as it arrives.
 type cacheUsageStream struct {
-	body    io.ReadCloser
-	reader  *bufio.Reader
-	pending []byte
-	err     error
+	body     io.ReadCloser
+	reader   *bufio.Reader
+	pending  []byte
+	err      error
+	boundary *streamBoundary
 }
 
 func (stream *cacheUsageStream) Read(p []byte) (int, error) {
@@ -85,8 +90,15 @@ func (stream *cacheUsageStream) Read(p []byte) (int, error) {
 		stream.pending, stream.err = stream.reader.ReadBytes('\n')
 		if bytes.HasPrefix(stream.pending, []byte("data:")) {
 			data := bytes.TrimSpace(stream.pending[len("data:"):])
+			done := bytes.Equal(data, []byte("[DONE]"))
+			if done && stream.boundary != nil {
+				stream.boundary.done = true
+			}
 			normalized := normalizeCacheUsage(data)
-			if !bytes.Equal(data, normalized) {
+			// ReadBytes in the SDK drops a final line without a newline. A
+			// complete frame still carries usable text even if the stream broke.
+			completeTail := stream.err != nil && (done || json.Valid(data))
+			if !bytes.Equal(data, normalized) || completeTail {
 				stream.pending = append(append([]byte("data: "), normalized...), '\n')
 			}
 		}

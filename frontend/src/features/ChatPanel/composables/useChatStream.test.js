@@ -249,6 +249,37 @@ test('shared stream processing replaces retry text and clears status when ordere
 });
 
 
+test('tool narration survives a reset and the saved message restores a missed chunk', async () => {
+  const view = mountSender(multipleAnchors);
+  try {
+    await view.chat.sendMessage();
+    await view.chat.onStreamChunk({ data: { sequence: 0, text: 'Checking PDF' } });
+    await view.chat.onStreamChunk({ data: { sequence: 1, text: '', reset: true, narration: 'Checking PDF' } });
+    const answer = view.messages.value.at(-1);
+    assert.equal(answer.content, '');
+    assert.deepEqual(answer.toolNarration, ['Checking PDF']);
+    await view.chat.onStreamDone({ data: {
+      role: 'assistant', content: 'Partial answer', answerStatus: 'length',
+      toolNarration: ['Checking PDF', 'Read next page'],
+    } });
+    assert.equal(answer.content, 'Partial answer');
+    assert.equal(answer.answerStatus, 'length');
+    assert.deepEqual(answer.toolNarration, ['Checking PDF', 'Read next page']);
+  } finally { view.app.unmount(); }
+});
+
+test('empty answer restores the composer and exposes retry', async () => {
+  const view = mountSender(multipleAnchors);
+  try {
+    const text = view.draft.value;
+    await view.chat.sendMessage();
+    view.chat.onStreamError({ data: { message: '模型没有返回正文，请重试', retryable: true } });
+    assert.equal(view.chat.retryableAnswer.value, true);
+    assert.equal(view.draft.value, text);
+    assert.equal(view.messages.value.length, 0);
+  } finally { view.app.unmount(); }
+});
+
 test('stopping restores text, attachments and selections and ignores callbacks from the previous attempt', async () => {
   const image = { compressedDataUrl: 'data:image/png;base64,picture' };
   const view = mountSender(multipleAnchors, undefined, [image]);

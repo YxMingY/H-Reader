@@ -79,9 +79,11 @@
         :is-last-round="isLastRound"
         :handle-delete-round="handleDeleteRound"
         :handle-edit-message="handleMessageEdit"
+        :continuation-disabled="sending || changingContextBudget || returningToSessions || switchingModel || savingApiSettings"
         @scroll="handleScroll"
         @wheel.passive="handleWheel"
         @edit-message="handleEditMessage"
+        @continue-answer="continueAnswer"
       />
     
       <!-- 消息输入区域：包含附件预览、输入框和操作按钮 -->
@@ -103,6 +105,7 @@
         :attachments="attachments"
         :sending="sending"
         :stopping="stopping"
+        :retryable-answer="retryableAnswer && Boolean(errorMessage)"
         :send-disabled="changingContextBudget || returningToSessions || switchingModel || savingApiSettings"
         :model-profiles="apiSettings.profiles"
         :model-selection="apiSettings.selections.sidebar"
@@ -395,6 +398,7 @@ const {
   streamSessionId,
   streamAssistantIndex,
   streamInputEstimate,
+  retryableAnswer,
   resetStreamingState,
   sendMessage: sendStreamMessage,
   stopMessage,
@@ -411,6 +415,18 @@ const switchingModel = ref(false);
 function sendMessage(options) {
   if (switchingModel.value || props.savingApiSettings) return;
   return sendStreamMessage(options);
+}
+
+async function continueAnswer() {
+  try {
+    await sendMessage({
+      content: '请从上一条回答中断的位置继续，沿用已有的 PDF 资料和引用编号。',
+      includeAttachments: false,
+      reuseContext: true,
+    });
+  } catch {
+    // The stream handler reports the error in the composer.
+  }
 }
 
 async function selectModel(selection) {
