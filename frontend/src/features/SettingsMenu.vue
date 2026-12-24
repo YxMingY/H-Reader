@@ -4,14 +4,15 @@
       <div class="settings-panel" role="dialog" aria-modal="true" aria-label="设置">
         <div class="settings-header">
           <h3 class="settings-title">设置</h3>
-          <button class="settings-close" type="button" :disabled="saving" @click="close" aria-label="关闭设置">×</button>
+          <button class="settings-close" type="button" :disabled="saving || prompts.saving.value || closing" @click="close" aria-label="关闭设置">×</button>
         </div>
 
         <nav class="settings-tabs" aria-label="设置分类">
-          <button type="button" :disabled="importBusy" :aria-pressed="section === 'general'" @click="section = 'general'">通用</button>
-          <button type="button" :disabled="importBusy" :aria-pressed="section === 'ai'" @click="section = 'ai'">AI 配置</button>
-          <button type="button" :disabled="importBusy" :aria-pressed="section === 'data'" @click="section = 'data'">数据管理</button>
-          <button type="button" :disabled="importBusy" :aria-pressed="section === 'devices'" @click="section = 'devices'">设备连接</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'general'" @click="section = 'general'">通用</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'ai'" @click="section = 'ai'">AI 配置</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'prompts'" @click="section = 'prompts'">提示词</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'data'" @click="section = 'data'">数据管理</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'devices'" @click="section = 'devices'">设备连接</button>
         </nav>
 
         <section v-if="section === 'general'" class="settings-section">
@@ -35,6 +36,47 @@
             <option value="enter">Enter 发送</option>
             <option value="modified-enter">⌘ / Ctrl + Enter 发送</option>
           </select>
+        </section>
+
+        <section v-else-if="section === 'prompts'" class="settings-section">
+          <p class="settings-hint prompt-intro">自定义 AI 的角色与回答风格。保存后从下一次请求起生效，适用于已有和新建的会话。设置保存在本机。</p>
+          <p class="settings-hint">文档信息、工具权限和引用规则由应用自动管理。</p>
+          <p v-if="prompts.loading.value" class="settings-hint" role="status">正在读取默认提示词…</p>
+          <template v-else-if="prompts.loadError.value">
+            <p class="settings-error" role="alert">{{ prompts.loadError.value }}</p>
+            <button class="settings-button secondary" type="button" @click="prompts.load">重试</button>
+          </template>
+          <template v-else-if="activePromptEditor">
+            <div class="prompt-tabs" role="group" aria-label="提示词入口">
+              <button v-for="entry in promptEntries" :key="entry.id" type="button"
+                :aria-pressed="activePromptId === entry.id" :disabled="closing"
+                @click="activePromptId = entry.id">
+                {{ entry.label }}<span v-if="prompts.editors[entry.id].draft !== prompts.editors[entry.id].saved" class="prompt-dirty"> · 未保存</span>
+              </button>
+            </div>
+            <div :key="activePromptId" class="prompt-editor">
+              <div class="prompt-header">
+                <label class="prompt-title" :for="`${activePromptId}-system-prompt`">{{ activePromptEntry.label }}提示词</label>
+                <span class="settings-hint prompt-status" role="status">
+                  {{ activePromptEditor.custom ? '自定义' : '默认' }}<template v-if="activePromptEditor.draft !== activePromptEditor.saved"> · 未保存</template>
+                </span>
+              </div>
+              <p class="settings-hint">{{ activePromptEntry.scope }}</p>
+              <textarea :id="`${activePromptId}-system-prompt`" v-model="activePromptEditor.draft"
+                class="settings-input prompt-input" rows="12" spellcheck="false"
+                :disabled="activePromptEditor.saving || closing" @input="activePromptEditor.error = ''" />
+              <p v-if="activePromptEditor.error" class="settings-error" role="alert">{{ activePromptEditor.error }}</p>
+              <div class="prompt-footer">
+                <span class="settings-hint prompt-count">{{ Array.from(activePromptEditor.draft).length }} 字符</span>
+                <button class="settings-button secondary" type="button" :aria-label="`恢复${activePromptEntry.label}默认提示词`"
+                  :disabled="activePromptEditor.saving || closing || (!activePromptEditor.custom && activePromptEditor.draft === activePromptEditor.defaultValue)"
+                  @click="prompts.save(activePromptEntry, true)">恢复默认</button>
+                <button class="settings-button primary" type="button" :aria-label="`保存${activePromptEntry.label}提示词`"
+                  :disabled="activePromptEditor.saving || closing || activePromptEditor.draft === activePromptEditor.saved"
+                  @click="prompts.save(activePromptEntry)">{{ activePromptEditor.saving ? '保存中…' : '保存' }}</button>
+              </div>
+            </div>
+          </template>
         </section>
 
         <DevicePanel v-else-if="section === 'devices'" />
@@ -195,6 +237,8 @@ import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
 import { pdfToolLimit, pdfToolLimits } from '../composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
 import { ChatService } from '../../bindings/hreader/services/chat';
+import { promptEntries, useSystemPrompts } from './useSystemPrompts.js';
+import { confirm } from '../composables/useToast.js';
 
 const props = defineProps({
   open: Boolean,
@@ -270,6 +314,14 @@ async function clearCovers() {
   } catch { coverSize.value = '清理失败'; }
 }
 const section = ref('general');
+const prompts = useSystemPrompts(() => ChatService.GetDefaultSystemPrompts());
+const activePromptId = ref('sidebar');
+const activePromptEntry = computed(() => promptEntries.find(entry => entry.id === activePromptId.value));
+const activePromptEditor = computed(() => prompts.editors[activePromptId.value]);
+const closing = ref(false);
+watch(section, next => {
+  if (next === 'prompts') void prompts.load();
+});
 const includeProviders = ref(true);
 const includePreferences = ref(false);
 const draft = ref(null);
@@ -341,7 +393,11 @@ function sameSelection(a, b) {
 
 watch(() => props.open, (open) => {
   if (open) section.value = 'general';
-  else dismissEditor();
+  else {
+    dismissEditor();
+    prompts.clear();
+    activePromptId.value = 'sidebar';
+  }
   for (const { id } of routes) choices[id] = { ...props.settings.selections[id] };
 }, { immediate: true });
 
@@ -429,12 +485,29 @@ function dismissEditor() {
   modelName.value = '';
 }
 
-function close() {
-  if (!props.saving && !importBusy.value) {
-    dismissEditor();
-    emit('update:open', false);
+async function canClose() {
+  if (props.saving || importBusy.value || prompts.saving.value || closing.value) return false;
+  if (!prompts.dirty.value) return true;
+  closing.value = true;
+  try {
+    return await confirm({
+      title: '未保存的提示词',
+      message: '关闭设置将丢弃未保存的提示词修改。',
+      confirmText: '放弃修改',
+      cancelText: '继续编辑',
+    });
+  } finally {
+    closing.value = false;
   }
 }
+
+async function close() {
+  if (!await canClose()) return;
+  dismissEditor();
+  emit('update:open', false);
+}
+
+defineExpose({ close });
 
 async function submitProfile() {
   if (props.saving || draft.value.loadingKey) return;
@@ -443,7 +516,8 @@ async function submitProfile() {
   if (await props.saveProfile({ id, name, provider, baseUrl, models, apiKey })) dismissEditor();
 }
 
-function submitSelections() {
+async function submitSelections() {
+  if (!await canClose()) return;
   emit('save-selections', { sidebar: { ...choices.sidebar }, inline: { ...choices.inline } });
 }
 </script>
@@ -646,6 +720,7 @@ function submitSelections() {
 .settings-tabs {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
   margin-top: 12px;
 }
 
@@ -775,6 +850,83 @@ function submitSelections() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
+}
+
+.prompt-intro {
+  margin-top: 0;
+}
+
+.prompt-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 16px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: #f0f2f5;
+}
+
+.prompt-tabs button {
+  min-width: 0;
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.prompt-tabs button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--reader-accent);
+  box-shadow: 0 1px 3px rgb(30 42 60 / 12%);
+}
+
+.prompt-dirty {
+  font-size: 12px;
+}
+
+.prompt-editor {
+  margin-top: 16px;
+}
+
+.prompt-header, .prompt-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prompt-header {
+  justify-content: space-between;
+}
+
+.prompt-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prompt-status, .prompt-count {
+  margin: 0;
+}
+
+.prompt-input {
+  margin-top: 8px;
+  resize: vertical;
+  min-height: 110px;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+.prompt-footer {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.prompt-count {
+  margin-right: auto;
 }
 
 .settings-actions {

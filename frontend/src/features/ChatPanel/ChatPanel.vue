@@ -155,6 +155,7 @@ import { usePdfSelections } from './composables/usePdfSelections.js';
 import PdfReadingMode from '../../components/PdfReadingMode.vue';
 import { pdfToolsEnabled, proactivePdfReading } from '../../composables/usePdfReadingMode.js';
 import { useContextPreview } from './composables/useContextPreview.js';
+import { preferences } from '../../preferences.js';
 import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTitleEditing.js';
 
 // ========================================
@@ -454,6 +455,7 @@ const contextPreview = useContextPreview(() => ({
   vision: pdfVisionEnabled.value, proactive: proactivePdfReading.value, sending: sending.value,
   context: currentContext.value, messageCount: messages.value.length,
   modelSelection: props.apiSettings.selections.sidebar,
+  systemPrompt: preferences.getItem('hreader.sidebarSystemPrompt'),
 }), (...args) => ChatService.PreviewSessionQuestion(...args));
 
 const contextEstimate = computed(() => {

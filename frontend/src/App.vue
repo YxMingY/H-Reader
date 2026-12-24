@@ -20,7 +20,7 @@
               @feedback-end="syncFeedback = false"
               @click="toggleSettings"
             />
-            <SettingsMenu :current-pdf="currentBookPath"
+            <SettingsMenu ref="settingsMenuRef" :current-pdf="currentBookPath"
               v-model:open="settingsOpen"
               :settings="apiSettings"
               :loading="settingsLoading"
@@ -268,6 +268,7 @@ const readerRef = ref(null);
 const chatPanelRef = ref(null);
 const pageInputRef = ref(null);
 const toastRef = ref(null);
+const settingsMenuRef = ref(null);
 const imagePreviewRef = ref(null);
 
 // ========================================
@@ -284,11 +285,16 @@ const {
   settingsSaving,
   settingsError,
   loadApiSettings,
-  toggleSettings,
+  toggleSettings: toggleAppSettings,
   saveApiProfile,
   saveApiSelections,
   saveSidebarModel,
 } = useAppSettings({ chatService: ChatService });
+
+function toggleSettings() {
+  if (settingsOpen.value) void settingsMenuRef.value?.close();
+  else toggleAppSettings();
+}
 
 /**
  * 聊天面板管理
