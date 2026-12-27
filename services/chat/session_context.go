@@ -13,8 +13,10 @@ import (
 const (
 	sidebarProtectedRounds = 6
 	defaultSidebarBudget   = 262_144 + sidebarOutputReserve
-	sidebarOutputReserve   = 4096
-	minimumSidebarBudget   = 8192
+	legacyOutputReserve    = 4096
+	sidebarOutputReserve   = 8192
+	minimumSidebarInput    = 4096
+	minimumSidebarBudget   = minimumSidebarInput + sidebarOutputReserve
 	customSidebarBudget    = 1_048_576 + sidebarOutputReserve
 )
 
@@ -79,21 +81,29 @@ func sidebarBudgets(maximum, outputReserve int) []int {
 	return budgets
 }
 
-func effectiveSidebarBudget(route apiRoute, saved int) int {
-	if saved >= minimumSidebarBudget && saved <= maximumSidebarBudget(route) {
-		minimum := minimumSidebarBudget - sidebarOutputReserve + route.client.AnswerMaxTokens(sidebarOutputReserve)
-		return max(saved, minimum)
+func effectiveSidebarBudget(route apiRoute, stored *storedChatSession) int {
+	maximum := maximumSidebarBudget(route)
+	reserve := route.client.AnswerMaxTokens(sidebarOutputReserve)
+	input := defaultSidebarBudget - sidebarOutputReserve
+	if stored != nil && stored.ContextBudget >= minimumSidebarInput+legacyOutputReserve && stored.ContextBudget <= maximum {
+		// Older sessions saved only the total. Infer the previous reserve from
+		// the active reasoning mode when the original setting is unavailable.
+		previous := stored.ContextOutputReserve
+		if previous == 0 {
+			previous = route.client.AnswerMaxTokens(legacyOutputReserve)
+		}
+		input = max(minimumSidebarInput, stored.ContextBudget-previous)
 	}
-	return min(defaultSidebarBudget, maximumSidebarBudget(route))
+	return min(input+reserve, maximum)
 }
 
 func (c *ChatService) sessionContext(stored *storedChatSession) SessionContext {
-	budget := effectiveSidebarBudget(c.sidebar, stored.ContextBudget)
+	budget := effectiveSidebarBudget(c.sidebar, stored)
 	maximum := maximumSidebarBudget(c.sidebar)
 	reserve := c.sidebar.client.AnswerMaxTokens(sidebarOutputReserve)
 	return SessionContext{
 		Budget: budget, InputLimit: budget - reserve,
-		MinInputLimit: minimumSidebarBudget - sidebarOutputReserve,
+		MinInputLimit: minimumSidebarInput,
 		MaxInputLimit: maximum - reserve,
 		Budgets:       sidebarBudgets(maximum, reserve),
 	}
@@ -104,19 +114,24 @@ func (c *ChatService) SetSessionContextBudget(scopeType, bookPath, sessionID str
 	defer c.mu.Unlock()
 
 	reserve := c.sidebar.client.AnswerMaxTokens(sidebarOutputReserve)
-	minimumInput := minimumSidebarBudget - sidebarOutputReserve
-	if maximum := maximumSidebarBudget(c.sidebar); budget < minimumInput+reserve || budget > maximum {
-		return SessionContext{}, fmt.Errorf("输入上限应介于 %d 和 %d token 之间", minimumInput, maximum-reserve)
+	if maximum := maximumSidebarBudget(c.sidebar); budget < minimumSidebarInput+reserve || budget > maximum {
+		return SessionContext{}, fmt.Errorf("输入上限应介于 %d 和 %d token 之间", minimumSidebarInput, maximum-reserve)
 	}
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
 		return SessionContext{}, err
 	}
+	release, err := scope.session(sessionID).BeginActivity()
+	if err != nil {
+		return SessionContext{}, err
+	}
+	defer release()
 	stored, err := c.loadStoredSession(scope, sessionID)
 	if err != nil {
 		return SessionContext{}, err
 	}
 	stored.ContextBudget = budget
+	stored.ContextOutputReserve = reserve
 	if err := c.persistSession(scope, stored); err != nil {
 		return SessionContext{}, err
 	}
@@ -144,12 +159,20 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		client = &llmkit.Client{}
 	}
 	conv := client.NewBudgetConversation()
-	if stored.LLMStateJSON != "" {
-		if err := conv.ImportJSON(stored.LLMStateJSON); err != nil {
+	var q PDFQuestion
+	if pdf != nil {
+		q = *pdf
+	}
+	history, err := stored.requestState(&q)
+	if err != nil {
+		return llmkit.ContextPreview{}, err
+	}
+	if history != "" {
+		if err := conv.ImportJSON(history); err != nil {
 			return llmkit.ContextPreview{}, err
 		}
 	}
-	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored.ContextBudget))
+	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored))
 	prompts, err := c.systemPrompts()
 	if err != nil {
 		return llmkit.ContextPreview{}, err
@@ -163,6 +186,10 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	if message == "" && imageCount > 0 {
 		message = "请解释图片"
 	}
+	q.Message = message
+	if q.DocumentID == "" {
+		pdf = nil
+	}
 	var options *llmkit.ToolStreamOptions
 	if pdf != nil {
 		if err := pdf.validateSelections(); err != nil {
@@ -171,15 +198,14 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		if err := pdf.validateScreenshotRegions(imageCount); err != nil {
 			return llmkit.ContextPreview{}, err
 		}
-		pdf.BookPath = bookPath
-		pdf.Message = message
-		message = pdfSelectionMessage(*pdf)
+		q.BookPath = bookPath
+		pdf = &q
 		conv.SetSystemPrompt(pdfSystemPrompt(prompts.Sidebar, *pdf))
 		evidence, _, _ := preparePDFQuestion(*pdf)
 		prepared := pdfStreamOptions(*pdf, evidence)
 		options = &prepared
 	}
-	conv.AddText(message)
+	conv.AddText(sidebarText(q, pdf != nil))
 	preview, err := conv.PreviewInput(options)
 	if err == nil && pdf != nil {
 		b := &preview.Breakdown

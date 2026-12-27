@@ -138,7 +138,9 @@ func (w *writer) chat(k Key, r Record) error {
 		return err
 	}
 	h := w.plan.Result.Chats[k.ID]
-	derived := w.plan.Derived[k]
+	// A recomputed count or invalidated cache changes the header, not the
+	// identities of the common prefix or the incoming immutable rows.
+	derived := w.plan.Derived[k] && (!isTree(r) || !w.allowLocal)
 	for i, msg := range h.Messages {
 		if _, err = w.tx.Exec("INSERT INTO chat_messages VALUES(?,?,?,?)", msg.ID, k.ID, i, msg.Data); err != nil {
 			return err

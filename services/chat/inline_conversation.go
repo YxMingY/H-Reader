@@ -242,7 +242,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	}
 	c.mu.Lock()
 	client := c.inline.client
-	budget := effectiveSidebarBudget(c.inline, 0)
+	budget := effectiveSidebarBudget(c.inline, nil)
 	c.mu.Unlock()
 	if client == nil {
 		return InlineConversation{}, errors.New("请先在设置中为原地问选择供应商和模型")

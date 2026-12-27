@@ -1,0 +1,485 @@
+<template>
+  <Teleport to="body">
+    <div v-if="selection" ref="toolbar" class="inline-tools" role="toolbar" aria-label="选中文字"
+      @pointerdown.prevent>
+      <button type="button" @click="copySelection">复制</button>
+      <button type="button" :disabled="sending" @click="startAsk">原地问</button>
+    </div>
+    <section v-if="context" ref="popup" class="inline-popup" role="dialog" aria-label="原地问">
+      <header>
+        <strong>原地问</strong>
+        <button v-if="context.tip" type="button" :disabled="sending || staging"
+          :title="staging ? '请先发送或取消当前分支草稿' : undefined"
+          @click="emit('promote', context.tip)">转为分支</button>
+        <button type="button" aria-label="关闭原地问" @click="close">×</button>
+      </header>
+      <select v-if="related.length > 1" aria-label="选择原地问" :value="context.tip"
+        :disabled="sending" @change="openThread($event.target.value)">
+        <option v-for="item in related" :key="item.id" :value="item.id">{{ item.question }}</option>
+      </select>
+      <blockquote :title="context.quote">{{ context.quote }}</blockquote>
+      <div ref="history" class="inline-history" @click="copyCodeBlock">
+        <template v-for="turn in displayedTurns" :key="turn.id">
+          <div class="inline-question">{{ turn.question }}</div>
+          <div v-if="turn.answer" class="markdown-body" v-html="turn.answer"></div>
+        </template>
+        <div v-if="sending && !streamText" role="status">正在回答…</div>
+        <div v-if="error && failed" class="inline-error" role="alert">{{ error }}</div>
+      </div>
+      <form @submit.prevent="submit">
+        <textarea ref="input" v-model="draft" rows="2" aria-label="原地问问题"
+          :placeholder="context.tip ? '继续追问…' : '想了解什么？'"
+          :disabled="sending" @keydown="handleInputKey" />
+        <button type="submit" :disabled="sending || !draft.trim()">发送</button>
+      </form>
+    </section>
+  </Teleport>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { captureQuote, inlineThreads } from '../composables/inlineQuotes.js';
+import { indexTurns } from '../composables/useMessageActions.js';
+import { useTools } from '../composables/useTools.js';
+import { copyCodeBlock, copyText } from '../composables/chatCopy.js';
+
+const props = defineProps({
+  container: Object,
+  messages: { type: Array, default: () => [] },
+  treeMessages: { type: Array, default: () => [] },
+  openId: String,
+  sending: Boolean,
+  staging: Boolean,
+  error: String,
+  streamText: String,
+});
+const emit = defineEmits(['ask', 'close', 'promote', 'open']);
+const { renderMarkdown } = useTools();
+const toolbar = ref(null);
+const popup = ref(null);
+const input = ref(null);
+const history = ref(null);
+const selection = shallowRef(null);
+const localAsk = shallowRef(null);
+const pending = ref(null);
+const dismissed = ref(false);
+const draft = ref('');
+const failed = ref(false);
+const targets = shallowRef(new Map());
+const assistantSelector = '[data-role="assistant"][data-node-id]';
+
+// 同轮的两条消息共享节点，追问链只沿父节点回溯。
+const tree = computed(() => indexTurns(props.treeMessages));
+const answers = computed(() => new Map(
+  props.treeMessages.filter(m => m.role === 'assistant').map(m => [m.nodeId, m.content])
+));
+
+function thread(id) {
+  const source = tree.value.source(id);
+  if (!source || source === id) return null;
+  const turns = [];
+  let node = tree.value.nodes.get(id);
+  while (node.kind === 'inline') {
+    turns.push({ id: node.nodeId, question: node.content, answer: answers.value.get(node.nodeId) });
+    node = tree.value.nodes.get(node.parentId);
+  }
+  turns.reverse();
+  const root = tree.value.nodes.get(turns[0].id);
+  return { tip: id, source, root: root.nodeId, quote: root.quote, turns };
+}
+
+const context = computed(() => {
+  if (dismissed.value) return null;
+  return localAsk.value || thread(props.openId);
+});
+
+const threads = computed(() => inlineThreads(tree.value));
+const related = shallowRef([]);
+const activeMark = shallowRef(null);
+
+function rootsFor(mark) {
+  try {
+    const ids = JSON.parse(mark.dataset.askRoots);
+    return Array.isArray(ids) ? ids : [];
+  } catch { return []; }
+}
+
+function activateQuote(event) {
+  if (props.sending || event.isComposing) return;
+  if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+  if (event.type === 'click' && window.getSelection()?.toString().trim()) return;
+  const mark = event.target?.closest?.('.inline-quote[data-ask-roots]');
+  if (!mark) return;
+  const answer = answerFor(mark);
+  if (!answer || targets.value.get(answer.dataset.nodeId) !== answer) return;
+  const roots = rootsFor(mark);
+  const choices = threads.value.get(answer.dataset.nodeId)?.filter(t => roots.includes(t.root));
+  if (!choices?.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  related.value = choices;
+  activeMark.value = mark;
+  openThread(choices.at(-1).id);
+}
+
+// v-html may be replaced on sync. Resolve the fresh spans by thread ID;
+// active highlighting must never enter Markdown or the model prompt.
+function syncHighlight() {
+  const { root, source } = context.value || {};
+  let first;
+  for (const [id, target] of targets.value) {
+    for (const mark of target.querySelectorAll('.inline-quote[data-ask-roots]')) {
+      const active = id === source && !!root && rootsFor(mark).includes(root);
+      mark.classList.toggle('is-open', active);
+      if (active) first ??= mark;
+    }
+  }
+  if (!activeMark.value?.isConnected || !activeMark.value?.classList.contains('is-open')) activeMark.value = first;
+  if (!first || !related.value.some(item => item.root === root)) related.value = [];
+}
+watch([context, targets, threads], syncHighlight, { flush: 'post' });
+
+const savedTurns = computed(() => (context.value?.turns || []).map(turn => ({
+  ...turn, answer: renderMarkdown(turn.answer, false, { copyCode: true }),
+})));
+const displayedTurns = computed(() => {
+  const turns = savedTurns.value.slice();
+  if (pending.value) {
+    turns.push({
+      id: 'pending',
+      question: pending.value.text,
+      answer: renderMarkdown(props.streamText, props.sending, { copyCode: true }),
+    });
+  }
+  return turns;
+});
+
+function updateTargets() {
+  const visible = new Set(props.messages.filter(m => m.role === 'assistant' && !m.deleted).map(m => m.nodeId));
+  const next = new Map();
+  for (const target of props.container?.querySelectorAll(assistantSelector) || []) {
+    if (visible.has(target.dataset.nodeId)) next.set(target.dataset.nodeId, target);
+  }
+  if (selection.value && !visible.has(selection.value.source)) selection.value = null;
+  if (localAsk.value && !visible.has(localAsk.value.source)) {
+    localAsk.value = null;
+    pending.value = null;
+    draft.value = '';
+  }
+  if (next.size !== targets.value.size || [...next].some(([id, el]) => targets.value.get(id) !== el)) {
+    targets.value = next;
+  }
+}
+
+watch(() => props.container, (container, _, cleanup) => {
+  updateTargets();
+  if (!container) return;
+  const observer = new MutationObserver(() => {
+    updateTargets();
+    if (context.value?.root) syncHighlight();
+  });
+  observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-node-id'] });
+  cleanup(() => observer.disconnect());
+}, { immediate: true, flush: 'post' });
+watch(() => props.messages.map(m => m.nodeId), updateTargets, { flush: 'post' });
+
+function answerFor(node) {
+  return (node.nodeType === 1 ? node : node.parentElement)?.closest(assistantSelector);
+}
+
+function readSelection(event) {
+  if (toolbar.value?.contains(event.target)) return;
+  selection.value = null;
+  const selected = window.getSelection();
+  if (context.value || selected?.rangeCount !== 1 || selected.isCollapsed) return;
+  const range = selected.getRangeAt(0);
+  const answer = answerFor(range.startContainer);
+  if (!answer || answer !== answerFor(range.endContainer)) return;
+  const source = answer.dataset.nodeId;
+  if (targets.value.get(source) !== answer) return;
+  const content = answer.querySelector('.markdown-body');
+  if (content && (!content.contains(range.startContainer) || !content.contains(range.endContainer))) return;
+  if ([...answer.querySelectorAll('button')].some(el => range.intersectsNode(el))) return;
+  const quote = selected.toString().trim();
+  if (!quote) return;
+  const captured = content && captureQuote(content, range);
+  selection.value = { source, ...(captured || { quote }), range: range.cloneRange(), turns: [] };
+}
+
+function copySelection() {
+  copyText(selection.value.quote);
+  selection.value = null;
+}
+
+function startAsk() {
+  dismissed.value = false;
+  failed.value = false;
+  localAsk.value = selection.value;
+  selection.value = null;
+  window.getSelection()?.removeAllRanges();
+}
+
+function openThread(id) {
+  if (props.sending) return;
+  dismissed.value = false;
+  failed.value = false;
+  localAsk.value = null;
+  draft.value = '';
+  emit('open', id);
+}
+
+function close() {
+  dismissed.value = true;
+  localAsk.value = null;
+  pending.value = null;
+  draft.value = '';
+  emit('close');
+}
+
+function submit() {
+  const text = draft.value.trim();
+  if (!text || props.sending || pending.value || !context.value) return;
+  const { source, tip, quote } = context.value;
+  failed.value = false;
+  pending.value = { parentId: tip || source, quote, text };
+  if (!tip && context.value.quoteAnchor) pending.value.quoteAnchor = context.value.quoteAnchor;
+  draft.value = '';
+  emit('ask', pending.value);
+}
+
+function handleInputKey(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  submit();
+}
+
+watch(() => props.openId, () => {
+  selection.value = null;
+  if (dismissed.value && props.sending) return;
+  dismissed.value = false;
+  failed.value = false;
+  localAsk.value = null;
+  pending.value = null;
+  draft.value = '';
+});
+watch(() => props.sending, sending => {
+  if (sending) return;
+  if (props.error && pending.value) {
+    draft.value = pending.value.text;
+    failed.value = true;
+  }
+  pending.value = null;
+  nextTick(() => input.value?.focus({ preventScroll: true }));
+});
+
+// 选区可以跨越多个 Markdown 行内元素。浮窗以选区末行定位，历史追问回退到来源回答。
+function position() {
+  const panel = popup.value || toolbar.value;
+  const current = context.value || selection.value;
+  if (!panel || !current || !props.container) return;
+  const source = targets.value.get(current.source);
+  const bounds = props.container.getBoundingClientRect();
+  const left = Math.max(0, bounds.left) + 6;
+  const right = Math.min(window.innerWidth, bounds.right) - 6;
+  const top = Math.max(0, bounds.top) + 6;
+  const bottom = Math.min(window.innerHeight, bounds.bottom) - 6;
+  panel.style.visibility = right <= left || bottom <= top ? 'hidden' : '';
+  if (right <= left || bottom <= top) return;
+  panel.style.maxWidth = right - left + 'px';
+  panel.style.maxHeight = bottom - top + 'px';
+  const rows = current.range?.getClientRects() || activeMark.value?.getClientRects();
+  const rect = rows?.[rows.length - 1];
+  const anchor = rect?.height ? rect : source?.getBoundingClientRect() || bounds;
+  if (toolbar.value && (anchor.bottom < top || anchor.top > bottom)) {
+    selection.value = null;
+    return;
+  }
+  const { width, height } = panel.getBoundingClientRect();
+  const x = anchor.left + (anchor.width - width) / 2;
+  const above = anchor.top - height - 6;
+  const below = anchor.bottom + 6;
+  const fitsAbove = above >= top;
+  const y = fitsAbove && (toolbar.value || below + height > bottom) ? above : below;
+  panel.style.left = Math.max(left, Math.min(x, right - width)) + 'px';
+  panel.style.top = Math.max(top, Math.min(y, bottom - height)) + 'px';
+}
+
+watch([selection, context, targets], position, { flush: 'post' });
+watch(context, (current, previous) => {
+  if (current && !previous) {
+    input.value?.focus({ preventScroll: true });
+    if (history.value) history.value.scrollTop = history.value.scrollHeight;
+  }
+}, { flush: 'post' });
+watch(displayedTurns, () => {
+  const list = history.value;
+  if (!list) return;
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  nextTick(() => {
+    if (atEnd && history.value) history.value.scrollTop = history.value.scrollHeight;
+    position();
+  });
+});
+
+function onPointerDown(event) {
+  if (!toolbar.value?.contains(event.target)) selection.value = null;
+}
+function onKeyDown(event) {
+  if (event.key !== 'Escape' || event.isComposing || !(context.value || selection.value)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (context.value) close();
+  else selection.value = null;
+}
+function onKeyUp(event) {
+  if (event.shiftKey && event.key.startsWith('Arrow')) readSelection(event);
+}
+
+onMounted(() => {
+  document.addEventListener('click', activateQuote, true);
+  document.addEventListener('keydown', activateQuote, true);
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('pointerup', readSelection);
+  document.addEventListener('keydown', onKeyDown, true);
+  document.addEventListener('keyup', onKeyUp);
+  window.addEventListener('resize', position);
+  window.addEventListener('scroll', position, true);
+  position();
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('click', activateQuote, true);
+  document.removeEventListener('keydown', activateQuote, true);
+  document.removeEventListener('pointerdown', onPointerDown, true);
+  document.removeEventListener('pointerup', readSelection);
+  document.removeEventListener('keydown', onKeyDown, true);
+  document.removeEventListener('keyup', onKeyUp);
+  window.removeEventListener('resize', position);
+  window.removeEventListener('scroll', position, true);
+});
+</script>
+
+<style scoped>
+.inline-tools, .inline-popup {
+  color: var(--reader-ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.inline-tools button, .inline-popup button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--reader-accent);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.inline-tools button:hover, .inline-popup button:hover {
+  background: var(--reader-group);
+}
+button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.inline-tools, .inline-popup {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  box-sizing: border-box;
+  background: var(--reader-surface);
+  border: 1px solid var(--reader-line);
+  border-radius: 10px;
+  box-shadow: var(--reader-popover-shadow);
+  padding: 4px;
+}
+.inline-popup {
+  width: 360px;
+  flex-direction: column;
+  padding: 10px 12px;
+  gap: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+header, form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+header strong {
+  margin-right: auto;
+}
+header button:last-child {
+  font-size: 18px;
+  line-height: 1;
+}
+select {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--reader-ink);
+  background: var(--reader-surface);
+  border: 1px solid var(--reader-line);
+  border-radius: 6px;
+  padding: 4px;
+}
+blockquote {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--reader-accent);
+  color: var(--reader-accent);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.inline-history {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  min-height: 0;
+}
+.inline-history:empty {
+  display: none;
+}
+.inline-question {
+  margin: 8px 0;
+  padding: 6px 10px;
+  background: var(--reader-tint);
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+.inline-error {
+  color: #b43838;
+}
+.markdown-body :deep(p) {
+  margin: 6px 0;
+}
+.markdown-body :deep(pre), .markdown-body :deep(.katex-display) {
+  overflow-x: auto;
+}
+.markdown-body :deep(img) {
+  max-width: 100%;
+}
+.markdown-body :deep(a) {
+  color: var(--reader-accent);
+}
+textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  resize: none;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  background: var(--reader-surface);
+  color: inherit;
+  font: inherit;
+}
+textarea:focus {
+  outline: 1px solid var(--reader-accent);
+}
+form button[type="submit"] {
+  background: var(--reader-accent);
+  color: white;
+}
+</style>

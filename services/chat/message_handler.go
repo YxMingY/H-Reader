@@ -63,7 +63,12 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
-	conv, err := c.newSessionConversation(stored.LLMStateJSON)
+	q := PDFQuestion{Message: text, Images: imagePaths}
+	history, err := stored.requestState(&q)
+	if err != nil {
+		return "", err
+	}
+	conv, err := c.newSessionConversation(history)
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +78,7 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 	conv.SetSystemPrompt(prompts.Sidebar)
-	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored.ContextBudget))
+	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored))
 
 	for _, imgPath := range imagePaths {
 		conv.AddImage(imgPath)
@@ -97,17 +102,9 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
-	// 将用户消息和助手回复添加到消息历史
-	now := time.Now().Format(time.RFC3339)
-	stored.LLMStateJSON = state
-	stored.UpdatedAt = now
-	stored.Messages = append(stored.Messages,
-		ChatMessageRecord{Role: "user", Content: text, CreatedAt: now},
-		ChatMessageRecord{Role: "assistant", Content: reply, ModelUsage: usage, CreatedAt: now},
-	)
-	stored.MessageCount = len(stored.Messages)
-	stored.LastMessagePreview = clippedPreview(reply)
-
+	if err := stored.completeTurn(scope, q, ChatMessageRecord{Content: reply, ModelUsage: usage}, state, time.Now()); err != nil {
+		return "", err
+	}
 	if err := c.persistSession(scope, stored); err != nil {
 		return "", err
 	}
@@ -121,11 +118,19 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 
 // StreamSessionQuestion sends sequenced chunks and terminal events on request-specific channels.
 func (c *ChatService) StreamSessionQuestion(scopeType, bookPath, sessionID, message string, imagePaths []string, requestID string) error {
-	return c.streamSessionQuestion(scopeType, bookPath, sessionID, message, imagePaths, requestID, nil)
+	return c.StreamTreeQuestion(scopeType, bookPath, PDFQuestion{SessionID: sessionID, Message: message, Images: imagePaths, RequestID: requestID})
 }
 
-func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, message string, imagePaths []string, requestID string, pdf *PDFQuestion) error {
-	text := strings.TrimSpace(message)
+// StreamTreeQuestion accepts branch metadata without enabling any PDF tools.
+func (c *ChatService) StreamTreeQuestion(scopeType, bookPath string, request PDFQuestion) error {
+	request.Anchor, request.Anchors = nil, nil
+	return c.streamSessionQuestion(scopeType, bookPath, request, false)
+}
+
+func (c *ChatService) streamSessionQuestion(scopeType, bookPath string, q PDFQuestion, pdf bool) error {
+	requestID := q.RequestID
+	text := strings.TrimSpace(q.Message)
+	q.Message = text
 	if text == "" {
 		return fmt.Errorf("message cannot be empty")
 	}
@@ -136,163 +141,160 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath, sessionID, mess
 				_ = application.Get().Event.Emit(name+":"+requestID, payload)
 			}
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if parent.Err() != nil {
-			return
-		}
+		c.runSessionQuestion(parent, scopeType, bookPath, q, pdf, emit)
+	})
+}
 
-		scope, err := c.resolveScope(scopeType, bookPath)
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
+func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, bookPath string, q PDFQuestion, pdf bool, emit func(string, any)) {
+	sessionID, text := q.SessionID, q.Message
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if parent.Err() != nil {
+		return
+	}
 
-		release, err := scope.session(sessionID).BeginActivity()
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
-		defer release()
+	scope, err := c.resolveScope(scopeType, bookPath)
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
 
-		stored, err := c.loadStoredSession(scope, sessionID)
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
+	release, err := scope.session(sessionID).BeginActivity()
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+	defer release()
 
-		conv, err := c.newSessionConversation(stored.LLMStateJSON)
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
+	stored, err := c.loadStoredSession(scope, sessionID)
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
 
-		prompts, err := c.systemPrompts()
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
-		if pdf == nil {
-			conv.SetSystemPrompt(prompts.Sidebar)
-		}
-		configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored.ContextBudget))
+	history, err := stored.requestState(&q)
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+	conv, err := c.newSessionConversation(history)
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
 
-		for _, imgPath := range imagePaths {
-			conv.AddImage(imgPath)
-		}
+	prompts, err := c.systemPrompts()
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+	if !pdf {
+		conv.SetSystemPrompt(prompts.Sidebar)
+	}
+	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored))
 
-		modelText := text
-		if pdf != nil {
-			pdf.Message = text
-			modelText = pdfSelectionMessage(*pdf)
-		}
-		conv.AddText(modelText)
-		ctx, cancel := llmkit.WithStreamTimeouts(parent, streamFirstTimeout, streamIdleTimeout, streamTotalTimeout)
-		defer cancel()
+	for _, imgPath := range q.Images {
+		conv.AddImage(imgPath)
+	}
 
-		// 流式回调：每收到一个文本块就发送给前端
-		var full string
-		var narration []string
-		var answerStatus llmkit.StreamAnswerStatus
-		ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
-			answerStatus = status
-		})
-		var sequence int
-		emitChunk := func(chunk streamChunk) {
-			chunk.Sequence = sequence
-			sequence++
-			emit("chat_chunk", chunk)
-		}
-		cb := func(chunk string) error {
-			if chunk == "" {
-				return nil
-			}
-			full += chunk
-			emitChunk(streamChunk{Text: chunk})
+	conv.AddText(sidebarText(q, pdf))
+	ctx, cancel := llmkit.WithStreamTimeouts(parent, streamFirstTimeout, streamIdleTimeout, streamTotalTimeout)
+	defer cancel()
+
+	// 流式回调：每收到一个文本块就发送给前端
+	var full string
+	var narration []string
+	var answerStatus llmkit.StreamAnswerStatus
+	ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
+		answerStatus = status
+	})
+	var sequence int
+	emitChunk := func(chunk streamChunk) {
+		chunk.Sequence = sequence
+		sequence++
+		emit("chat_chunk", chunk)
+	}
+	cb := func(chunk string) error {
+		if chunk == "" {
 			return nil
 		}
+		full += chunk
+		emitChunk(streamChunk{Text: chunk})
+		return nil
+	}
 
-		var usage []ModelRequestUsage
-		ctx = observeSidebarRequests(ctx, func(estimated int) {
-			emit("chat_context", estimated)
-		}, &usage)
-		var sources []PDFSource
-		var anchors []PDFAnchor
-		if pdf != nil {
-			anchors = pdf.selectionAnchors()
-			sources, err = c.sendPDFQuestion(ctx, conv, prompts.Sidebar, *pdf, cb, func(progress llmkit.ToolStreamProgress) {
-				if progress.DiscardText {
-					full = ""
-				}
-				if progress.Narration != "" {
-					narration = append(narration, progress.Narration)
-				}
-				emitChunk(streamChunk{Status: pdfToolStatus(progress), Reset: progress.DiscardText, Narration: progress.Narration})
-			})
-		} else {
-			ctx = llmkit.WithStreamRetry(ctx, func() {
+	var usage []ModelRequestUsage
+	ctx = observeSidebarRequests(ctx, func(estimated int) {
+		emit("chat_context", estimated)
+	}, &usage)
+	var sources []PDFSource
+	if pdf {
+		sources, err = c.sendPDFQuestion(ctx, conv, prompts.Sidebar, q, cb, func(progress llmkit.ToolStreamProgress) {
+			if progress.DiscardText {
 				full = ""
-				emitChunk(streamChunk{Status: "正在重试", Reset: true})
-			})
-			err = conv.SendStream(ctx, cb)
-		}
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err == nil && strings.TrimSpace(full) == "" {
-			err = llmkit.ErrEmptyStreamAnswer
-		}
-		if err != nil {
-			if errors.Is(err, llmkit.ErrEmptyStreamAnswer) {
-				emit("chat_stream_error", map[string]any{"message": err.Error(), "retryable": true})
-			} else {
-				emit("chat_stream_error", streamErrorMessage(ctx, err))
 			}
-			return
-		}
-
-		state, err := exportSessionState(conv)
-		if err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
-
-		// 保存完整的对话历史和 LLM 状态
-		now := time.Now()
-		timestamp := now.Format(time.RFC3339Nano)
-		stored.LLMStateJSON = state
-		stored.UpdatedAt = now.Format(time.RFC3339)
-		// 保存用户消息时记录附件（图片）
-		stored.Messages = append(stored.Messages,
-			ChatMessageRecord{Role: "user", Content: text, Attachments: imagePaths, PDFAnchors: anchors, CreatedAt: timestamp},
-			ChatMessageRecord{Role: "assistant", Content: full, PDFSources: sources, ModelUsage: usage, CreatedAt: timestamp, ToolNarration: narration, AnswerStatus: string(answerStatus)},
-		)
-		stored.MessageCount = len(stored.Messages)
-		stored.LastMessagePreview = clippedPreview(full)
-
-		autoTitle := shouldGenerateSessionTitle(stored)
-		if autoTitle {
-			stored.Title = extractTitleFromFirstMessage(text)
-		}
-
-		if err := beginChatStreamSave(ctx); err != nil {
+			if progress.Narration != "" {
+				narration = append(narration, progress.Narration)
+			}
+			emitChunk(streamChunk{Status: pdfToolStatus(progress), Reset: progress.DiscardText, Narration: progress.Narration})
+		})
+	} else {
+		ctx = llmkit.WithStreamRetry(ctx, func() {
+			full = ""
+			emitChunk(streamChunk{Status: "正在重试", Reset: true})
+		})
+		err = conv.SendStream(ctx, cb)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && strings.TrimSpace(full) == "" {
+		err = llmkit.ErrEmptyStreamAnswer
+	}
+	if err != nil {
+		if errors.Is(err, llmkit.ErrEmptyStreamAnswer) {
+			emit("chat_stream_error", map[string]any{"message": err.Error(), "retryable": true})
+		} else {
 			emit("chat_stream_error", streamErrorMessage(ctx, err))
-			return
 		}
-		if err := c.persistSession(scope, stored); err != nil {
-			emit("chat_stream_error", err.Error())
-			return
-		}
+		return
+	}
 
-		emit("chat_done", stored.Messages[len(stored.Messages)-1])
-		if autoTitle {
-			job := sessionTitleJob{
-				client: c.sidebar.client, scope: scope, sessionID: sessionID,
-				fallback: stored.Title, firstReplyAt: timestamp, question: text, answer: full,
-			}
-			go c.publishSessionTitle(job)
+	state, err := exportSessionState(conv)
+	if err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+
+	answer := ChatMessageRecord{Content: full, PDFSources: sources, ModelUsage: usage, ToolNarration: narration, AnswerStatus: string(answerStatus)}
+	if err := stored.completeTurn(scope, q, answer, state, time.Now()); err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+	answer = stored.Messages[len(stored.Messages)-1]
+	answer.ModelTurn = nil
+	autoTitle := shouldGenerateSessionTitle(stored)
+	if autoTitle {
+		stored.Title = extractTitleFromFirstMessage(text)
+	}
+
+	if err := beginChatStreamSave(ctx); err != nil {
+		emit("chat_stream_error", streamErrorMessage(ctx, err))
+		return
+	}
+	if err := c.persistSession(scope, stored); err != nil {
+		emit("chat_stream_error", err.Error())
+		return
+	}
+
+	emit("chat_done", answer)
+	if autoTitle {
+		job := sessionTitleJob{
+			client: c.sidebar.client, scope: scope, sessionID: sessionID,
+			fallback: stored.Title, firstReplyAt: answer.CreatedAt, question: text, answer: full,
 		}
-	})
+		go c.publishSessionTitle(job)
+	}
 }
 
 func streamErrorMessage(ctx context.Context, err error) string {

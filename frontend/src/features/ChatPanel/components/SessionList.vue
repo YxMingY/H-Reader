@@ -119,6 +119,7 @@ import { confirmDelete } from '../../../composables/useToast';
 // ========================================
 
 const props = defineProps({
+  describeTree: Function,
   /** 会话列表数据 */
   sessions: {
     type: Array,
@@ -195,7 +196,15 @@ const deleteSession = async (sessionId, event) => {
     pointer: event.detail > 0 ? { x: event.clientX, y: event.clientY } : null,
   };
   activeMenuId.value = '';
-  const confirmed = await confirmDelete(sessionTitle, true, anchor);
+  let detail;
+  try {
+    if (props.describeTree) detail = await props.describeTree(sessionId);
+  } catch {
+    // Keep deletion available even if a damaged conversation cannot be loaded.
+    detail = '及其所有分支和原地问';
+  }
+  if (detail === null || trigger.isConnected === false) return;
+  const confirmed = await confirmDelete(`会话「${sessionTitle}」${detail ?? '及其所有分支和原地问'}`, true, anchor);
   if (confirmed) {
     emit('delete-session', sessionId);
   }

@@ -192,10 +192,10 @@ func TestLoadSessionKeepsQuotedTextForMessageCards(t *testing.T) {
 	}
 	anchors := multipleSelectionQuestion().Anchors
 	stored.Messages = []ChatMessageRecord{
-		{Role: "user", Content: "Question from selection menu", PDFAnchors: anchors[:1]},
-		{Role: "assistant", Content: "Answer"},
-		{Role: "user", Content: "Question after inserting selection", PDFAnchors: anchors},
-		{Role: "assistant", Content: "Answer"},
+		{NodeID: "a", Role: "user", Content: "Question from selection menu", PDFAnchors: anchors[:1]},
+		{NodeID: "a", Role: "assistant", Content: "Answer"},
+		{NodeID: "b", ParentID: "a", Role: "user", Content: "Question after inserting selection", PDFAnchors: anchors},
+		{NodeID: "b", ParentID: "a", Role: "assistant", Content: "Answer"},
 	}
 	if err := service.persistSession(scope, stored); err != nil {
 		t.Fatal(err)

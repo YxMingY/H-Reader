@@ -124,3 +124,36 @@ test('background reads from an old book leave the new book session intact', asyn
   assert.equal(session.activeSessionId.value, 'new');
   assert.deepEqual(session.messages.value, retained);
 });
+
+test('refreshing an inline answer updates the full index without replacing the visible path', async () => {
+  const all = [{ nodeId: 'main' }, { nodeId: 'inline', kind: 'inline' }];
+  const view = setup({
+    LoadSessionPath: async (...args) => {
+      assert.deepEqual(args, ['book', '/test.pdf', 'current', 'inline']);
+      return { summary: { session_id: 'current' }, treeMessages: all, messages: all };
+    },
+  });
+  const original = view.session.messages.value;
+  view.sending.value = true;
+  assert.equal(await view.session.loadSession('current', {
+    afterSend: true, tipId: 'inline', treeOnly: true, preserveScroll: true,
+  }), true);
+  assert.equal(view.session.messages.value, original);
+  assert.deepEqual(view.session.treeMessages.value, all);
+});
+
+test('late sync refresh cannot replace a more recent path selection', async () => {
+  let resolve;
+  const view = setup({
+    LoadSession: () => new Promise(done => { resolve = done; }),
+    LoadSessionPath: async (_s, _p, id, tip) => ({
+      summary: { session_id: id }, messages: [{ nodeId: tip }], treeMessages: [{ nodeId: tip }],
+    }),
+  });
+  const sync = view.session.loadSession('current', { background: true, preserveScroll: true });
+  await view.session.loadSession('current', { tipId: 'chosen', preserveScroll: true });
+  resolve({ summary: { session_id: 'current' }, messages: [{ nodeId: 'main' }] });
+  assert.equal(await sync, false);
+  assert.equal(view.session.messages.value[0].nodeId, 'chosen');
+  assert.equal(view.session.loadingMessages.value, false);
+});

@@ -24,7 +24,7 @@ func TestDeleteEmptySessionChecksPersistedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved.Messages = []ChatMessageRecord{{Role: "user", Content: "Saved message"}}
+	saved.Messages = []ChatMessageRecord{{NodeID: "a", Role: "user", Content: "Saved message"}}
 	if err := service.persistSession(scope, saved); err != nil {
 		t.Fatal(err)
 	}

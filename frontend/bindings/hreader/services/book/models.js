@@ -22,6 +22,13 @@ export class Annotation {
         if (/** @type {any} */(false)) {
             /**
              * @member
+             * @type {string | undefined}
+             */
+            this["nodeId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
              * @type {SelectionRegion[] | undefined}
              */
             this["selectionRegions"] = undefined;
@@ -107,10 +114,10 @@ export class Annotation {
      * @returns {Annotation}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType1;
+        const $$createField1_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selectionRegions" in $$parsedSource) {
-            $$parsedSource["selectionRegions"] = $$createField0_0($$parsedSource["selectionRegions"]);
+            $$parsedSource["selectionRegions"] = $$createField1_0($$parsedSource["selectionRegions"]);
         }
         return new Annotation(/** @type {Partial<Annotation>} */($$parsedSource));
     }

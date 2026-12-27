@@ -148,7 +148,7 @@ func validateWriteRecords(state exchange.State, assets map[string]int64) error {
 			return errInvalidWriteRecords
 		}
 	}
-	if len(usedAssets) != len(assets) {
+	if len(usedAssets) != len(assets) || exchange.ValidateTrees(state) != nil {
 		return errInvalidWriteRecords
 	}
 	targets := map[string]bool{}

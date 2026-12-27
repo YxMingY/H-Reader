@@ -1,7 +1,11 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,11 +35,11 @@ func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) 
 			t.Fatalf("%+v: got maximum %d, want %d", tc.config, maximum, tc.max)
 		}
 		const custom = sidebarOutputReserve + 7001
-		if got := effectiveSidebarBudget(route, custom); got != custom {
+		if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: custom, ContextOutputReserve: sidebarOutputReserve}); got != custom {
 			t.Fatalf("custom limit changed from %d to %d", custom, got)
 		}
-		for _, invalid := range []int{minimumSidebarBudget - 1, maximum + 1} {
-			if got := effectiveSidebarBudget(route, invalid); got != min(defaultSidebarBudget, maximum) {
+		for _, invalid := range []int{8191, maximum + 1} {
+			if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: invalid}); got != min(defaultSidebarBudget, maximum) {
 				t.Fatalf("invalid total %d should fall back to default, got %d", invalid, got)
 			}
 		}
@@ -108,11 +112,15 @@ func TestSessionPreviewUsesSavedHistoryAndCurrentPDFWithoutWriting(t *testing.T)
 	}
 	var turns []map[string]any
 	for i := 0; i < 8; i++ {
+		id := fmt.Sprintf("node%d", i)
+		stored.Messages = append(stored.Messages, ChatMessageRecord{NodeID: id, ParentID: stored.StateTip, Role: "user", Content: strings.Repeat("q", 4000)}, ChatMessageRecord{NodeID: id, ParentID: stored.StateTip, Role: "assistant", Content: strings.Repeat("a", 4000)})
+		stored.StateTip = id
 		turns = append(turns, map[string]any{"user": map[string]string{"role": "user", "content": strings.Repeat("q", 4000)}, "assistant": map[string]string{"role": "assistant", "content": strings.Repeat("a", 4000)}})
 	}
 	state, _ := json.Marshal(map[string]any{"turns": turns})
 	stored.LLMStateJSON = string(state)
-	stored.ContextBudget = 16384
+	stored.ContextBudget = 12_288 + sidebarOutputReserve
+	stored.ContextOutputReserve = sidebarOutputReserve
 	if err := service.persistSession(scope, stored); err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +198,91 @@ func TestSidebarDefaultInputLimitIs256K(t *testing.T) {
 		t.Fatal("default budget is missing from selectable presets")
 	}
 	// A previously chosen limit remains a per-session preference.
-	settings = service.sessionContext(&storedChatSession{ContextBudget: 12_288 + sidebarOutputReserve})
+	settings = service.sessionContext(&storedChatSession{ContextBudget: 12_288 + 4096})
 	if settings.InputLimit != 12_288 {
 		t.Fatalf("saved input limit changed: %+v", settings)
+	}
+}
+
+func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
+	for _, tc := range []struct {
+		level   string
+		reserve int
+	}{
+		{"", 8192}, {"low", 8192}, {"medium", 12_288}, {"high", 16_384},
+	} {
+		cfg := llmkit.Config{Provider: llmkit.ProviderOpenAI, APIKey: "test", Model: "gpt-5.2", ReasoningLevel: tc.level}
+		client, err := llmkit.NewClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := &ChatService{sidebar: apiRoute{config: cfg, client: client}}
+		for _, saved := range []struct {
+			session storedChatSession
+			input   int
+		}{
+			{storedChatSession{}, 262_144},
+			{storedChatSession{ContextBudget: 8192}, 4096},
+			{storedChatSession{ContextBudget: 32_768 + 8192, ContextOutputReserve: 8192}, 32_768},
+		} {
+			got := service.sessionContext(&saved.session)
+			if got.InputLimit != saved.input || got.Budget != saved.input+tc.reserve || got.MinInputLimit != 4096 {
+				t.Fatalf("%q: unexpected context %+v", tc.level, got)
+			}
+		}
+	}
+	service := &ChatService{sidebar: apiRoute{config: llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini"}}}
+	for total, input := range map[int]int{8192: 4096, 32_768: 28_672, 128_000: 119_808} {
+		got := service.sessionContext(&storedChatSession{ContextBudget: total})
+		if got.InputLimit != input || got.Budget != input+8192 {
+			t.Fatalf("legacy total %d: unexpected context %+v", total, got)
+		}
+	}
+}
+
+func TestSidebarRequestsUseExpandedOutputLimit(t *testing.T) {
+	dir, _ := isolatedAPIConfig(t)
+	path := filepath.Join(dir, "sample.pdf")
+	if err := os.WriteFile(path, []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MaxTokens != 8192 {
+			t.Errorf("sidebar output limit = %d, want 8192: %v", req.MaxTokens, err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer api.Close()
+	client, err := llmkit.NewClient(llmkit.Config{Provider: llmkit.ProviderOpenAI, APIKey: "test", Model: "test", BaseURL: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{sidebar: apiRoute{client: client}}
+	session, err := service.CreateSession("book", path, "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pdf := range []bool{false, true} {
+		q := PDFQuestion{SessionID: session.SessionID, Message: "question"}
+		if pdf {
+			q.BookPath, q.DocumentID, q.PageCount, q.Tools = path, "doc", 1, true
+		}
+		done := false
+		service.runSessionQuestion(context.Background(), "book", path, q, pdf, func(name string, data any) {
+			if name == "chat_stream_error" {
+				t.Fatal(data)
+			}
+			if name == "chat_done" {
+				done = true
+			}
+		})
+		if !done {
+			t.Fatalf("missing answer for pdf=%v", pdf)
+		}
 	}
 }
 
@@ -217,7 +307,7 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 		}
 		conv := (&llmkit.Client{}).NewBudgetConversation()
 		configureConversationBudget(conv, apiRoute{}, defaultSidebarBudget)
-		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, 0), sidebarProtectedRounds)
+		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, nil), sidebarProtectedRounds)
 		conv.SetSystemPrompt(pdfSystemPrompt(defaultSidebarPrompt, request))
 		conv.AddText(pdfSelectionMessage(request))
 		evidence, _, _ := preparePDFQuestion(request)

@@ -43,6 +43,7 @@ export function useSession(props, scopeBookPath, errorMessage, scrollToBottom, r
   
   /** 当前会话的消息列表：按时间顺序排列 */
   const messages = ref([]);
+  const treeMessages = ref([]);
   
   /** 加载会话列表的状态标志 */
   const loadingSessions = ref(false);
@@ -103,6 +104,7 @@ const refreshSessions = async ({ background = false, onActiveDeleted } = {}) => 
     if (activeSessionId.value && !sessions.value.some((item) => item.session_id === activeSessionId.value)) {
       onActiveDeleted?.();
       activeSessionId.value = '';
+      treeMessages.value = [];
       messages.value = [];
     }
     return true;
@@ -145,23 +147,41 @@ const upsertSessionSummary = (summary) => {
  * @param {boolean} options.keepSelection - 是否保持当前选中状态（不更新列表）
  * @param {boolean} options.preserveScroll - 是否保留当前会话的滚动状态
  */
+let detailVersion = 0;
 const loadSession = async (sessionId, options = {}) => {
-  if (!sessionId || !canLeaveSession()) return false;
+  if (!sessionId || (!options.afterSend && !canLeaveSession())) return false;
+  const request = ++detailVersion;
   const scope = props.bookKey;
   const scopeType = props.scopeType;
   const path = scopeBookPath.value;
-  const isCurrent = () => scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value &&
-    (!options.background || activeSessionId.value === sessionId);
+  const isCurrent = () => request === detailVersion && scope === props.bookKey && scopeType === props.scopeType && path === scopeBookPath.value &&
+    (!(options.background || options.afterSend) || activeSessionId.value === sessionId);
   const preserveScroll = options.preserveScroll && sessionId === activeSessionId.value;
-  if (!preserveScroll) loadingMessages.value = true;
+  loadingMessages.value = !preserveScroll;
   errorMessage.value = '';
   try {
-    const detail = await ChatService.LoadSession(scopeType, path, sessionId);
-    if (!isCurrent() || !canLeaveSession()) return false;
+    const tipId = options.tipId || '';
+    let detail = tipId
+      ? await ChatService.LoadSessionPath(scopeType, path, sessionId, tipId)
+      : await ChatService.LoadSession(scopeType, path, sessionId);
+    if (!isCurrent() || (!options.afterSend && !canLeaveSession())) return false;
+    if (options.resolveTip) {
+      const all = detail.treeMessages || detail.messages || [];
+      const selected = options.resolveTip(all);
+      if (selected && selected !== detail.messages?.at(-1)?.nodeId &&
+          (selected === '$root' || all.some(m => m.nodeId === selected && !m.deleted))) {
+        detail = await ChatService.LoadSessionPath(scopeType, path, sessionId, selected);
+        if (!isCurrent() || !canLeaveSession()) return false;
+      }
+    }
     activeSessionId.value = detail.summary.session_id;
-    messages.value = detail.messages || [];
-    if (messages.value.length) newSessionIds.delete(sessionId);
-    sessionContext.value = { sessionId: detail.summary.session_id, ...detail.context };
+    treeMessages.value = detail.treeMessages || detail.messages || [];
+    // An inline answer changes the index, never the underlying reading path.
+    if (!options.treeOnly) {
+      messages.value = detail.messages || [];
+      sessionContext.value = { sessionId: detail.summary.session_id, ...detail.context };
+    }
+    if (treeMessages.value.length) newSessionIds.delete(sessionId);
     if (!options.keepSelection) {
       upsertSessionSummary(detail.summary);
     }
@@ -171,7 +191,7 @@ const loadSession = async (sessionId, options = {}) => {
     if (isCurrent()) errorMessage.value = `加载对话失败：${err?.message || err}`;
     return false;
   } finally {
-    if (isCurrent() && !preserveScroll) loadingMessages.value = false;
+    if (request === detailVersion) loadingMessages.value = false;
   }
 };
 
@@ -238,6 +258,7 @@ const backToSessions = async () => {
   newSessionIds.delete(sessionId);
   if (activeSessionId.value !== sessionId) return;
   activeSessionId.value = '';
+  treeMessages.value = [];
   messages.value = [];
   clearInput();
   errorMessage.value = '';
@@ -263,6 +284,7 @@ const deleteSession = async (sessionId) => {
     sessions.value = sessions.value.filter((item) => item.session_id !== sessionId);
     if (activeSessionId.value === sessionId) {
       activeSessionId.value = '';
+      treeMessages.value = [];
       messages.value = [];
       if (sessions.value.length > 0) {
         await loadSession(sessions.value[0].session_id, { keepSelection: true });
@@ -306,6 +328,7 @@ return {
   activeSessionId,
   sessionContext,
   messages,
+  treeMessages,
   loadingSessions,
   loadingMessages,
   refreshSessions,

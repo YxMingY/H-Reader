@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 const appSource = readFileSync(new URL('../App.vue', import.meta.url), 'utf8');
 const openBookSource = appSource.match(/^const openBook = async \(book\) => \{[\s\S]*?^};/m)[0];
@@ -22,6 +22,34 @@ function setup() {
   const methods = new Function(...Object.keys(state), `let bookRequest = 0;\n${openBookSource}\n${goBackSource}\nreturn { openBook, goBack };`)(...Object.values(state));
   return { ...state, ...methods, sending, calls };
 }
+
+test('chat follows the visible PDF page, excluding drafts and stale readers', () => {
+  const state = setup();
+  const reader = { $props: { bookPath: state.currentBookPath.value }, currentPage: 3 };
+  state.readerRef.value = reader;
+  const scope = appSource.match(/^const chatScopeType = .*$/m)[0];
+  const page = appSource.match(/^const chatCurrentPage = computed\(\(\) => \{[\s\S]*?^\}\);/m)[0];
+  const chatPage = new Function('computed', 'view', 'currentBookPath', 'readerRef', 'totalPages',
+    `${scope}\n${page}\nreturn chatCurrentPage;`)(
+    computed, state.view, state.currentBookPath, state.readerRef, state.totalPages,
+  );
+
+  assert.match(appSource, /<ChatPanel[\s\S]*?:current-page="chatCurrentPage"/);
+  assert.equal(chatPage.value, 3);
+  state.currentPage.value = 9;
+  assert.equal(chatPage.value, 3);
+  state.readerRef.value.currentPage = 4;
+  assert.equal(chatPage.value, 4);
+  state.currentBookPath.value = '/new.pdf';
+  assert.equal(chatPage.value, undefined);
+  state.totalPages.value = 0;
+  state.readerRef.value = { $props: { bookPath: '/new.pdf' }, currentPage: 1 };
+  assert.equal(chatPage.value, undefined);
+  state.totalPages.value = 5;
+  assert.equal(chatPage.value, 1);
+  state.view.value = 'library';
+  assert.equal(chatPage.value, undefined);
+});
 
 for (const action of ['openBook', 'goBack']) {
   test(`${action} preserves the current PDF during generation, then works after completion`, async () => {
@@ -54,26 +82,64 @@ test('return to bookshelf rechecks generation after an asynchronous note save', 
 
 const annotationSource = readFileSync(new URL('./useAnnotationNavigation.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export function useAnnotationNavigation', 'function useAnnotationNavigation');
-const loadAnnotationNavigation = new Function('nextTick', 'setTimeout', `${annotationSource}\nreturn useAnnotationNavigation;`);
+const loadAnnotationNavigation = new Function('nextTick', `${annotationSource}\nreturn useAnnotationNavigation;`);
 
 for (const scenario of ['generating', 'load-blocked', 'idle']) {
   test(`pin navigation respects the session guard: ${scenario}`, async () => {
     const calls = [];
     const chatOpen = ref(false);
-    const navigation = loadAnnotationNavigation(async () => {}, callback => callback())({
+    const navigation = loadAnnotationNavigation(nextTick)({
       chatOpen,
       chatPanelRef: ref({
         canLeaveSession: () => scenario !== 'generating',
         loadSession: async id => { calls.push(['load', id]); return scenario !== 'load-blocked'; },
         scrollToMessage: index => calls.push(['scroll', index]),
+        scrollToNode: async (nodeId, index) => calls.push(['node', nodeId, index]),
       }),
       toggleChatPanel: () => { chatOpen.value = !chatOpen.value; },
     });
-    await navigation.handleNavigateToMessage({ sessionId: 'other', messageIndex: 2 });
-    assert.deepEqual(calls, scenario === 'generating' ? [] : scenario === 'load-blocked'
-      ? [['load', 'other']] : [['load', 'other'], ['scroll', 2]]);
+    for (const nodeId of [undefined, 'branch-node']) {
+      calls.length = 0;
+      await navigation.handleNavigateToMessage({ sessionId: 'other', nodeId, messageIndex: 2 });
+      const destination = nodeId ? ['node', nodeId, 2] : ['scroll', 2];
+      assert.deepEqual(calls, scenario === 'generating' ? [] : scenario === 'load-blocked'
+        ? [['load', 'other']] : [['load', 'other'], destination]);
+    }
   });
 }
+
+test('manual and saved PDF pins retain their node across reload and double-click', async () => {
+  const source = readFileSync(new URL('../features/Reader/composables/useAnnotations.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\n|^export /gm, '');
+  const useAnnotations = new Function('ref', 'AnnotationService', 'uuidv4', 'noticePdfMarkerShortcut',
+    `${source}\nreturn useAnnotations;`);
+  const saved = [];
+  const service = {
+    AddAnnotation: async (path, pin) => saved.push({ path, pin }),
+    GetAnnotations: async path => saved.filter(item => item.path === path).map(item => item.pin),
+  };
+  const navigations = [];
+  const pins = useAnnotations(ref, service, () => String(saved.length), () => {})(
+    ref('/book.pdf'), data => navigations.push(data),
+  );
+  pins.startSelectionMode('session', 3, 'answer', 'branch');
+  await pins.handlePageClick(2, 10, 20, 100, 100);
+  const reader = readFileSync(new URL('../features/Reader/Reader.vue', import.meta.url), 'utf8');
+  const callback = reader.match(/^function pinSavedMessage\([\s\S]*?^\}/m)[0];
+  const pinSavedMessage = new Function('addAnnotation', `${callback}\nreturn pinSavedMessage;`)(pins.addAnnotation);
+  const regions = [{ pageNum: 2 }];
+  const save = pinSavedMessage({ pageNum: 2, x: 0.3, y: 0.4 }, '/book.pdf', regions);
+  await save({ sessionId: 'session', nodeId: 'other', messageIndex: 2, content: 'question' });
+  assert.equal(saved[0].pin.x, 0.1);
+  assert.equal(saved[1].pin.x, 0.3);
+  assert.deepEqual(saved[1].pin.selectionRegions, regions);
+  await pins.loadAnnotations();
+  for (const pin of pins.annotations.value) pins.handlePinDoubleClick(pin);
+  assert.deepEqual(navigations, [
+    { sessionId: 'session', nodeId: 'branch', messageIndex: 3 },
+    { sessionId: 'session', nodeId: 'other', messageIndex: 2 },
+  ]);
+});
 
 test('the sidebar can still be hidden and shown while an answer is generating', async () => {
   const source = readFileSync(new URL('./useChatPanel.js', import.meta.url), 'utf8')

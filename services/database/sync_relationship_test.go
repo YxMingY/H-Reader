@@ -40,7 +40,7 @@ func TestSyncRelationshipUpgradeAndRestore(t *testing.T) {
 	}
 
 	s := openTest(t, root, false)
-	if scalar(t, s, "PRAGMA user_version") != 9 {
+	if scalar(t, s, "PRAGMA user_version") != 10 {
 		t.Fatal("V3 did not upgrade")
 	}
 	versions, err := Versions("")

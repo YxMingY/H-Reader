@@ -60,8 +60,8 @@ func TestSessionTitleGenerationAndFallback(t *testing.T) {
 			}
 			stored.Title = "How does it read?"
 			stored.Messages = []ChatMessageRecord{
-				{Role: "user", Content: "How does it read?"},
-				{Role: "assistant", Content: "It can read a half page.", CreatedAt: "first-reply"},
+				{NodeID: "a", Role: "user", Content: "How does it read?"},
+				{NodeID: "a", Role: "assistant", Content: "It can read a half page.", CreatedAt: "first-reply"},
 			}
 			stored.MessageCount = 2
 			if err := service.persistSession(scope, stored); err != nil {

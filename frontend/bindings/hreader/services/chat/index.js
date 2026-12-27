@@ -28,6 +28,7 @@ export {
     PDFScreenshotRegion,
     PDFSource,
     PDFToolResult,
+    QuoteAnchor,
     SessionContext,
     SystemPrompts
 } from "./models.js";

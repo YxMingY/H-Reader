@@ -80,7 +80,7 @@ type fixtureResponse struct {
 }
 
 type fixtureBusiness struct {
-	Sessions, Pins, BranchPins, Inline, Assets int
+	Sessions, Pins, LinkedPins, Inline, Assets int
 }
 
 type fixtureAutoTrace struct {
@@ -163,6 +163,29 @@ func TestSyncPreviewFixtureDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := svc.Handle
+	if fault := os.Getenv("HREADER_SYNC_QA_TREE_PROTOCOL"); fault != "" {
+		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
+			switch method {
+			case treePlanRPC:
+				switch fault {
+				case "old-responder":
+					return nil, errors.New("unsupported RPC")
+				case "old-request":
+					method = "write.plan"
+				case "wrong-version":
+					var req writeRequest
+					if err := json.Unmarshal(raw, &req); err != nil {
+						return nil, err
+					}
+					req.Offer.Protocol = writeProtocol - 1
+					raw, _ = json.Marshal(req)
+				}
+			case "write.plan":
+				return nil, errors.New("unexpected fallback to legacy RPC")
+			}
+			return svc.Handle(ctx, secret, method, raw)
+		}
+	}
 	if signal := os.Getenv("HREADER_SYNC_QA_VERSION_PAUSE"); signal != "" {
 		handler = func(ctx context.Context, secret []byte, method string, raw json.RawMessage) (any, error) {
 			if method == "version" {
@@ -925,15 +948,34 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}()
 		return nil
+	case "tree-delete", "tree-offline-child":
+		s := database.Session{Book: peerTestBook, ID: "shared-session"}
+		var doc map[string]any
+		if err := s.Load(&doc); err != nil {
+			return err
+		}
+		msgs := doc["messages"].([]any)
+		if req.Action == "tree-delete" {
+			msgs[4].(map[string]any)["deleted"] = true
+			return s.Save(doc)
+		}
+		doc["messages"] = append(msgs, map[string]any{"role": "user", "nodeId": "offline", "parentId": "base-4", "content": "offline", "readingPage": 7})
+		doc["stateTip"] = "offline"
+		doc["llm_state_json"] = `{"turns":[]}`
+		return s.SaveWithPins(doc, nil, []map[string]any{
+			{"id": "offline", "sessionId": s.ID, "messageIndex": 5, "nodeId": "offline", "pageNum": 7},
+			{"id": "old", "sessionId": s.ID, "messageIndex": 4, "nodeId": "base-4", "pageNum": 7},
+		})
 	case "fork", "fork-pin":
 		s := database.Session{Book: peerTestBook, ID: "shared-session"}
 		var obj map[string]any
 		if err := s.Load(&obj); err != nil {
 			return err
 		}
-		obj["messages"] = append(obj["messages"].([]any), map[string]any{"role": "user", "content": req.Token})
+		node := digest([]byte(req.Token))
+		obj["messages"] = append(obj["messages"].([]any), map[string]any{"role": "user", "content": req.Token, "nodeId": node, "parentId": "base-4"})
 		if req.Action == "fork-pin" {
-			return s.SaveWithPins(obj, nil, []map[string]any{{"id": req.Token, "sessionId": "shared-session", "messageIndex": 5, "pageNum": 1}})
+			return s.SaveWithPins(obj, nil, []map[string]any{{"id": req.Token, "sessionId": "shared-session", "messageIndex": 5, "nodeId": node, "pageNum": 1}})
 		}
 		return s.Save(obj)
 	case "inline-sample":
@@ -945,9 +987,11 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 		if err := db.QueryRow(`SELECT
 			(SELECT count(*) FROM chat_sessions),
 			(SELECT count(*) FROM annotations),
-			(SELECT count(*) FROM annotations WHERE json_extract(payload,'$.sessionId')<>'shared-session'),
+			(SELECT count(*) FROM annotations a WHERE json_extract(a.payload,'$.sessionId')='shared-session'
+    AND EXISTS(SELECT 1 FROM chat_messages m WHERE m.session_key='chat:'||a.book_hash||':shared-session'
+    AND json_extract(m.payload,'$.nodeId')=json_extract(a.payload,'$.nodeId') AND json_extract(m.payload,'$.content')=a.id)),
 			(SELECT count(*) FROM inline_anchors),
-			(SELECT count(*) FROM assets)`).Scan(&res.Business.Sessions, &res.Business.Pins, &res.Business.BranchPins, &res.Business.Inline, &res.Business.Assets); err != nil {
+			(SELECT count(*) FROM assets)`).Scan(&res.Business.Sessions, &res.Business.Pins, &res.Business.LinkedPins, &res.Business.Inline, &res.Business.Assets); err != nil {
 			return err
 		}
 		if res.Business.Assets > 0 {
@@ -1135,9 +1179,12 @@ func makePreviewFixtureProfiles(t *testing.T, sharedImage bool) (string, string)
 	}
 	messages := make([]map[string]string, 5)
 	for i := range messages {
-		messages[i] = map[string]string{"role": "user", "content": strings.Repeat("test ", 36<<10)}
+		messages[i] = map[string]string{"role": "user", "content": strings.Repeat("test ", 36<<10), "nodeId": fmt.Sprintf("base-%d", i)}
+		if i > 0 {
+			messages[i]["parentId"] = fmt.Sprintf("base-%d", i-1)
+		}
 	}
-	if err := (database.Session{Book: peerTestBook, ID: "shared-session"}).Save(map[string]any{"session_id": "shared-session", "messages": messages}); err != nil {
+	if err := (database.Session{Book: peerTestBook, ID: "shared-session"}).Save(map[string]any{"session_id": "shared-session", "treeVersion": 1, "messages": messages}); err != nil {
 		t.Fatal(err)
 	}
 	if sharedImage {
@@ -1815,8 +1862,11 @@ func TestWriteChatForkConvergence(t *testing.T) {
 		t.Log(i, p.Diagnostics.Mode, p.Local.Branches, p.Remote.Branches, p.Diagnostics.BodyRecords)
 		d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
 		for _, x := range []fixtureDevice{a, b} {
-			if n := x.ask(t, fixtureRequest{Action: "details"}).Notes; n != 2 {
-				t.Errorf("want two chats got %d", n)
+			if n := x.ask(t, fixtureRequest{Action: "details"}).Notes; n != 1 {
+				t.Errorf("want one chat got %d", n)
+			}
+			if n := x.ask(t, fixtureRequest{Action: "shared-message-count"}).Notes; n != 7 {
+				t.Errorf("want five common messages and two siblings, got %d", n)
 			}
 		}
 	}

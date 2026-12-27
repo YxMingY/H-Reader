@@ -5,6 +5,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"time"
 
 	"hreader/services/book"
@@ -48,12 +49,30 @@ type ChatSessionSummary struct {
 	LastMessagePreview string `json:"last_message_preview"` // 最后一条消息的前 80 字符预览
 }
 
+// QuoteAnchor locates a selection in the parent answer. It is display metadata only.
+type QuoteAnchor struct {
+	Start  int    `json:"start"`
+	End    int    `json:"end"`
+	Prefix string `json:"prefix"`
+	Suffix string `json:"suffix"`
+}
+
 // ChatMessageRecord 存储在会话中的单条消息记录
 //
 // 用途：
 //   - 向前端返回完整对话历史供 UI 渲染
 //   - 独立于 LLM 状态存储（应用层维护的消息列表）
 type ChatMessageRecord struct {
+	NodeID      string       `json:"nodeId,omitempty"`
+	ParentID    string       `json:"parentId,omitempty"`
+	Kind        string       `json:"kind,omitempty"`
+	Quote       string       `json:"quote,omitempty"`
+	QuoteAnchor *QuoteAnchor `json:"quoteAnchor,omitempty"`
+	ReadingPage int          `json:"readingPage,omitempty"`
+	Deleted     bool         `json:"deleted,omitempty"`
+	// ModelTurn retains PDF evidence/tool results that cannot be reconstructed
+	// from display text. It is stripped before sending messages to the UI.
+	ModelTurn     json.RawMessage     `json:"modelTurn,omitempty"`
 	ToolNarration []string            `json:"toolNarration,omitempty"`
 	AnswerStatus  string              `json:"answerStatus,omitempty"`
 	ModelUsage    []ModelRequestUsage `json:"modelUsage,omitempty"`
@@ -73,10 +92,11 @@ type ChatMessageRecord struct {
 //   - Messages: UI 显示的消息列表
 //   - LLMState: BudgetConversation.ExportJSON() 序列化后的状态
 type ChatSessionDetail struct {
-	Context  SessionContext      `json:"context"`
-	Summary  ChatSessionSummary  `json:"summary"`        // 会话元数据
-	Messages []ChatMessageRecord `json:"messages"`       // UI 显示的消息列表
-	LLMState string              `json:"llm_state_json"` // BudgetConversation 状态
+	TreeMessages []ChatMessageRecord `json:"treeMessages"`
+	Context      SessionContext      `json:"context"`
+	Summary      ChatSessionSummary  `json:"summary"`        // 会话元数据
+	Messages     []ChatMessageRecord `json:"messages"`       // UI 显示的消息列表
+	LLMState     string              `json:"llm_state_json"` // BudgetConversation 状态
 }
 
 // ============================================================================
@@ -100,6 +120,7 @@ type annotationSync struct {
 }
 
 type editedMessagePins struct {
+	ParentID     string            `json:"parentId,omitempty"`
 	MessageIndex int               `json:"message_index"`
 	Pins         []book.Annotation `json:"pins"`
 }
@@ -110,9 +131,13 @@ type editedMessagePins struct {
 //   - LLM 状态（用于恢复对话上下文）
 //   - UI 消息列表（用于前端渲染）
 type storedChatSession struct {
+	rows                  []json.RawMessage
+	TreeVersion           int                 `json:"treeVersion,omitempty"`
+	StateTip              string              `json:"stateTip,omitempty"`
 	PendingAnnotationSync *annotationSync     `json:"pending_annotation_sync,omitempty"`
 	EditedMessagePins     *editedMessagePins  `json:"edited_message_pins,omitempty"`
 	ContextBudget         int                 `json:"context_budget,omitempty"`
+	ContextOutputReserve  int                 `json:"context_output_reserve,omitempty"`
 	SchemaVersion         int                 `json:"schema_version"` // 兼容性版本号
 	SessionID             string              `json:"session_id"`
 	ScopeType             string              `json:"scope_type"`

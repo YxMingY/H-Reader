@@ -268,6 +268,8 @@ func (s *Service) Handle(ctx context.Context, secret []byte, method string, data
 		}
 		return s.serveCredentials(ctx, ch, req)
 	case "write.plan":
+		return nil, network.ErrSyncWriteUnavailable
+	case treePlanRPC:
 		ch := network.ChannelFromContext(ctx)
 		if ch == nil || ch.WriteVersion() == 0 {
 			return nil, network.ErrSyncWriteUnavailable

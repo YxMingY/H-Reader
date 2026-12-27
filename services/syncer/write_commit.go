@@ -143,7 +143,7 @@ func readDiskWrite(r database.SyncRound) (diskWrite, error) {
 		return diskWrite{}, errors.New("本机同步暂存不可用")
 	}
 	var d diskWrite
-	if json.Unmarshal(b, &d) != nil || d.Offer.ID != r.Key.ID ||
+	if json.Unmarshal(b, &d) != nil || d.Offer.Protocol != writeProtocol || d.Offer.ID != r.Key.ID ||
 		d.Offer.Scope != r.Key.Scope || d.Offer.Generation != r.Key.Generation || d.Offer.Initiator != r.Initiator {
 		return diskWrite{}, errors.New("本机同步暂存校验失败")
 	}

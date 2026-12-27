@@ -102,6 +102,18 @@ export function DeleteSession(scopeType, bookPath, sessionID) {
 }
 
 /**
+ * DeleteTreeBranch tombstones the selected subtree, never a positional suffix.
+ * @param {string} scopeType
+ * @param {string} bookPath
+ * @param {string} sessionID
+ * @param {string} nodeID
+ * @returns {$CancellablePromise<void>}
+ */
+export function DeleteTreeBranch(scopeType, bookPath, sessionID, nodeID) {
+    return $Call.ByID(3937072528, scopeType, bookPath, sessionID, nodeID);
+}
+
+/**
  * GetAPIProfileKey returns the saved key for a single profile being edited.
  * @param {string} id
  * @returns {$CancellablePromise<string>}
@@ -204,7 +216,22 @@ export function LoadSession(scopeType, bookPath, sessionID) {
 }
 
 /**
- * PrepareSessionMessageEdit removes the last round while retaining its pin positions.
+ * LoadSessionPath reads one exact ancestor chain without persisting UI navigation.
+ * @param {string} scopeType
+ * @param {string} bookPath
+ * @param {string} sessionID
+ * @param {string} tipID
+ * @returns {$CancellablePromise<$models.ChatSessionDetail>}
+ */
+export function LoadSessionPath(scopeType, bookPath, sessionID, tipID) {
+    return $Call.ByID(721724230, scopeType, bookPath, sessionID, tipID).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType8($result);
+    }));
+}
+
+/**
+ * PrepareSessionMessageEdit is the legacy two-step API. New clients pass
+ * replaceId on the send itself, so cancellation leaves even the old leaf intact.
  * @param {string} scopeType
  * @param {string} bookPath
  * @param {string} sessionID
@@ -246,22 +273,8 @@ export function RollbackInlineRound(bookPath, id, expected, createdAt) {
 }
 
 /**
- * RollbackSessionMessages 回滚会话中最新的 n 条消息对
- * 
- * 参数：
- *   - scopeType: 作用域类型（"library" 或 "book"）
- *   - bookPath:  书籍路径（scopeType=="book" 时必需）
- *   - sessionID: 会话 ID
- *   - n:         要删除的消息对数量（1 = 删除最近的 user + assistant 各一条）
- * 
- * 返回：
- *   - 实际删除的消息对数量
- *   - 错误信息（如果会话不存在或操作失败）
- * 
- * 注意：
- *   - 每条消息对包含一条用户消息和一条助手回复
- *   - 会同时回滚 History 和 Trace State
- *   - 如果 n 大于实际消息对数，会删除所有消息
+ * RollbackSessionMessages is retained for older callers. Stop at a fork:
+ * removing a shared ancestor would also remove an unrelated conversation.
  * @param {string} scopeType
  * @param {string} bookPath
  * @param {string} sessionID
@@ -418,6 +431,17 @@ export function StreamPdfSessionQuestion(request) {
  */
 export function StreamSessionQuestion(scopeType, bookPath, sessionID, message, imagePaths, requestID) {
     return $Call.ByID(39604381, scopeType, bookPath, sessionID, message, imagePaths, requestID);
+}
+
+/**
+ * StreamTreeQuestion accepts branch metadata without enabling any PDF tools.
+ * @param {string} scopeType
+ * @param {string} bookPath
+ * @param {$models.PDFQuestion} request
+ * @returns {$CancellablePromise<void>}
+ */
+export function StreamTreeQuestion(scopeType, bookPath, request) {
+    return $Call.ByID(2993372955, scopeType, bookPath, request);
 }
 
 /**

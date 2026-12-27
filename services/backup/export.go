@@ -104,7 +104,7 @@ func Export(ctx context.Context, dest string, opt Options, report Report) error 
 		scope = "full"
 	}
 	m := Manifest{
-		Format: 1, Schema: 1, Created: time.Now().UTC(), Device: snap.Device,
+		Format: 1, Schema: 2, Created: time.Now().UTC(), Device: snap.Device,
 		Scope: scope, Counts: snap.Counts,
 		Providers:   snap.Files["data/providers.json"] != nil,
 		Preferences: opt.Full && opt.Preferences && snap.Files["config/preferences.json"] != nil,

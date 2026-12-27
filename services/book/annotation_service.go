@@ -9,6 +9,7 @@ import (
 
 // Annotation 大头针数据结构
 type Annotation struct {
+	NodeID           string            `json:"nodeId,omitempty"`
 	SelectionRegions []SelectionRegion `json:"selectionRegions,omitempty"`
 	UnderlineHidden  bool              `json:"underlineHidden,omitempty"`
 	ID               string            `json:"id"`             // 唯一标识

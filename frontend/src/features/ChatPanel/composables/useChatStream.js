@@ -50,6 +50,8 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
   const streamAssistantIndex = ref(-1);
   const streamInputEstimate = ref(null);
   let savedMessageActions;
+  const inlineAnswer = ref(null);
+  const inlineError = ref('');
   let pendingAnswer;
   let pendingSend;
   let pdfToolController;
@@ -92,6 +94,7 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
  */
 const resetStreamingState = () => {
   stopStreamEvents();
+  inlineAnswer.value = null;
   pendingAnswer = undefined;
   pendingSend = undefined;
   streamSessionId.value = '';
@@ -116,20 +119,27 @@ function restoreFailedSend() {
   pdfDraftAnchors.value = [...new Set([...anchors, ...pdfDraftAnchors.value])];
 }
 
-const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnchor, reuseContext = false } = {}) => {
+const sendMessage = async ({
+  content, includeAttachments = true, onSaved, pdfAnchor, reuseContext = false,
+  parentId = messages.value.at(-1)?.nodeId || '', kind, quote, quoteAnchor, replaceId,
+} = {}) => {
   if (sending.value) return;
 
   // 步骤 1: 验证输入
   const originalText = content ?? draft.value;
   let text = originalText.trim();
   const scopeType = props.scopeType;
+  const inline = kind === 'inline';
+  const readingPage = scopeType === 'book' && Number.isInteger(props.currentPage) && props.currentPage > 0
+    ? props.currentPage : undefined;
+  const tree = { parentId, kind, quote, quoteAnchor, readingPage, replaceId };
   const bookPath = scopeType === 'book' ? props.bookPath : '';
   const anchors = pdfAnchor ? [pdfAnchor] : (content === undefined ? [...pdfDraftAnchors.value] : []);
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
   const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
   const proactive = useTools && proactivePdfReading.value;
-  const outgoingAttachments = includeAttachments ? [...attachments.value] : [];
+  const outgoingAttachments = includeAttachments && !inline ? [...attachments.value] : [];
 
   
   // 如果只有图片没有文字，自动添加默认提示
@@ -140,10 +150,13 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
   if (!text && outgoingAttachments.length === 0) return;
 
   // 步骤 2: 初始化状态
-  errorMessage.value = '';
-  retryableAnswer.value = false;
+  inlineError.value = '';
+  if (!inline) {
+    errorMessage.value = '';
+    retryableAnswer.value = false;
+  }
   sending.value = true;
-  const attempt = { text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
+  const attempt = { inline, text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
   pendingSend = attempt;
 
   try {
@@ -175,39 +188,39 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
     // 准备附件数据（用于立即显示）- 使用压缩后的图片
     const pendingImages = outgoingAttachments.map((item) => item.compressedDataUrl);
     
-    // 创建用户消息（包含附件）
-    messages.value.push({ 
-      role: 'user', 
-      content: text, 
-      attachments: pendingImages.length > 0 ? pendingImages : undefined,
-      pdfAnchors: anchors.length ? anchors : undefined,
-      created_at: localNow 
-    });
-    
-    // 创建 assistant 占位消息
-    messages.value.push({ role: 'assistant', content: '', status: '思考中', created_at: localNow });
-    
-    // 步骤 5: 设置流式追踪状态
+    const answer = { role: 'assistant', content: '', status: '思考中', created_at: localNow };
     streamSessionId.value = sessionId;
     annotationContext = { bookPath, reader };
-    streamAssistantIndex.value = messages.value.length - 1;
-    pendingAnswer = messages.value[streamAssistantIndex.value];
-    attempt.user = messages.value[streamAssistantIndex.value - 1];
+    if (inline) {
+      // Never insert the question, partial answer or failed draft into the main path.
+      inlineAnswer.value = answer;
+      pendingAnswer = inlineAnswer.value;
+    } else {
+      messages.value.push({
+        role: 'user', content: text, readingPage,
+        attachments: pendingImages.length ? pendingImages : undefined,
+        pdfAnchors: anchors.length ? anchors : undefined,
+        created_at: localNow,
+      }, answer);
+      streamAssistantIndex.value = messages.value.length - 1;
+      pendingAnswer = messages.value[streamAssistantIndex.value];
+      attempt.user = messages.value[streamAssistantIndex.value - 1];
+    }
     const firstCrop = outgoingAttachments.find(item => item.onSaved);
     const actions = [onSaved, firstCrop?.onSaved].filter(Boolean);
     if (actions.length) savedMessageActions = { scopeType, bookPath, actions };
 
     // 步骤 6: 清理输入
-    if (content === undefined) {
+    if (!inline && content === undefined) {
       if (draft.value === originalText) draft.value = '';
       pdfDraftAnchors.value = pdfDraftAnchors.value.filter(anchor => !anchors.includes(anchor));
     }
-    if (includeAttachments) {
+    if (!inline && includeAttachments) {
       attachments.value = attachments.value.filter(item => !outgoingAttachments.includes(item));
     }
     
     // 步骤 7: 滚动到底部
-    await scrollToBottom(true);
+    if (!inline) await scrollToBottom(true);
     if (pendingSend !== attempt) return;
 
     // 步骤 8: 调用后端流式 API - 发送压缩后的图片
@@ -218,19 +231,21 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
     const requestID = newStreamRequestID();
     attempt.requestID = requestID;
     startStreamEvents(attempt);
-    if (anchors.length || imageRegions.length || useTools) {
+    const request = {
+      ...tree, bookPath, sessionId, requestId: requestID, message: text, images: pendingImages,
+    };
+    if (anchors.length || imageRegions.length || useTools || (documentId && readingPage && !reuseContext)) {
       pdfToolController = new AbortController();
       eventUnsubscribers.push(listenForPdfTools({
         requestID, documentId, bookPath, execute: reader.executePdfTool, signal: pdfToolController.signal,
       }));
       attempt.started = ChatService.StreamPdfSessionQuestion({
-        bookPath, sessionId, requestId: requestID, documentId, message: text,
-        images: pendingImages, imageRegions, anchors,
+        ...request, documentId, imageRegions, anchors,
         pageCount: Number(reader.totalPages) || 0,
         maxCalls: pdfToolLimit.value, tools: useTools, vision: useTools && pdfVisionEnabled.value, proactive,
       });
     } else {
-      attempt.started = ChatService.StreamSessionQuestion(scopeType, bookPath, sessionId, text, pendingImages, requestID);
+      attempt.started = ChatService.StreamTreeQuestion(scopeType, bookPath, request);
     }
     await attempt.started;
   } catch (err) {
@@ -239,6 +254,7 @@ const sendMessage = async ({ content, includeAttachments = true, onSaved, pdfAnc
     restoreFailedSend();
     resetStreamingState();
     const errorMsg = err?.message || String(err) || '发送失败';
+    if (inline) { inlineError.value = errorMsg; return; }
     errorMessage.value = `发送失败：${errorMsg}`;
     if (content !== undefined) throw err;
   }
@@ -254,6 +270,7 @@ async function stopMessage() {
       if (pendingSend !== attempt || !await ChatService.CancelChatQuestion(attempt.requestID)) return;
     }
     if (pendingSend !== attempt) return;
+    if (attempt.inline) inlineError.value = '已停止回答';
     restoreFailedSend();
     resetStreamingState();
   } catch (error) {
@@ -273,7 +290,7 @@ const onStreamChunk = async (event) => {
   const events = acceptChunk(event?.data);
   if (!events.length) return;
   applyStreamChunks(pendingAnswer, events);
-  if (activeSessionId.value === streamSessionId.value) await scrollToBottom();
+  if (!pendingSend?.inline && activeSessionId.value === streamSessionId.value) await scrollToBottom();
 };
 
 /**
@@ -290,7 +307,8 @@ const onStreamChunk = async (event) => {
  */
 const onStreamDone = async (event) => {
   if (!streamSessionId.value || !pendingSend || pendingSend.completed) return;
-  pendingSend.completed = true;
+  const attempt = pendingSend;
+  attempt.completed = true;
   stopStreamEvents();
 
   const result = event?.data;
@@ -302,17 +320,19 @@ const onStreamDone = async (event) => {
   }
 
   const doneSessionId = streamSessionId.value;
+  const nodeId = result?.nodeId;
+  if (attempt.user && nodeId) attempt.user.nodeId = nodeId;
   const saved = savedMessageActions;
   const pinContext = annotationContext;
   let annotationError;
   if (saved) {
     try {
       // Resolve the index from saved history, which does not include optimistic rows.
-      const detail = await ChatService.LoadSession(saved.scopeType, saved.bookPath, doneSessionId);
+      const detail = await ChatService.LoadSessionPath(saved.scopeType, saved.bookPath, doneSessionId, nodeId);
       const messageIndex = detail.messages.length - 2;
       const message = detail.messages[messageIndex];
-      if (message?.role !== 'user') throw new Error('无法定位已保存的用户消息');
-      const location = { sessionId: doneSessionId, messageIndex, content: message.content };
+      if (message?.role !== 'user' || message.nodeId !== nodeId) throw new Error('无法定位已保存的用户消息');
+      const location = { sessionId: doneSessionId, nodeId: message.nodeId, messageIndex, content: message.content };
       const outcomes = await Promise.allSettled(saved.actions.map(async action => action(location)));
       const failure = outcomes.find(outcome => outcome.status === 'rejected');
       if (failure) throw failure.reason;
@@ -320,12 +340,23 @@ const onStreamDone = async (event) => {
       annotationError = `添加选区大头针失败：${error?.message || error}`;
     }
   }
-  const shouldReloadActive = activeSessionId.value === doneSessionId;
-  resetStreamingState();
-  if (shouldReloadActive) {
-    await loadSession(doneSessionId, { keepSelection: true });
+  if (pendingSend !== attempt) return;
+  // Keep navigation and deferred sync locked until the persisted path has replaced
+  // the optimistic pair. Otherwise a sync reload can land on a different sibling.
+  try {
+    if (activeSessionId.value === doneSessionId) {
+      const loaded = await loadSession(doneSessionId, {
+        afterSend: true, keepSelection: true, tipId: nodeId, treeOnly: attempt.inline,
+      });
+      if (loaded === false) {
+        if (attempt.inline) inlineError.value = errorMessage.value || '刷新原地问失败';
+        return;
+      }
+    }
+    if (pendingSend === attempt) await refreshSessions();
+  } finally {
+    if (pendingSend === attempt) resetStreamingState();
   }
-  await refreshSessions();
   if (pinContext?.bookPath && props.bookPath === pinContext.bookPath && props.readerRef === pinContext.reader) {
     try {
       await pinContext.reader?.loadAnnotations?.();
@@ -338,6 +369,11 @@ const onStreamDone = async (event) => {
 
 const onStreamError = (event) => {
   if (!pendingSend) return;
+  if (pendingSend.inline) {
+    inlineError.value = String(event?.data?.message || event?.data || '流式回复失败');
+    resetStreamingState();
+    return;
+  }
   const canRetryInComposer = !pendingSend.reuseContext;
   restoreFailedSend();
   resetStreamingState();
@@ -345,26 +381,6 @@ const onStreamError = (event) => {
   retryableAnswer.value = canRetryInComposer && result?.retryable === true && Boolean(draft.value || attachments.value.length);
   errorMessage.value = String(result?.message || result || '流式回复失败');
 };
-
-/**
- * 监听消息内容变化
- * 
- * 触发条件：
- * - 流式响应中每个分片的追加
- * 
- * 实现技巧：
- * - 将所有消息内容用特殊字符连接成字符串
- * - 任何内容变化都会改变这个字符串，从而触发 watch
- * 
- * 目的：流式响应时持续滚动，确保用户能看到最新的回复内容
- */
-watch(
-  () => messages.value.map((item) => item.content || '').join('\u0001'),
-  async () => {
-    await scrollToBottom();
-  }
-);
-
 
 function startStreamEvents(attempt) {
   const { requestID } = attempt;
@@ -405,6 +421,8 @@ onBeforeUnmount(abandonStream);
 
 
 return {
+  inlineAnswer,
+  inlineError,
   streamSessionId,
   streamAssistantIndex,
   retryableAnswer,

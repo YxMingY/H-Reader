@@ -459,7 +459,7 @@ func TestScheduledConflictMatchesManualAndFileChoice(t *testing.T) {
 		t.Fatal("manual sync accepted the unresolved conflict")
 	}
 	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, Choices: choice})
-	want := fixtureBusiness{Sessions: 5, Pins: 2, BranchPins: 1, Inline: 1, Assets: 1}
+	want := fixtureBusiness{Sessions: 4, Pins: 2, LinkedPins: 2, Inline: 1, Assets: 1}
 	for _, device := range []fixtureDevice{a, b, file} {
 		if got := device.ask(t, fixtureRequest{Action: "business"}).Business; got != want {
 			t.Fatalf("file or network branch, pin, inline, or attachment result: %+v", got)
@@ -691,7 +691,7 @@ func TestScheduledAnswerDefersOnlyLinkedRecords(t *testing.T) {
 			eventuallyFixture(t, "deferred pin and closed cursor gap", func() bool {
 				got := b.ask(t, fixtureRequest{Action: "business"}).Business
 				if side == "late receiver" {
-					return got.Sessions == before.Sessions+1 && got.Pins == before.Pins+2 && got.BranchPins == 1 && !deferred()
+					return got.Sessions == before.Sessions && messages() == beforeMessages+2 && got.Pins == before.Pins+2 && got.LinkedPins == 2 && !deferred()
 				}
 				return got.Pins == before.Pins+1 && messages() == beforeMessages+1 && !deferred()
 			})

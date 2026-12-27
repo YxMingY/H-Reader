@@ -17,13 +17,18 @@
     </div>
     <!-- 消息列表 -->
     <div v-else class="chat-message-list">
+      <template v-for="(message, index) in messages" :key="`${message.nodeId || index}-${message.role}`">
+      <BranchSwitcher
+        v-if="message.role === 'user' && message.nodeId && message.kind !== 'inline' && siblings.get(message.parentId || '')?.length > 1"
+        :turns="siblings.get(message.parentId || '')" :node-id="message.nodeId"
+        :disabled="continuationDisabled" @jump="emit('jump', $event)" />
       <div
-        v-for="(message, index) in messages"
-        :key="`${message.created_at}-${index}`"
+        :data-node-id="message.nodeId || undefined"
+        :data-role="message.role"
         class="chat-message"
         :class="message.role"
       >
-        <!-- AI 助手消息：使用 Markdown 渲染（带防抖） -->
+        <!-- AI 助手消息：使用 Markdown 渲染 -->
         <template v-if="message.role === 'assistant'">
           <div v-if="displayedStatus?.index === index" class="chat-answer-status" role="status">
             {{ displayedStatus.text }}
@@ -55,6 +60,8 @@
         </template>
         <!-- 用户消息：显示文本和图片附件 -->
         <div v-else class="chat-message-user">
+          <small v-if="message.readingPage" class="turn-meta">提问时 · PDF 第 {{ message.readingPage }} 页</small>
+          <blockquote v-if="message.quote" class="turn-quote">{{ message.quote }}</blockquote>
           <!-- 图片附件列表 -->
           <div v-if="message.attachments && message.attachments.length > 0" class="user-attachments">
             <img
@@ -87,8 +94,16 @@
               <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
             </svg>
           </button>
+          <button v-if="message.role === 'assistant' && message.nodeId" class="action-btn"
+            type="button" title="从此处分支" aria-label="从此处分支" :disabled="continuationDisabled"
+            @click="emit('branch', message.nodeId)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/>
+              <circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 7-12 2-12 8"/>
+            </svg>
+          </button>
           <button
-            v-if="readerRef"
+            v-if="readerRef && message.nodeId"
             type="button"
             class="action-btn"
             @click="startPinMode(index)"
@@ -103,6 +118,7 @@
             v-if="message.role === 'user' && isLastRound(index)"
             type="button"
             class="action-btn"
+            :disabled="continuationDisabled"
             @click="onEditMessage(index, $event)"
             title="重新编辑这条消息"
             aria-label="重新编辑这条消息"
@@ -115,6 +131,7 @@
             v-if="(message.role === 'user' || message.role === 'assistant') && isLastRound(index)"
             type="button"
             class="action-btn"
+            :disabled="continuationDisabled"
             @click="onDeleteRound(index, $event)"
             title="删除本轮对话"
             aria-label="删除本轮对话"
@@ -125,12 +142,14 @@
           </button>
         </div>
       </div>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup>
 import { sidebarAnswerSize } from '../../../composables/useAppSettings.js';
+import BranchSwitcher from './BranchSwitcher.vue';
 import PdfSelectionList from './PdfSelectionList.vue';
 /**
  * MessageDisplay - 消息展示组件
@@ -140,10 +159,12 @@ import PdfSelectionList from './PdfSelectionList.vue';
  * - 用户消息右对齐，AI 消息左对齐
  * - AI 消息支持 Markdown 渲染（代码块、列表、引用等）
  * - 暴露 messageViewportRef 供父组件控制滚动
- * - 使用防抖优化流式输出的公式渲染
+ * - 缓存独立消息的公式渲染结果
  */
 
-import { ref, watch, onBeforeUnmount } from 'vue';
+import { ref, computed } from 'vue';
+import { inlineThreads, markQuotes } from '../composables/inlineQuotes.js';
+import { indexTurns } from '../composables/useMessageActions.js';
 import PdfSourceList from './PdfSourceList.vue';
 import { useStreamStatus } from '../composables/useStreamStatus.js';
 import { confirmDelete, confirmEdit } from '../../../composables/useToast';
@@ -156,6 +177,8 @@ import { copyCodeBlock, copyText } from '../composables/chatCopy';
 
 const props = defineProps({
   continuationDisabled: Boolean,
+  treeMessages: { type: Array, default: () => [] },
+  siblings: { type: Map, default: () => new Map() },
   /** 消息列表数据 */
   messages: {
     type: Array,
@@ -215,8 +238,7 @@ const displayedStatus = useStreamStatus(() => ({
 const emit = defineEmits([
   /** 滚动事件，向父组件传递 */
   'scroll',
-  /** 编辑消息事件，传递消息内容 */
-  'edit-message',
+  'jump', 'branch',
   'continue-answer'
 ]);
 
@@ -230,93 +252,22 @@ const emit = defineEmits([
  */
 const messageViewportRef = ref(null);
 
-/**
- * 渲染后的 HTML 缓存
- * 键：消息索引，值：渲染后的 HTML 字符串
- */
-const renderedHtml = ref({});
-
-/**
- * 标记正在流式输出的消息索引集合
- * 用于跟踪哪些消息还在接收新内容
- */
-const streamingMessages = ref(new Set());
-
-/**
- * 立即渲染消息内容
- * 
- * @param {Object} message - 消息对象
- * @param {number} index - 消息索引
- */
-const renderMessage = (message, index) => {
-  // 用户消息不需要 Markdown 渲染
-  if (message.role !== 'assistant') {
-    renderedHtml.value[index] = message.content;
-    return;
-  }
-
-  // 直接渲染，不做防抖
-  renderedHtml.value[index] = props.renderMarkdown(message.content, index === props.streamingMessageIndex, { copyCode: true });
-};
-
-/**
- * 监听消息列表变化
- * - 检测新增消息或内容更新
- * - 标记流式输出状态
- * - 在输出结束后重新渲染以确保公式完整
- */
-watch(
-  () => props.messages,
-  (newMessages, oldMessages) => {
-    newMessages.forEach((message, index) => {
-      const oldMessage = oldMessages?.[index];
-      
-      // 检测是否是流式输出（内容在变化）
-      if (oldMessage && message.content !== oldMessage.content) {
-        // 标记为正在流式输出
-        streamingMessages.value.add(index);
-        
-        // 立即渲染（保持实时性）
-        renderMessage(message, index);
-      } else if (!oldMessage || message.content !== renderedHtml.value[index]) {
-        // 新消息或内容未同步，立即渲染
-        renderMessage(message, index);
-        
-        // 如果不是流式输出，清除标记
-        if (!streamingMessages.value.has(index)) {
-          // 延迟一小段时间后检查是否需要重新渲染
-          setTimeout(() => {
-            // 如果内容没有继续变化，说明输出已结束
-            if (props.messages[index]?.content === message.content) {
-              streamingMessages.value.delete(index);
-              // 重新渲染一次，确保公式完整
-              renderMessage(props.messages[index], index);
-            }
-          }, 300);
-        }
-      }
-    });
-  },
-  { deep: true, immediate: true }
-);
-
-// A stream can finish without changing the text of its last chunk.
-watch(() => props.streamingMessageIndex, (index, previousIndex) => {
-  for (const messageIndex of [previousIndex, index]) {
-    const message = props.messages[messageIndex];
-    if (message) renderMessage(message, messageIndex);
-  }
-});
-
-/**
- * 获取消息的渲染结果
- * 
- * @param {number} index - 消息索引
- * @returns {string} 渲染后的 HTML
- */
-const getRenderedHtml = (index) => {
-  return renderedHtml.value[index] || '';
-};
+// Different paths routinely reuse the same row index. Cache by message
+// identity instead; only re-render a streaming answer as its text changes,
+// including the final transition out of partial-formula mode.
+const renderedHtml = new WeakMap();
+const threads = computed(() => inlineThreads(indexTurns(props.treeMessages)));
+function getRenderedHtml(index) {
+  const message = props.messages[index];
+  const content = message.content;
+  const streaming = index === props.streamingMessageIndex;
+  const cached = renderedHtml.get(message);
+  const links = threads.value.get(message.nodeId);
+  if (cached && cached.content === content && cached.streaming === streaming && cached.links === links) return cached.html;
+  const html = markQuotes(props.renderMarkdown(content, streaming, { copyCode: true }), links);
+  renderedHtml.set(message, { content, streaming, html, links });
+  return html;
+}
 
 /**
  * 获取图片的 src
@@ -371,7 +322,7 @@ const startPinMode = (messageIndex) => {
   }
   
   console.log('启动大头针选择模式，消息索引:', messageIndex, '预览:', messagePreview);
-  props.readerRef.startSelectionMode(props.sessionId, messageIndex, messagePreview);
+  props.readerRef.startSelectionMode(props.sessionId, messageIndex, messagePreview, message.nodeId);
 };
 
 function confirmationAnchor(event) {
@@ -392,15 +343,10 @@ const onEditMessage = async (messageIndex, event) => {
     return;
   }
   
-  // 显示确认框
-  const confirmed = await confirmEdit('', confirmationAnchor(event));
-  if (!confirmed) {
-    return;
-  }
-  
-  const content = await props.handleEditMessage(messageIndex);
-  if (content) {
-    emit('edit-message', content);
+  const original = props.messages[messageIndex];
+  const confirmed = await confirmEdit('发送成功后才会替换本轮对话。', confirmationAnchor(event));
+  if (confirmed && !props.continuationDisabled && original === props.messages[messageIndex]) {
+    await props.handleEditMessage(messageIndex);
   }
 };
 
@@ -415,9 +361,9 @@ const onDeleteRound = async (messageIndex, event) => {
     return;
   }
   
-  // 显示确认框
+  const original = props.messages[messageIndex];
   const confirmed = await confirmDelete('本轮对话', true, confirmationAnchor(event));
-  if (!confirmed) {
+  if (!confirmed || props.continuationDisabled || original !== props.messages[messageIndex]) {
     return;
   }
   
@@ -435,9 +381,11 @@ const scrollToMessage = (messageIndex) => {
   }
   
   const viewport = messageViewportRef.value;
+  const original = props.messages[messageIndex];
   
   // 等待 DOM 更新完成
   setTimeout(() => {
+    if (viewport !== messageViewportRef.value || props.messages[messageIndex] !== original) return;
     // 找到目标消息元素
     const messageElements = viewport.querySelectorAll('.chat-message');
     if (messageIndex >= messageElements.length) {
@@ -484,18 +432,6 @@ defineExpose({
   scrollToMessage
 });
 
-// ========================================
-// 生命周期钩子
-// ========================================
-
-/**
- * 组件卸载时清理状态
- */
-onBeforeUnmount(() => {
-  // 清空缓存和状态
-  renderedHtml.value = {};
-  streamingMessages.value.clear();
-});
 </script>
 
 <style scoped>
@@ -655,6 +591,21 @@ onBeforeUnmount(() => {
 
 .chat-message-content.markdown-body :deep(*) {
   max-width: 100%;
+}
+
+.chat-message-content.markdown-body :deep(.inline-quote) {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dashed color-mix(in srgb, var(--reader-accent) 64%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: .22em;
+  text-decoration-skip-ink: none;
+  border-radius: 2px;
+}
+.chat-message-content.markdown-body :deep(.inline-quote:is(:hover, :focus-visible, .is-open)) {
+  background: var(--reader-tint);
+  text-decoration-style: solid;
+  text-decoration-color: var(--reader-accent);
 }
 
 .chat-message-content.markdown-body :deep(p) {
@@ -843,7 +794,10 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 
-.action-btn:hover {
+.turn-meta { color: var(--text-secondary); font-size: 11px; }
+.turn-quote { margin: 0; padding-left: 8px; border-left: 2px solid var(--accent-color); color: var(--text-secondary); }
+.action-btn:disabled { opacity: .4; cursor: default; }
+.action-btn:hover:enabled {
   background: rgba(0, 0, 0, 0.08);
   color: var(--text-primary);
 }

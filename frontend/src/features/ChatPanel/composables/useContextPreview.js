@@ -41,13 +41,15 @@ export function useContextPreview(input, requestPreview) {
       try {
         if (!current) return;
         const imageRegions = pdfScreenshotRegions(draft.attachments || [], draft.documentId);
-        const pdf = draft.documentId && (draft.tools || draft.anchors?.length || imageRegions.length) ? {
+        const tree = { parentId: draft.parentId, replaceId: draft.replaceId, readingPage: draft.readingPage };
+        const pdf = draft.documentId && (draft.tools || draft.anchors?.length || imageRegions.length || draft.readingPage) ? {
+          ...tree,
           bookPath: draft.bookPath, documentId: draft.documentId,
           pageCount: Number(draft.reader.totalPages) || 0,
           tools: draft.tools, vision: draft.tools && draft.vision,
           proactive: draft.tools && draft.proactive,
           anchors: draft.anchors || [], imageRegions,
-        } : null;
+        } : (draft.parentId || draft.readingPage ? tree : null);
         const result = await requestPreview(draft.scopeType, draft.bookPath, draft.sessionId,
           draft.text, draft.imageCount, pdf);
         if (current) {

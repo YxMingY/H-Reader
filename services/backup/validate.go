@@ -116,7 +116,7 @@ func unpackArchive(ctx context.Context, path, dir string) (Manifest, exchange.St
 			return fail(fmt.Errorf("校验失败 %s", name))
 		}
 	}
-	if json.Unmarshal(files["manifest.json"], &m) != nil || m.Format != 1 || m.Schema != 1 || m.Device == "" || m.Created.IsZero() || (m.Scope != "full" && m.Scope != "books") {
+	if json.Unmarshal(files["manifest.json"], &m) != nil || m.Format != 1 || (m.Schema != 1 && m.Schema != 2) || m.Device == "" || m.Created.IsZero() || (m.Scope != "full" && m.Scope != "books") {
 		return fail(fmt.Errorf("不支持的备份格式或版本"))
 	}
 	delete(files, "manifest.json")
@@ -309,6 +309,9 @@ func validateDB(ctx context.Context, db *sql.DB, m Manifest, sums map[string]che
 }
 
 func validateState(s exchange.State, m Manifest) error {
+	if err := exchange.ValidateTrees(s); err != nil {
+		return err
+	}
 	books := map[string]bool{}
 	for k := range s.Records {
 		if k.Entity == "books" && bookHash.MatchString(k.ID) {

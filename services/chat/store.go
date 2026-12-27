@@ -2,6 +2,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -173,14 +174,46 @@ func (c *ChatService) loadStoredSession(scope *chatScopeMeta, sessionID string) 
 		return nil, fmt.Errorf("session id is required")
 	}
 
-	var stored storedChatSession
-	if err := scope.session(sessionID).Load(&stored); err != nil {
+	var raw json.RawMessage
+	if err := scope.session(sessionID).Load(&raw); err != nil {
 		return nil, err
 	}
-
-	// 确保 Messages 不为 nil
-	if stored.Messages == nil {
-		stored.Messages = []ChatMessageRecord{}
+	var version struct {
+		TreeVersion int `json:"treeVersion"`
+	}
+	if err := json.Unmarshal(raw, &version); err != nil {
+		return nil, err
+	}
+	if version.TreeVersion == 0 {
+		if err := database.MigrateConversationTrees(scope.BookHash); err != nil {
+			return nil, err
+		}
+		if err := scope.session(sessionID).Load(&raw); err != nil {
+			return nil, err
+		}
+	}
+	var stored storedChatSession
+	doc := sessionRows{storedChatSession: &stored}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	stored.rows = doc.Messages
+	stored.Messages = make([]ChatMessageRecord, 0, len(doc.Messages))
+	for _, row := range doc.Messages {
+		var m struct {
+			ChatMessageRecord
+			LegacyTurn json.RawMessage `json:"legacyModelTurn"`
+		}
+		if err := json.Unmarshal(row, &m); err != nil {
+			return nil, err
+		}
+		if len(m.ModelTurn) == 0 {
+			m.ModelTurn = m.LegacyTurn
+		}
+		stored.Messages = append(stored.Messages, m.ChatMessageRecord)
+	}
+	if stored.TreeVersion != 1 || stored.SessionID != sessionID {
+		return nil, fmt.Errorf("invalid chat tree version or session id")
 	}
 
 	// 兼容旧版本格式
@@ -200,29 +233,77 @@ func (c *ChatService) loadStoredSession(scope *chatScopeMeta, sessionID string) 
 // Persist the session, messages and model state in one transaction.
 func (c *ChatService) persistSession(scope *chatScopeMeta, stored *storedChatSession) error {
 	stored.SchemaVersion = chatStoreSchemaVersion
-	if pending := stored.EditedMessagePins; pending != nil && pending.MessageIndex >= 0 && pending.MessageIndex <= len(stored.Messages)-2 {
-		pins := make([]book.Annotation, 0, len(pending.Pins))
-		for _, pin := range pending.Pins {
-			if pin.MessageIndex < pending.MessageIndex || pin.MessageIndex >= pending.MessageIndex+2 {
-				continue
-			}
-			pin.Note = stored.Messages[pin.MessageIndex].Content
-			pins = append(pins, pin)
+	tree, err := indexTree(stored.Messages)
+	if err != nil {
+		return err
+	}
+	stored.TreeVersion = 1
+	stored.MessageCount = 0
+	stored.LastMessagePreview = ""
+	for _, m := range stored.Messages {
+		if !m.Deleted {
+			stored.MessageCount++
+			stored.LastMessagePreview = clippedPreview(m.Content)
 		}
-		stored.PendingAnnotationSync = &annotationSync{Upserts: pins}
-		stored.EditedMessagePins = nil
+	}
+	if !tree.live(stored.StateTip) {
+		stored.LLMStateJSON, stored.StateTip = "", ""
 	}
 	return saveSession(scope, stored)
 }
 
+// Preserve immutable message payloads verbatim (including fields from older
+// clients and omitted timestamps). Re-encoding them through the display type
+// would produce a different payload for the same node on the next sync.
+type sessionRows struct {
+	*storedChatSession
+	Messages []json.RawMessage `json:"messages"`
+}
+
+func (s *storedChatSession) storageRows() (sessionRows, error) {
+	doc := sessionRows{s, make([]json.RawMessage, len(s.Messages))}
+	for i, m := range s.Messages {
+		if i < len(s.rows) {
+			doc.Messages[i] = s.rows[i]
+			if !m.Deleted {
+				continue
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(s.rows[i], &fields); err != nil {
+				return doc, err
+			}
+			if string(fields["deleted"]) == "true" {
+				continue
+			}
+			fields["deleted"] = json.RawMessage("true")
+			raw, err := json.Marshal(fields)
+			if err != nil {
+				return doc, err
+			}
+			doc.Messages[i] = raw
+			continue
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return doc, err
+		}
+		doc.Messages[i] = raw
+	}
+	return doc, nil
+}
+
 func saveSession(scope *chatScopeMeta, stored *storedChatSession) error {
 	session := scope.session(stored.SessionID)
+	doc, err := stored.storageRows()
+	if err != nil {
+		return err
+	}
 	change := stored.PendingAnnotationSync
 	if change == nil {
-		return session.Save(stored)
+		return session.Save(doc)
 	}
 	stored.PendingAnnotationSync = nil
-	if err := session.SaveWithPins(stored, change.RemoveFrom, change.Upserts); err != nil {
+	if err := session.SaveWithPins(doc, change.RemoveFrom, change.Upserts); err != nil {
 		stored.PendingAnnotationSync = change
 		return err
 	}

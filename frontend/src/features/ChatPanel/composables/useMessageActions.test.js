@@ -1,87 +1,223 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { ref } from 'vue';
+import { indexTurns, useMessageActions } from './useMessageActions.js';
 
-const source = readFileSync(new URL('./useMessageActions.js', import.meta.url), 'utf8')
-  .replace(/^import .*;\n/gm, '').replace('export function useMessageActions', 'function useMessageActions');
-const load = new Function('ChatService', `${source}\nreturn useMessageActions;`);
-
-function setup(overrides = {}) {
-  const calls = [];
-  const bridge = {
-    RollbackSessionMessages: async (...args) => { calls.push(['delete', ...args]); return 1; },
-    PrepareSessionMessageEdit: async (...args) => { calls.push(['edit', ...args]); return 1; },
-    ...overrides,
-  };
-  const state = {
-    activeSessionId: { value: 'session' },
-    messages: { value: [
-      { role: 'user', content: 'earlier' }, { role: 'assistant', content: 'earlier answer' },
-      { role: 'user', content: 'question' }, { role: 'assistant', content: 'answer' },
-    ] },
-    errorMessage: { value: '' },
-    loadSession: async (...args) => calls.push(['load', ...args]),
-    props: { scopeType: 'book', readerRef: { loadAnnotations: async () => calls.push(['pins']) } },
-    scopeBookPath: { value: '/test.pdf' },
-    draft: { value: '' },
-  };
-  return { ...state, calls, actions: load(bridge)(state) };
+function turn(nodeId, parentId = '', kind) {
+  return ['user', 'assistant'].map(role => ({ role, nodeId, parentId, kind, content: role + nodeId }));
 }
 
-test('deleting a round uses backend synchronization and refreshes visible pins', async () => {
+function setup() {
+  const all = [...turn('a'), ...turn('b', 'a'), ...turn('c', 'b'), ...turn('e', 'd'),
+    ...turn('d', 'a'), ...turn('f', 'b', 'inline'), ...turn('g', 'f', 'inline')];
+  const calls = [];
+  const state = {
+    activeSessionId: ref('one'), messages: ref(all.slice(0, 6)), treeMessages: ref(all),
+    draft: ref('unsent'), attachments: ref([{ id: 1 }]), anchors: ref([{ quote: 'source' }]),
+    busy: ref(false), viewport: ref(null), errorMessage: ref(''),
+    scrollToMessage: index => calls.push(['scroll', index]),
+    focus: () => calls.push(['focus']),
+    scrollToBottom: () => calls.push(['bottom']),
+    restorePosition: top => calls.push(['restore', top]),
+    loadSession: async (session, { tipId }) => {
+      calls.push(['load', session, tipId]);
+      if (state.failLoad) return false;
+      const path = [];
+      const { nodes } = indexTurns(state.treeMessages.value);
+      while (tipId && tipId !== '$root') {
+        path.unshift(...all.filter(m => m.nodeId === tipId));
+        tipId = nodes.get(tipId).parentId;
+      }
+      state.messages.value = path;
+      return true;
+    },
+    deleteBranch: async (session, id) => {
+      calls.push(['delete', session, id]);
+      await state.waitForDelete?.();
+      const removed = new Set([id]);
+      const { children } = indexTurns(state.treeMessages.value);
+      for (const parent of removed) for (const child of children.get(parent) || []) removed.add(child.nodeId);
+      state.treeMessages.value = all.filter(m => !removed.has(m.nodeId));
+    },
+  };
+  return { ...useMessageActions(state), ...state, state, calls };
+}
+
+test('same-path jump only scrolls; a different path follows ordinary descendants and restores its own draft', async () => {
   const view = setup();
-  await view.actions.handleDeleteRound(3);
-  assert.deepEqual(view.calls, [
-    ['delete', 'book', '/test.pdf', 'session', 1],
-    ['load', 'session', { keepSelection: true }], ['pins'],
-  ]);
+  await view.jump('a');
+  assert.deepEqual(view.calls, [['scroll', 0]]);
+  assert.equal(view.parentId.value, 'c');
+  await view.jump('d');
+  assert.equal(view.parentId.value, 'e');
+  assert.equal(view.draft.value, '');
+  assert.deepEqual(view.attachments.value, []);
+  assert.deepEqual(view.anchors.value, []);
+  view.draft.value = 'other path';
+  await view.jump('b');
+  assert.equal(view.parentId.value, 'c');
+  assert.equal(view.draft.value, 'unsent');
+  assert.deepEqual(view.attachments.value, [{ id: 1 }]);
+  assert.deepEqual(view.anchors.value, [{ quote: 'source' }]);
+  await view.jump('e');
+  assert.equal(view.draft.value, 'other path');
 });
 
-test('editing uses the persisted edit operation and returns the original question', async () => {
+test('a fork previews exactly the parent and cancellation restores path, drafts and scroll', async () => {
   const view = setup();
-  assert.equal(await view.actions.handleEditMessage(2), 'question');
-  assert.deepEqual(view.calls, [
-    ['edit', 'book', '/test.pdf', 'session'],
-    ['load', 'session', { keepSelection: true }], ['pins'],
-  ]);
+  view.viewport.value = { scrollTop: 105, getBoundingClientRect: () => ({ top: 0 }), querySelectorAll: () => [] };
+  await view.stage('b');
+  assert.equal(view.staging.value.round, 2);
+  assert.equal(view.parentId.value, 'b');
+  assert.equal(view.messages.value.length, 4);
+  assert.equal(view.draft.value, '');
+  assert.equal(view.isLastRound(3), false);
+  view.draft.value = 'cancelled';
+  await view.cancelBranch();
+  assert.equal(view.activeId.value, 'c');
+  assert.equal(view.staging.value, null);
+  assert.equal(view.draft.value, 'unsent');
+  assert.equal(view.calls.some(([op, top]) => op === 'restore' && top === 105), true);
+  assert.equal(view.calls.some(([op]) => op === 'delete'), false);
 });
 
-test('failed edit leaves the draft and displayed pins alone', async () => {
-  const view = setup({ PrepareSessionMessageEdit: async () => { throw new Error('disk failure'); } });
-  assert.equal(await view.actions.handleEditMessage(2), null);
-  assert.match(view.errorMessage.value, /disk failure/);
-  assert.deepEqual(view.calls, []);
-});
-
-test('older rounds cannot accidentally delete or edit the latest round', async () => {
+test('failed load, older round edits and busy actions preserve current input and path', async () => {
   const view = setup();
-  await view.actions.handleDeleteRound(0);
-  assert.equal(await view.actions.handleEditMessage(0), null);
+  await view.handleEditMessage(2);
+  await view.handleDeleteRound(0);
+  view.busy.value = true;
+  await view.jump('e');
+  await view.remove('b');
   assert.deepEqual(view.calls, []);
+  view.busy.value = false;
+  view.state.failLoad = true;
+  await view.stage('b');
+  assert.equal(view.staging.value, null);
+  assert.equal(view.draft.value, 'unsent');
+  assert.equal(view.parentId.value, 'c');
 });
 
-test('switching books during rollback does not refresh the new reader or load the old session', async () => {
-  let view;
-  view = setup({ RollbackSessionMessages: async () => {
-    view.scopeBookPath.value = '/other.pdf';
-    view.activeSessionId.value = 'other';
-    return 1;
-  } });
-  await view.actions.handleDeleteRound(3);
-  assert.deepEqual(view.calls, []);
+test('inline follow-ups jump to the source answer, not to a path containing the aside', async () => {
+  const view = setup();
+  await view.jump('g');
+  assert.equal(view.openId.value, 'g');
+  assert.equal(view.activeId.value, 'c');
+  assert.deepEqual(view.calls, [['scroll', 3]]);
+  assert.deepEqual(view.siblings.value.get('b').map(m => m.nodeId), ['c']);
+  await view.stage('g');
+  assert.equal(view.parentId.value, 'g');
+  assert.deepEqual(view.messages.value.map(m => m.nodeId), ['a','a','b','b','f','f','g','g']);
 });
 
-test('repeated clicks during rollback delete only one round', async () => {
+test('pins use a node to choose the path and an old index only to distinguish question from answer', async () => {
+  const view = setup();
+  await view.scrollToNode('d', 99);
+  assert.deepEqual(view.calls, [['load', 'one', 'e'], ['scroll', 3]]);
+  await view.scrollToNode('e', 0);
+  assert.deepEqual(view.calls.at(-1), ['scroll', 4]);
+  assert.equal(await view.scrollToNode('missing', 1), false);
+});
+
+test('editing a leaf stages replacement without deletion, including a first turn', async () => {
+  const view = setup();
+  await view.handleEditMessage(4);
+  assert.equal(view.staging.value.replaceId, 'c');
+  assert.equal(view.draft.value, 'userc');
+  assert.equal(view.parentId.value, 'b');
+  view.draft.value = '';
+  view.sent();
+  assert.equal(view.draft.value, 'unsent');
+  view.treeMessages.value = view.messages.value = turn('a');
+  await view.handleEditMessage(0);
+  assert.equal(view.parentId.value, '$root');
+  assert.equal(view.staging.value.replaceId, 'a');
+  assert.equal(view.calls.some(([op]) => op === 'delete'), false);
+});
+
+test('deleting a subtree only once chooses a surviving path and refreshes the index', async () => {
+  const view = setup();
   let finish;
-  let calls = 0;
-  const view = setup({ RollbackSessionMessages: async () => {
-    calls++;
-    await new Promise(resolve => { finish = resolve; });
-    return 1;
-  } });
-  const first = view.actions.handleDeleteRound(3);
-  await view.actions.handleDeleteRound(3);
+  view.state.waitForDelete = () => new Promise(resolve => { finish = resolve; });
+  const pending = view.remove('b');
+  await view.remove('b');
   finish();
-  await first;
-  assert.equal(calls, 1);
+  await pending;
+  assert.deepEqual(view.calls, [['delete', 'one', 'b'], ['load', 'one', 'e'], ['bottom']]);
+  assert.equal(view.treeMessages.value.length, 6);
+  assert.equal(view.parentId.value, 'e');
+});
+
+test('delete errors keep selection and a book switch prevents stale refreshes', async () => {
+  const view = setup();
+  view.state.waitForDelete = () => { throw new Error('disk'); };
+  await view.handleDeleteRound(5);
+  assert.match(view.errorMessage.value, /disk/);
+  assert.equal(view.activeId.value, 'c');
+  view.state.waitForDelete = () => { view.activeSessionId.value = 'two'; };
+  await view.handleDeleteRound(4);
+  assert.equal(view.calls.some(([op]) => op === 'load'), false);
+});
+
+test('sync retains a local branch and draft, ignores tombstones and clears invalid staged edits', async () => {
+  const view = setup();
+  await view.jump('e');
+  const updated = [...view.treeMessages.value, ...turn('z', 'e'), ...turn('y', 'b')];
+  assert.equal(view.syncedTip(updated), 'z');
+  view.draft.value = 'editing';
+  assert.equal(view.syncedTip(updated), 'e');
+  await view.handleEditMessage(4);
+  view.treeMessages.value = updated;
+  view.reconcileSync();
+  assert.equal(view.staging.value, null);
+  assert.match(view.draft.value, /editing/);
+  assert.match(view.errorMessage.value, /保留草稿/);
+  assert.equal(indexTurns([...updated, { nodeId: 'z', deleted: true }]).tip('e'), 'e');
+});
+
+test('QA: cancel a first-turn fork after switching siblings even when the backend stops responding', async () => {
+  const view = setup();
+  await view.jump('d');
+  const previous = view.messages.value;
+  view.draft.value = 'second branch';
+  await view.stage('a');
+  assert.equal(view.staging.value.round, 1);
+  assert.equal(view.changingPath.value, false);
+  view.state.failLoad = true;
+  const undo = view.cancelBranch();
+  assert.equal(view.staging.value, null);
+  assert.equal(view.messages.value, previous);
+  assert.equal(view.draft.value, 'second branch');
+  assert.equal(view.parentId.value, 'e');
+  await undo;
+  assert.deepEqual(view.calls.filter(([op]) => op === 'load'), [['load', 'one', 'e'], ['load', 'one', 'a']]);
+});
+
+test('an inline chain with an ordinary child is navigable, including each inline ancestor', async () => {
+  const view = setup();
+  view.state.treeMessages.value.push(...turn('promoted', 'g'));
+  const all = view.state.treeMessages.value;
+  const graph = indexTurns(all);
+  assert.equal(graph.tip('f'), 'promoted');
+  assert.equal(graph.source('f'), 'b');
+  assert.equal(graph.source('g'), 'b');
+  assert.equal(graph.tip('a'), 'c');
+  await view.jump('f');
+  assert.deepEqual(view.calls, [['load', 'one', 'promoted'], ['scroll', 4]]);
+  await view.jump('g');
+  assert.deepEqual(view.calls.at(-1), ['scroll', 6]);
+  assert.equal(view.openId.value, '');
+  await view.jump('b');
+  assert.deepEqual(view.calls.at(-1), ['scroll', 2]);
+  assert.equal(view.parentId.value, 'promoted');
+});
+
+test('cancelling after a stopped fork at the active tip never resurrects optimistic rows', async () => {
+  const view = setup();
+  await view.stage('c');
+  view.messages.value.push({ role: 'user', content: 'rejected' }, { role: 'assistant', content: '' });
+  view.messages.value = view.messages.value.slice(0, -2);
+  await view.cancelBranch();
+  assert.equal(view.parentId.value, 'c');
+  assert.equal(view.messages.value.length, 6);
+  assert.equal(view.draft.value, 'unsent');
 });

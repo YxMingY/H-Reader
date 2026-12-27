@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -150,6 +151,17 @@ func (p *Plan) chat(k Key, in Record, remote History) (route, error) {
 			take()
 		}
 		return route{}, nil
+	}
+	if isTree(old) || isTree(in) {
+		if !isTree(old) || !isTree(in) {
+			return route{}, errTree
+		}
+		// Do not reserialize an unchanged tree just because another record
+		// in its book changed. Its flat storage order need not be DFS.
+		if old == in && reflect.DeepEqual(local, remote) {
+			return route{}, nil
+		}
+		return route{}, p.mergeTree(k, old, in, local, remote)
 	}
 	a, b := local.Messages, remote.Messages
 	// Independent legacy migrations can assign different IDs to identical JSON.

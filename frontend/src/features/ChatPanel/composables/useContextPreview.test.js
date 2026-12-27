@@ -238,3 +238,23 @@ test('saving a sidebar prompt invalidates the estimate and ignores stale respons
   await flush();
   assert.equal(preview.value.inputTokens, 500);
 });
+
+test('tree previews include parent and replacement even without a PDF; changing sibling invalidates the estimate', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const scope = effectScope();
+  const input = shallowRef({ sessionId: 'one', scopeType: 'library', text: 'draft', imageCount: 0,
+    parentId: 'first', replaceId: 'original' });
+  const preview = scope.run(() => useContextPreview(() => input.value, async (...args) => {
+    calls.push(args[5]);
+    return { inputTokens: 1500 };
+  }));
+  t.mock.timers.tick(200);
+  await flush();
+  assert.equal(calls[0].parentId, 'first');
+  assert.equal(calls[0].replaceId, 'original');
+  input.value = { ...input.value, parentId: 'second' };
+  await nextTick();
+  assert.equal(preview.value, null);
+  scope.stop();
+});

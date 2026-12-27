@@ -199,9 +199,10 @@ function openNoteMenu(event, actions) {
 }
 
 function pinSavedMessage(anchor, bookPath, selectionRegions) {
-  return ({ sessionId, messageIndex, content }) => addAnnotation(
-    anchor.pageNum, anchor.x, anchor.y, sessionId, messageIndex, 1, 1, content, bookPath, selectionRegions,
-  );
+  return ({ sessionId, nodeId, messageIndex, content }) => addAnnotation({
+    pageNum: anchor.pageNum, x: anchor.x, y: anchor.y,
+    sessionId, nodeId, messageIndex, messagePreview: content, bookPath, selectionRegions,
+  });
 }
 
 function showScreenshotDestinations(screenshot, addToSidebar) {

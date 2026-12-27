@@ -115,7 +115,7 @@ func TestBudgetCompatibilityPairedDevices(t *testing.T) {
 		d.ask(t, fixtureRequest{Action: "confirm", ID: []string{pa, pb}[i%2], Token: p.Confirmation})
 		for j, device := range []fixtureDevice{a, b} {
 			got := device.ask(t, fixtureRequest{Action: "business"}).Business
-			if got.Sessions != 5 || got.Assets != 1 || got.Inline != 1 || got.Pins != 2 || got.BranchPins != 1 {
+			if got.Sessions != 4 || got.Assets != 1 || got.Inline != 1 || got.Pins != 2 || got.LinkedPins != 2 {
 				t.Fatalf("round %d: %+v", i, got)
 			}
 			current := device.ask(t, fixtureRequest{Action: "clock"}).Clocks.Version
@@ -186,7 +186,7 @@ func TestBudgetCompatibilityPairedDevices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for table, want := range map[string]int{"chat_states": 2, "chat_rollbacks": 2, "chat_branches": 1, "session_assets": 2} {
+		for table, want := range map[string]int{"chat_states": 2, "chat_rollbacks": 2, "chat_branches": 0, "session_assets": 2} {
 			var n int
 			if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != want {
 				t.Fatal(table, n, want, err)

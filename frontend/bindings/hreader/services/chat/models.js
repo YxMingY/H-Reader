@@ -8,6 +8,9 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as json$0 from "../../../encoding/json/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as config$0 from "../config/models.js";
 
 export class APIProfileInput {
@@ -257,6 +260,64 @@ export class ChatMessageRecord {
         if (/** @type {any} */(false)) {
             /**
              * @member
+             * @type {string | undefined}
+             */
+            this["nodeId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["parentId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["kind"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["quote"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {QuoteAnchor | null | undefined}
+             */
+            this["quoteAnchor"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["readingPage"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["deleted"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * ModelTurn retains PDF evidence/tool results that cannot be reconstructed
+             * from display text. It is stripped before sending messages to the UI.
+             * @member
+             * @type {json$0.RawMessage | undefined}
+             */
+            this["modelTurn"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
              * @type {string[] | undefined}
              */
             this["toolNarration"] = undefined;
@@ -338,30 +399,34 @@ export class ChatMessageRecord {
      * @returns {ChatMessageRecord}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType0;
-        const $$createField2_0 = $$createType8;
-        const $$createField3_0 = $$createType10;
-        const $$createField4_0 = $$createType11;
-        const $$createField5_0 = $$createType13;
+        const $$createField4_0 = $$createType8;
         const $$createField8_0 = $$createType0;
+        const $$createField10_0 = $$createType10;
+        const $$createField11_0 = $$createType12;
+        const $$createField12_0 = $$createType13;
+        const $$createField13_0 = $$createType15;
+        const $$createField16_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("quoteAnchor" in $$parsedSource) {
+            $$parsedSource["quoteAnchor"] = $$createField4_0($$parsedSource["quoteAnchor"]);
+        }
         if ("toolNarration" in $$parsedSource) {
-            $$parsedSource["toolNarration"] = $$createField0_0($$parsedSource["toolNarration"]);
+            $$parsedSource["toolNarration"] = $$createField8_0($$parsedSource["toolNarration"]);
         }
         if ("modelUsage" in $$parsedSource) {
-            $$parsedSource["modelUsage"] = $$createField2_0($$parsedSource["modelUsage"]);
+            $$parsedSource["modelUsage"] = $$createField10_0($$parsedSource["modelUsage"]);
         }
         if ("pdfAnchor" in $$parsedSource) {
-            $$parsedSource["pdfAnchor"] = $$createField3_0($$parsedSource["pdfAnchor"]);
+            $$parsedSource["pdfAnchor"] = $$createField11_0($$parsedSource["pdfAnchor"]);
         }
         if ("pdfAnchors" in $$parsedSource) {
-            $$parsedSource["pdfAnchors"] = $$createField4_0($$parsedSource["pdfAnchors"]);
+            $$parsedSource["pdfAnchors"] = $$createField12_0($$parsedSource["pdfAnchors"]);
         }
         if ("pdfSources" in $$parsedSource) {
-            $$parsedSource["pdfSources"] = $$createField5_0($$parsedSource["pdfSources"]);
+            $$parsedSource["pdfSources"] = $$createField13_0($$parsedSource["pdfSources"]);
         }
         if ("attachments" in $$parsedSource) {
-            $$parsedSource["attachments"] = $$createField8_0($$parsedSource["attachments"]);
+            $$parsedSource["attachments"] = $$createField16_0($$parsedSource["attachments"]);
         }
         return new ChatMessageRecord(/** @type {Partial<ChatMessageRecord>} */($$parsedSource));
     }
@@ -381,6 +446,13 @@ export class ChatSessionDetail {
      * @param {Partial<ChatSessionDetail>} [$$source = {}] - The source object to create the ChatSessionDetail.
      */
     constructor($$source = {}) {
+        if (!("treeMessages" in $$source)) {
+            /**
+             * @member
+             * @type {ChatMessageRecord[]}
+             */
+            this["treeMessages"] = [];
+        }
         if (!("context" in $$source)) {
             /**
              * @member
@@ -422,18 +494,22 @@ export class ChatSessionDetail {
      * @returns {ChatSessionDetail}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType14;
-        const $$createField1_0 = $$createType15;
-        const $$createField2_0 = $$createType17;
+        const $$createField0_0 = $$createType17;
+        const $$createField1_0 = $$createType18;
+        const $$createField2_0 = $$createType19;
+        const $$createField3_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("treeMessages" in $$parsedSource) {
+            $$parsedSource["treeMessages"] = $$createField0_0($$parsedSource["treeMessages"]);
+        }
         if ("context" in $$parsedSource) {
-            $$parsedSource["context"] = $$createField0_0($$parsedSource["context"]);
+            $$parsedSource["context"] = $$createField1_0($$parsedSource["context"]);
         }
         if ("summary" in $$parsedSource) {
-            $$parsedSource["summary"] = $$createField1_0($$parsedSource["summary"]);
+            $$parsedSource["summary"] = $$createField2_0($$parsedSource["summary"]);
         }
         if ("messages" in $$parsedSource) {
-            $$parsedSource["messages"] = $$createField2_0($$parsedSource["messages"]);
+            $$parsedSource["messages"] = $$createField3_0($$parsedSource["messages"]);
         }
         return new ChatSessionDetail(/** @type {Partial<ChatSessionDetail>} */($$parsedSource));
     }
@@ -604,7 +680,7 @@ export class InlineAnchor {
      * @returns {InlineAnchor}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType10;
+        const $$createField5_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField5_0($$parsedSource["selection"]);
@@ -650,7 +726,7 @@ export class InlineConversation {
      * @returns {InlineConversation}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType18;
+        const $$createField1_0 = $$createType20;
         const $$createField2_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("anchor" in $$parsedSource) {
@@ -721,7 +797,7 @@ export class InlineConversationMarker {
      * @returns {InlineConversationMarker}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType10;
+        const $$createField0_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField0_0($$parsedSource["selection"]);
@@ -802,7 +878,7 @@ export class PDFAnchor {
      * @returns {PDFAnchor}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("regions" in $$parsedSource) {
             $$parsedSource["regions"] = $$createField1_0($$parsedSource["regions"]);
@@ -883,7 +959,7 @@ export class PDFLocation {
      * @returns {PDFLocation}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType21;
+        const $$createField4_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
             $$parsedSource["rects"] = $$createField4_0($$parsedSource["rects"]);
@@ -929,7 +1005,7 @@ export class PDFOutline {
      * @returns {PDFOutline}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType23;
+        const $$createField2_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -986,6 +1062,48 @@ export class PDFQuestion {
      * @param {Partial<PDFQuestion>} [$$source = {}] - The source object to create the PDFQuestion.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["parentId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["replaceId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["kind"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["quote"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {QuoteAnchor | null | undefined}
+             */
+            this["quoteAnchor"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["readingPage"] = undefined;
+        }
         if (/** @type {any} */(false)) {
             /**
              * @member
@@ -1101,26 +1219,30 @@ export class PDFQuestion {
      * @returns {PDFQuestion}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType25;
-        const $$createField9_0 = $$createType10;
-        const $$createField10_0 = $$createType11;
-        const $$createField11_0 = $$createType13;
+        const $$createField4_0 = $$createType8;
+        const $$createField13_0 = $$createType0;
+        const $$createField14_0 = $$createType27;
+        const $$createField15_0 = $$createType12;
+        const $$createField16_0 = $$createType13;
+        const $$createField17_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("quoteAnchor" in $$parsedSource) {
+            $$parsedSource["quoteAnchor"] = $$createField4_0($$parsedSource["quoteAnchor"]);
+        }
         if ("images" in $$parsedSource) {
-            $$parsedSource["images"] = $$createField7_0($$parsedSource["images"]);
+            $$parsedSource["images"] = $$createField13_0($$parsedSource["images"]);
         }
         if ("imageRegions" in $$parsedSource) {
-            $$parsedSource["imageRegions"] = $$createField8_0($$parsedSource["imageRegions"]);
+            $$parsedSource["imageRegions"] = $$createField14_0($$parsedSource["imageRegions"]);
         }
         if ("anchor" in $$parsedSource) {
-            $$parsedSource["anchor"] = $$createField9_0($$parsedSource["anchor"]);
+            $$parsedSource["anchor"] = $$createField15_0($$parsedSource["anchor"]);
         }
         if ("anchors" in $$parsedSource) {
-            $$parsedSource["anchors"] = $$createField10_0($$parsedSource["anchors"]);
+            $$parsedSource["anchors"] = $$createField16_0($$parsedSource["anchors"]);
         }
         if ("initial" in $$parsedSource) {
-            $$parsedSource["initial"] = $$createField11_0($$parsedSource["initial"]);
+            $$parsedSource["initial"] = $$createField17_0($$parsedSource["initial"]);
         }
         return new PDFQuestion(/** @type {Partial<PDFQuestion>} */($$parsedSource));
     }
@@ -1184,7 +1306,7 @@ export class PDFRegion {
      * @returns {PDFRegion}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType21;
+        const $$createField2_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
             $$parsedSource["rects"] = $$createField2_0($$parsedSource["rects"]);
@@ -1230,7 +1352,7 @@ export class PDFScreenshotRegion {
      * @returns {PDFScreenshotRegion}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType26;
+        const $$createField2_0 = $$createType28;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rectPercent" in $$parsedSource) {
             $$parsedSource["rectPercent"] = $$createField2_0($$parsedSource["rectPercent"]);
@@ -1374,9 +1496,9 @@ export class PDFSource {
      * @returns {PDFSource}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType21;
-        const $$createField12_0 = $$createType28;
-        const $$createField13_0 = $$createType28;
+        const $$createField5_0 = $$createType23;
+        const $$createField12_0 = $$createType30;
+        const $$createField13_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
             $$parsedSource["rects"] = $$createField5_0($$parsedSource["rects"]);
@@ -1463,9 +1585,9 @@ export class PDFToolResult {
      * @returns {PDFToolResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType30;
-        const $$createField1_0 = $$createType31;
-        const $$createField5_0 = $$createType13;
+        const $$createField0_0 = $$createType32;
+        const $$createField1_0 = $$createType33;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("outline" in $$parsedSource) {
             $$parsedSource["outline"] = $$createField0_0($$parsedSource["outline"]);
@@ -1477,6 +1599,58 @@ export class PDFToolResult {
             $$parsedSource["sources"] = $$createField5_0($$parsedSource["sources"]);
         }
         return new PDFToolResult(/** @type {Partial<PDFToolResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * QuoteAnchor locates a selection in the parent answer. It is display metadata only.
+ */
+export class QuoteAnchor {
+    /**
+     * Creates a new QuoteAnchor instance.
+     * @param {Partial<QuoteAnchor>} [$$source = {}] - The source object to create the QuoteAnchor.
+     */
+    constructor($$source = {}) {
+        if (!("start" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["start"] = 0;
+        }
+        if (!("end" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["end"] = 0;
+        }
+        if (!("prefix" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["prefix"] = "";
+        }
+        if (!("suffix" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["suffix"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QuoteAnchor instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {QuoteAnchor}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QuoteAnchor(/** @type {Partial<QuoteAnchor>} */($$parsedSource));
     }
 }
 
@@ -1531,7 +1705,7 @@ export class SessionContext {
      * @returns {SessionContext}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType31;
+        const $$createField4_0 = $$createType33;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("budgets" in $$parsedSource) {
             $$parsedSource["budgets"] = $$createField4_0($$parsedSource["budgets"]);
@@ -1583,28 +1757,30 @@ const $$createType3 = config$0.APISelection.createFrom;
 const $$createType4 = APIProfileView.createFrom;
 const $$createType5 = $Create.Array($$createType4);
 const $$createType6 = APISelections.createFrom;
-const $$createType7 = ModelRequestUsage.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = PDFAnchor.createFrom;
-const $$createType10 = $Create.Nullable($$createType9);
-const $$createType11 = $Create.Array($$createType9);
-const $$createType12 = PDFSource.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = SessionContext.createFrom;
-const $$createType15 = ChatSessionSummary.createFrom;
+const $$createType7 = QuoteAnchor.createFrom;
+const $$createType8 = $Create.Nullable($$createType7);
+const $$createType9 = ModelRequestUsage.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = PDFAnchor.createFrom;
+const $$createType12 = $Create.Nullable($$createType11);
+const $$createType13 = $Create.Array($$createType11);
+const $$createType14 = PDFSource.createFrom;
+const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = ChatMessageRecord.createFrom;
 const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = InlineAnchor.createFrom;
-const $$createType19 = PDFRegion.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = $Create.Array($Create.Any);
-const $$createType22 = PDFOutlineEntry.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = PDFScreenshotRegion.createFrom;
+const $$createType18 = SessionContext.createFrom;
+const $$createType19 = ChatSessionSummary.createFrom;
+const $$createType20 = InlineAnchor.createFrom;
+const $$createType21 = PDFRegion.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = $Create.Array($Create.Any);
+const $$createType24 = PDFOutlineEntry.createFrom;
 const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $Create.Array($Create.Any);
-const $$createType27 = PDFLocation.createFrom;
-const $$createType28 = $Create.Nullable($$createType27);
-const $$createType29 = PDFOutline.createFrom;
+const $$createType26 = PDFScreenshotRegion.createFrom;
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $Create.Array($Create.Any);
+const $$createType29 = PDFLocation.createFrom;
 const $$createType30 = $Create.Nullable($$createType29);
-const $$createType31 = $Create.Array($Create.Any);
+const $$createType31 = PDFOutline.createFrom;
+const $$createType32 = $Create.Nullable($$createType31);
+const $$createType33 = $Create.Array($Create.Any);

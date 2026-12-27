@@ -165,6 +165,7 @@
           :book-title="currentBookTitle"
           :book-key="chatScopeKey"
           :reader-ref="readerRef"
+          :current-page="chatCurrentPage"
           :api-settings="apiSettings"
           :saving-api-settings="settingsSaving"
           :save-sidebar-model="saveSidebarModel"
@@ -416,6 +417,16 @@ const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => p
 
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
 const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.value : 'library'));
+
+// 页码输入框可能还在编辑中，聊天只使用当前文档在 Reader 中的实际页码。
+const chatCurrentPage = computed(() => {
+  const reader = readerRef.value;
+  if (chatScopeType.value !== 'book' || !currentBookPath.value ||
+      reader?.$props.bookPath !== currentBookPath.value) return undefined;
+
+  const page = reader.currentPage;
+  return Number.isInteger(page) && page >= 1 && page <= totalPages.value ? page : undefined;
+});
 
 const syncRefresh = createSyncRefresh({
   readVersion: SyncDisplayVersion,

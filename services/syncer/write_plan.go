@@ -17,6 +17,12 @@ import (
 	"hreader/services/network"
 )
 
+// Transport capabilities predate native chat trees. Version the plan RPC
+// separately: an older peer must never accept a tree as a linear transcript.
+// The same version is covered by writeProof and persisted with staged rounds.
+const treePlanRPC = "write.plan.v3"
+const writeProtocol = 3
+
 const writePreviewTTL = 10 * time.Minute
 const maxWritePreviews = 4
 
@@ -24,6 +30,7 @@ var errInvalidConfirmation = errors.New("同步确认与本轮预览不符")
 
 // writeOffer names an immutable comparison in the initiator's orientation.
 type writeOffer struct {
+	Protocol                                    int
 	ID, Scope, Generation, Initiator, Responder string
 	SourceVersion, TargetVersion, Common        string
 	Source, Target                              summary
@@ -86,7 +93,8 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 	self, peer := ch.PeerIdentities()
 	id := uuid.NewString()
 	offer := writeOffer{
-		ID: id, Scope: database.FullSyncScope, Generation: ch.PairingGeneration(), Initiator: self, Responder: peer,
+		Protocol: writeProtocol,
+		ID:       id, Scope: database.FullSyncScope, Generation: ch.PairingGeneration(), Initiator: self, Responder: peer,
 		SourceVersion: preview.LocalVersion, TargetVersion: preview.RemoteVersion,
 		Source: local.summary(), Target: remote.summary(), SourceConfiguration: options.LocalSettings, Full: true,
 	}
@@ -251,7 +259,7 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 		return preparedWrite{}, err
 	}
 	var receipt string
-	if err = ch.Call(ctx, "write.plan", request, &receipt); err != nil {
+	if err = ch.Call(ctx, treePlanRPC, request, &receipt); err != nil {
 		return preparedWrite{}, err
 	}
 	if receipt != p.manifest {
@@ -292,7 +300,7 @@ func validWriteSummary(manifest summary, selected []string, full bool) bool {
 func (o writeOffer) validFor(ch *network.Channel) bool {
 	local, peer := ch.PeerIdentities()
 	_, err := uuid.Parse(o.ID)
-	return err == nil && o.Initiator == peer && o.Responder == local &&
+	return err == nil && o.Protocol == writeProtocol && o.Initiator == peer && o.Responder == local &&
 		o.Scope == database.FullSyncScope && o.Generation == ch.PairingGeneration() &&
 		len(o.SourceVersion) <= 512 && len(o.TargetVersion) <= 512 && len(o.Common) <= 128 &&
 		validGroups(o.Groups) && validWriteSummary(o.Source, o.Groups, o.Full) && validWriteSummary(o.Target, o.Groups, o.Full)

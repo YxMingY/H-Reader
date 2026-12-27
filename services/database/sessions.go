@@ -111,7 +111,12 @@ func (s Session) save(store *Store, tx *sql.Tx, data []byte, importing bool) err
 		}
 	}
 	assets := assetSet{store.dir, tx, map[string]bool{}}
-	if err = saveMessages(tx, key, messages, assets, importing); err != nil {
+	if string(doc["treeVersion"]) == "1" && !s.Inline {
+		err = saveTreeMessages(tx, key, messages, assets)
+	} else {
+		err = saveMessages(tx, key, messages, assets, importing)
+	}
+	if err != nil {
 		return err
 	}
 	if state == "" {

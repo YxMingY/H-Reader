@@ -37,7 +37,7 @@
           class="chat-header-btn"
           type="button"
           @click="backToSessions"
-          :disabled="returningToSessions || loadingMessages"
+          :disabled="returningToSessions || loadingMessages || changingPath"
           :aria-disabled="sending || returningToSessions"
           :title="sending ? '正在生成回答，请稍后再离开' : '返回会话列表'"
         >
@@ -46,6 +46,9 @@
         <button v-else class="chat-header-btn primary" type="button" @click="createSessionAndEnter" @mousedown="clearErrorBeforeAction">
           新会话
         </button>
+        <ConversationTree v-if="activeSessionId && treeMessages.length" :key="activeSessionId"
+          :messages="treeMessages" :active-id="activeId" :current-id="currentId"
+          @jump="jump" @branch="stage" @remove="remove" />
       </div>
     </div>
 
@@ -57,6 +60,7 @@
     <SessionList
       v-if="!activeSessionId"
       :sessions="sessions"
+      :describe-tree="describeTree"
       :active-session-id="activeSessionId"
       :loading-sessions="loadingSessions"
       :error-message="errorMessage"
@@ -66,10 +70,15 @@
     />
 
     <!-- 会话详情视图：当有活跃会话时显示 -->
-    <div v-else class="chat-body">
+    <div v-else class="chat-body" @keydown.esc="!$event.isComposing && cancelBranch()">
+      <ChatInlineAsk :key="'inline-' + activeSessionId" :container="viewport"
+        :messages="messages" :tree-messages="treeMessages" :open-id="openId"
+        :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-text="inlineAnswer?.content || ''"
+        @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
         ref="messageDisplayRef"
+        :tree-messages="treeMessages"
         :messages="messages"
         :loading-messages="loadingMessages"
         :render-markdown="renderMarkdown"
@@ -79,10 +88,12 @@
         :is-last-round="isLastRound"
         :handle-delete-round="handleDeleteRound"
         :handle-edit-message="handleMessageEdit"
-        :continuation-disabled="sending || changingContextBudget || returningToSessions || switchingModel || savingApiSettings"
-        @scroll="handleScroll"
+        :continuation-disabled="panelBusy || !!staging"
+        :siblings="siblings"
+        @branch="stage"
+        @jump="jump"
+        @scroll="onMessagesScroll"
         @wheel.passive="handleWheel"
-        @edit-message="handleEditMessage"
         @continue-answer="continueAnswer"
       />
     
@@ -106,7 +117,7 @@
         :sending="sending"
         :stopping="stopping"
         :retryable-answer="retryableAnswer && Boolean(errorMessage)"
-        :send-disabled="changingContextBudget || returningToSessions || switchingModel || savingApiSettings"
+        :send-disabled="panelBusy"
         :model-profiles="apiSettings.profiles"
         :model-selection="apiSettings.selections.sidebar"
         :switching-model="switchingModel"
@@ -121,8 +132,14 @@
         @stop-message="stopMessage"
       >
         <template #options>
+          <div v-if="staging" class="branch-draft" role="status">
+            <span>{{ staging.replaceId ? '重新编辑本轮问题' : '从第 ' + staging.round + ' 轮创建分支' }}</span>
+            <button type="button" :disabled="panelBusy" aria-label="取消并返回原路径" title="取消并返回原路径 (Esc)"
+              @mousedown.prevent @click.stop="cancelBranch">取消</button>
+          </div>
           <PdfSelectionList :anchors="pdfDraftAnchors" compact removable @remove="removePdfSelection" />
           <div v-if="scopeType === 'book' && readerRef" class="pdf-chat-options">
+            <span v-if="currentPage > 0" title="提问时附带当前阅读页码，不自动发送页面正文">第 {{ currentPage }} 页</span>
             <PdfReadingMode />
             <label v-if="pdfToolsEnabled" class="pdf-vision-option"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
           </div>
@@ -153,6 +170,8 @@ import { Events } from '@wailsio/runtime';
 import { ChatService } from '../../../bindings/hreader/services/chat';
 import { useChatInput, useChatStream, useSession, useTools, useScrollBottom, useMessageActions } from './composables';
 import { SessionList, MessageDisplay, InputArea } from './components';
+import ChatInlineAsk from './components/ChatInlineAsk.vue';
+import ConversationTree from './components/ConversationTree.vue';
 import ChatContextStatus from './components/ChatContextStatus.vue';
 import PdfSelectionList from './components/PdfSelectionList.vue';
 import { usePdfSelections } from './composables/usePdfSelections.js';
@@ -169,6 +188,7 @@ import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTi
 const props = defineProps({
   apiSettings: { type: Object, required: true },
   savingApiSettings: Boolean,
+  currentPage: { type: Number, default: 0 },
   saveSidebarModel: { type: Function, required: true },
   /** 作用域类型：'library' | 'book' */
   scopeType: {
@@ -281,7 +301,10 @@ const scrollToBottom = async (force = false) => {
  * 只在“进入会话”这类调用点使用，避免把滚动语义塞回 loadSession 内部。
  */
 const loadSessionAndScroll = async (sessionId, options = {}) => {
-  if (!await loadSession(sessionId, options)) return false;
+  const remembered = selectedPaths.get(sessionId);
+  const selection = remembered && !options.tipId ? { resolveTip: () => remembered } : {};
+  if (!await loadSession(sessionId, { ...selection, ...options })) return false;
+  await nextTick();
   await scrollToBottom();
   return true;
 };
@@ -295,7 +318,16 @@ const loadSessionKeepingScroll = async (sessionId, options = {}) => {
   const container = messageDisplayRef.value?.messageViewportRef;
   const preservedScrollTop = captureScrollPosition(container);
 
-  if (!await loadSession(sessionId, { ...options, preserveScroll: true })) return false;
+  if (!await loadSession(sessionId, { ...options, preserveScroll: true })) {
+    if (options.afterSend && !options.treeOnly) sent();
+    return false;
+  }
+  if (options.treeOnly) {
+    if (!inlineDismissed) openId.value = options.tipId;
+    return true;
+  }
+  if (options.afterSend) sent();
+  if (options.resolveTip) reconcileSync();
   if (userScrolledAway.value) {
     await restoreScrollPosition(container, preservedScrollTop);
   } else {
@@ -329,7 +361,8 @@ const {
   sessions, 
   activeSessionId, 
   sessionContext,
-  messages, 
+  treeMessages,
+  messages,
   loadingSessions, 
   loadingMessages, 
   refreshSessions, 
@@ -363,38 +396,14 @@ function editHeadingTitle() {
   if (!returningToSessions.value) void startEditing(activeSessionId.value);
 }
 
-/** 消息操作管理：处理回滚、重新编辑、删除等操作 */
-const {
-  isLastRound,
-  rollbackLastRound,
-  handleDeleteRound,
-  handleEditMessage: handleMessageEdit
-} = useMessageActions({
-  activeSessionId,
-  messages,
-  errorMessage,
-  loadSession,
-  props,
-  scopeBookPath,
-  draft
-});
-
-/**
- * 处理重新编辑消息事件（供 MessageDisplay 调用）
- * @param {string} content - 要编辑的消息内容
- */
-const handleEditMessage = (content) => {
-  // 将消息内容填充到输入框
-  draft.value = content;
-  console.log('已填充编辑内容:', content);
-};
-
 /** 流式响应管理：处理后端推送的实时消息更新 */
 const { anchors: pdfDraftAnchors, add: addPdfSelection, remove: removePdfSelection, clear: clearPdfSelections } = usePdfSelections();
 const pdfVisionEnabled = ref(false);
 watch([scopeKey, activeSessionId], clearPdfSelections, { flush: 'sync' });
 
 const { 
+  inlineAnswer,
+  inlineError,
   streamSessionId,
   streamAssistantIndex,
   streamInputEstimate,
@@ -412,9 +421,92 @@ const {
 const changingContextBudget = ref(false);
 const switchingModel = ref(false);
 
+const viewport = computed(() => messageDisplayRef.value?.messageViewportRef || null);
+const busy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value ||
+  switchingModel.value || props.savingApiSettings || loadingMessages.value);
+const {
+  activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
+  jump, scrollToNode, stage, cancelBranch, sent, remove, syncedTip, reconcileSync, isLastRound, handleDeleteRound,
+  handleEditMessage: handleMessageEdit,
+} = useMessageActions({
+  activeSessionId, messages, treeMessages, draft, attachments, anchors: pdfDraftAnchors,
+  busy, loadSession, errorMessage, viewport, scrollToBottom,
+  focus: () => inputAreaRef.value?.focusAtEnd(),
+  restorePosition: async top => {
+    const el = viewport.value;
+    userScrolledAway.value = !!el && top < el.scrollHeight - el.clientHeight - 2;
+    await restoreScrollPosition(el, top);
+  },
+  scrollToMessage: index => messageDisplayRef.value?.scrollToMessage(index),
+  async deleteBranch(session, nodeId) {
+    const reader = props.readerRef;
+    await ChatService.DeleteTreeBranch(props.scopeType, scopeBookPath.value, session, nodeId);
+    if (props.readerRef === reader) {
+      reader?.cancelSelectionMode?.();
+      void reader?.loadAnnotations?.();
+    }
+  },
+});
+const panelBusy = computed(() => busy.value || changingPath.value);
+
+// Navigation is local to this reader. A staged prefix or another device's
+// cached model state must not become the selected path when reopening a chat.
+const selectedPaths = new Map();
+watch(scopeKey, () => selectedPaths.clear(), { flush: 'sync' });
+watch([activeSessionId, activeId, staging, panelBusy], ([session, tip, staged, locked]) => {
+  if (session && !staged && !locked) {
+    if (tip) selectedPaths.set(session, tip);
+    else selectedPaths.delete(session);
+  }
+}, { flush: 'post' });
+
+// Inspect only the selected conversation, not every history in the list.
+async function describeTree(sessionId) {
+  const scope = scopeKey.value;
+  const { treeMessages } = await ChatService.LoadSession(props.scopeType, scopeBookPath.value, sessionId);
+  if (scope !== scopeKey.value || activeSessionId.value) return null;
+  const parents = new Set();
+  let branches = 0, inline = 0;
+  for (const row of treeMessages || []) {
+    if (row.role !== 'user' || row.deleted) continue;
+    if (row.kind === 'inline') inline++;
+    else if (parents.has(row.parentId || '')) branches++;
+    else parents.add(row.parentId || '');
+  }
+  return branches || inline ? `（含 ${branches} 条分支、${inline} 轮原地问）` : '';
+}
+
+function onMessagesScroll(event) {
+  handleScroll(event);
+  trackReading();
+}
+
 function sendMessage(options) {
-  if (switchingModel.value || props.savingApiSettings) return;
-  return sendStreamMessage(options);
+  if (panelBusy.value) return;
+  return sendStreamMessage({ ...options, parentId: parentId.value, replaceId: staging.value?.replaceId });
+}
+
+let inlineDismissed = false;
+function closeInline() {
+  inlineDismissed = true;
+  openId.value = '';
+  inlineError.value = '';
+}
+function openInline(id) {
+  inlineError.value = '';
+  openId.value = id;
+}
+function askInline({ parentId, quote, quoteAnchor, text }) {
+  if (panelBusy.value) return;
+  inlineDismissed = false;
+  return sendStreamMessage({ parentId, quote, quoteAnchor, kind: 'inline', content: text, includeAttachments: false });
+}
+function promoteInline(id) {
+  if (staging.value || panelBusy.value) return;
+  closeInline();
+  // The source remains immutable. The first message from this composer creates
+  // an ordinary child of the inline turn with the complete ancestor context.
+  return stage(id);
 }
 
 async function continueAnswer() {
@@ -441,7 +533,7 @@ async function selectModel(selection) {
     const sessionId = activeSessionId.value;
     const scope = scopeKey.value;
     if (!sessionId) return;
-    const { context } = await ChatService.LoadSession(props.scopeType, scopeBookPath.value, sessionId);
+    const { context } = await ChatService.LoadSessionPath(props.scopeType, scopeBookPath.value, sessionId, activeId.value);
     if (scope === scopeKey.value && sessionId === activeSessionId.value) {
       sessionContext.value = { sessionId, ...context };
     }
@@ -466,6 +558,8 @@ const previewAttachments = computed(() => [...attachments.value]);
 const contextPreview = useContextPreview(() => ({
   scopeType: props.scopeType, bookPath: scopeBookPath.value,
   sessionId: activeSessionId.value, text: draft.value,
+  parentId: parentId.value, replaceId: staging.value?.replaceId,
+  readingPage: props.scopeType === 'book' ? props.currentPage : 0,
   imageCount: previewAttachments.value.length, attachments: previewAttachments.value, anchors: pdfDraftAnchors.value,
   reader: props.readerRef, documentId: props.readerRef?.getPdfDocumentId?.(),
   tools: props.scopeType === 'book' && !!props.readerRef && pdfToolsEnabled.value,
@@ -533,6 +627,7 @@ watch(
     // 清理旧作用域的状态
     activeSessionId.value = '';
     messages.value = [];
+    treeMessages.value = [];
     clearInput();
     
     // 加载新作用域的会话列表
@@ -559,7 +654,7 @@ watch(
 let selectionSession;
 const applyPdfSelection = async (content, { sendImmediately = false, trailingNewline = true, onSaved, pdfAnchor } = {}) => {
   if (sendImmediately) {
-    if (sending.value || switchingModel.value || props.savingApiSettings) {
+    if (panelBusy.value || staging.value?.replaceId) {
       throw new Error('正在生成回复或更新模型，请稍后重试。');
     }
     return sendMessage({ content, includeAttachments: false, onSaved, pdfAnchor });
@@ -591,10 +686,11 @@ const addScreenshotToDraft = async (dataUrl, onSaved, screenshotRegion) => {
     }
   }
   const sessionId = activeSessionId.value;
+  const path = parentId.value;
   await addAttachmentFromDataUrl(dataUrl, {
     onSaved,
     screenshotRegion,
-    isCurrent: () => scope === scopeKey.value && sessionId === activeSessionId.value,
+    isCurrent: () => scope === scopeKey.value && sessionId === activeSessionId.value && path === parentId.value,
   });
 };
 
@@ -602,7 +698,7 @@ const preservedSyncDraft = ref(null);
 let delayedSyncRefresh;
 
 async function refreshSynchronizedChats(ids) {
-  if (sending.value) {
+  if (sending.value || changingPath.value) {
     delayedSyncRefresh = delayedSyncRefresh === null || ids === null
       ? null : [...new Set([...(delayedSyncRefresh || []), ...ids])];
     return;
@@ -619,15 +715,16 @@ async function refreshSynchronizedChats(ids) {
   });
   if (scope !== scopeKey.value) return;
   if (!loaded) {
-    if (sending.value) await refreshSynchronizedChats(ids);
+    if (sending.value || changingPath.value) await refreshSynchronizedChats(ids);
     else throw new Error('读取同步后的会话列表失败');
     return;
   }
   if (!session || (ids && !ids.includes(session))) return;
+  if (sending.value || changingPath.value) return refreshSynchronizedChats(ids);
   if (activeSessionId.value === session) {
-    if (!await loadSessionKeepingScroll(session, { background: true }) &&
+    if (!await loadSessionKeepingScroll(session, { background: true, resolveTip: syncedTip }) &&
         scope === scopeKey.value && activeSessionId.value === session) {
-      if (sending.value) await refreshSynchronizedChats(ids);
+      if (sending.value || changingPath.value) await refreshSynchronizedChats(ids);
       else throw new Error('读取同步后的会话失败');
     }
   }
@@ -647,7 +744,7 @@ async function recoverSyncDraft() {
 }
 
 async function retryDeferredSync() {
-  if (sending.value || delayedSyncRefresh === undefined) return;
+  if (sending.value || changingPath.value || delayedSyncRefresh === undefined) return;
   const ids = delayedSyncRefresh;
   const scope = scopeKey.value;
   delayedSyncRefresh = undefined;
@@ -659,7 +756,7 @@ async function retryDeferredSync() {
   }
 }
 
-watch(sending, active => {
+watch(() => sending.value || changingPath.value, active => {
   if (!active) void retryDeferredSync().catch(error => console.warn('读取同步后的会话失败', error));
 });
 
@@ -674,12 +771,18 @@ defineExpose({
   retryDeferredSync,
   async refreshImported() {
     await refreshSessions();
-    if (activeSessionId.value) await loadSessionKeepingScroll(activeSessionId.value);
+    if (activeSessionId.value) await loadSessionKeepingScroll(activeSessionId.value, { resolveTip: syncedTip });
   },
   applyPdfSelection,
   addScreenshotToDraft,
-  /** 切换到指定会话（不自动滚动） */
-  loadSession,
+  /** 大头针导航：同一会话不重置正在阅读的分支。 */
+  async loadSession(id) {
+    if (panelBusy.value) return false;
+    if (activeSessionId.value !== id) return loadSession(id);
+    if (staging.value) await cancelBranch();
+    return !staging.value;
+  },
+  scrollToNode,
   /** 切换到指定会话并自动滚动到底部 */
   switchSession: loadSessionAndScroll,
   /** 滚动到指定消息（通过索引）- 委托给 MessageDisplay */
@@ -695,6 +798,30 @@ defineExpose({
 </script>
 
 <style scoped>
+.branch-draft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--reader-tint);
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 10px;
+}
+.branch-draft button {
+  min-width: 48px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--reader-line);
+  border-radius: 7px;
+  color: var(--reader-accent);
+  background: var(--reader-surface);
+  cursor: pointer;
+  font: inherit;
+}
+.branch-draft button:disabled { opacity: .55; cursor: default; }
+.branch-draft button:hover:enabled { border-color: currentColor; }
 .sync-draft { padding: 8px 12px; display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .pdf-chat-options {
   display: flex;
@@ -721,6 +848,7 @@ defineExpose({
 }
 
 .chat-header {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

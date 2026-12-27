@@ -63,7 +63,7 @@ for (const mode of ['insert', 'ask', 'explain']) {
   }
 }
 
-function mountSender(anchors, sendRequest = async () => {}, initialAttachments = []) {
+function mountSender(anchors, sendRequest = async () => {}, initialAttachments = [], options = {}) {
   const sent = [];
   const cancelled = [];
   const events = new Map();
@@ -73,6 +73,8 @@ function mountSender(anchors, sendRequest = async () => {}, initialAttachments =
     return () => events.delete(name);
   } }, {
     StreamPdfSessionQuestion: async request => { sent.push(request); await sendRequest(request); },
+    StreamTreeQuestion: async (scope, path, request) => sent.push({ scope, path, ...request }),
+    LoadSessionPath: options.loadPath,
     CancelChatQuestion: async id => { cancelled.push(id); return true; },
   }, () => () => {}, createStreamEventBuffer, () => `request-${++requestNumber}`, pdfScreenshotRegions, applyStreamChunks);
   const messages = ref([]);
@@ -85,10 +87,10 @@ function mountSender(anchors, sendRequest = async () => {}, initialAttachments =
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {},
     parentNode: () => null, nextSibling: () => null });
   const app = renderer.createApp({ setup() {
-    chat = useChatStream(ref('session'), sending, messages, error, async () => {}, async () => {},
-      async () => {}, async () => {}, { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
+    chat = useChatStream(ref('session'), sending, messages, error, options.reload || (async () => {}), async () => {},
+      options.scroll || (async () => {}), async () => {}, options.props || { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
         getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
-      } }, draft, attachments, selections, ref(true), ref(false), ref(false));
+      } }, draft, attachments, selections, ref(options.tools ?? true), ref(false), ref(false));
     return () => null;
   } });
   app.mount({});
@@ -189,7 +191,7 @@ for (const outcome of ['success', 'failure', 'switched-book']) {
   test(`saved replies refresh restored pins only in the originating book: ${outcome}`, async () => {
     let refreshes = 0;
     const useChatStream = load(ref, watch, onBeforeUnmount, { On: () => () => {} }, {
-      StreamSessionQuestion: async () => {},
+      StreamTreeQuestion: async () => {},
       CancelChatQuestion: async () => true,
     }, () => () => {}, createStreamEventBuffer, () => 'pin-request', pdfScreenshotRegions, applyStreamChunks);
     const props = { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
@@ -308,5 +310,84 @@ test('stopping restores text, attachments and selections and ignores callbacks f
     assert.equal(view.error.value, '');
     assert.deepEqual(view.sent[1], { ...view.sent[0], requestId: 'request-2' });
     await view.chat.stopMessage();
+  } finally { view.app.unmount(); }
+});
+
+test('inline requests stream independently, use the selected parent and reload only the index', async () => {
+  const reloads = [];
+  const image = { compressedDataUrl: 'unrelated' };
+  const props = { scopeType: 'book', bookPath: '/test.pdf', currentPage: 5, readerRef: {
+    getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
+  } };
+  const view = mountSender(multipleAnchors, undefined, [image], {
+    props, reload: async (...args) => reloads.push(args),
+    scroll: () => assert.fail('inline traffic must not scroll the main path'),
+  });
+  try {
+    const history = [{ nodeId: 'tip', role: 'assistant', content: 'untouched' }];
+    view.messages.value = history;
+    const ask = { parentId: 'earlier', quote: 'word', quoteAnchor: { start: 8, end: 12, prefix: 'another ', suffix: '' }, kind: 'inline', content: 'what?' };
+    await view.chat.sendMessage(ask);
+    const request = view.sent[0];
+    assert.equal(request.parentId, 'earlier');
+    assert.equal(request.kind, 'inline');
+    assert.equal(request.quote, 'word');
+    assert.deepEqual(request.quoteAnchor, ask.quoteAnchor);
+    assert.equal(request.tools, true);
+    assert.equal(request.readingPage, 5);
+    assert.deepEqual(request.images, []);
+    assert.deepEqual(request.anchors, []);
+    await view.chat.onStreamChunk({ data: { sequence: 0, text: 'partial' } });
+    assert.equal(view.chat.inlineAnswer.value.content, 'partial');
+    await view.chat.onStreamDone({ data: { content: 'answer', nodeId: 'aside' } });
+    assert.deepEqual(reloads, [['session', { afterSend: true, keepSelection: true, tipId: 'aside', treeOnly: true }]]);
+    props.currentPage = 7;
+    await view.chat.sendMessage({ ...ask, parentId: 'aside' });
+    assert.equal(view.sent[1].readingPage, 7);
+    assert.equal(view.sent[1].parentId, 'aside');
+    view.chat.onStreamError({ data: { message: 'failed', retryable: true } });
+    assert.equal(view.chat.inlineError.value, 'failed');
+    assert.equal(view.error.value, '');
+    assert.equal(view.draft.value, 'Compare these selections');
+    assert.deepEqual(view.selections.value, multipleAnchors);
+    assert.deepEqual(view.attachments.value, [image]);
+    assert.deepEqual(view.messages.value, history);
+  } finally { view.app.unmount(); }
+});
+
+test('library replacement keeps the original path until the new node is saved', async () => {
+  const view = mountSender([], undefined, [], { props: { scopeType: 'library', currentPage: 30 } });
+  try {
+    await view.chat.sendMessage({ parentId: '$root', replaceId: 'old' });
+    assert.equal(view.sent[0].scope, 'library');
+    assert.equal(view.sent[0].path, '');
+    assert.equal(view.sent[0].readingPage, undefined);
+    assert.equal(view.sent[0].parentId, '$root');
+    assert.equal(view.sent[0].replaceId, 'old');
+    view.chat.onStreamError({ data: 'not saved' });
+    assert.equal(view.draft.value, 'Compare these selections');
+  } finally { view.app.unmount(); }
+});
+
+test('tools-off pin callbacks locate the saved user on the exact returned path', async () => {
+  const saved = [];
+  const loads = [];
+  const view = mountSender([], undefined, [], {
+    tools: false, props: { scopeType: 'book', bookPath: '/test.pdf', currentPage: 9, readerRef: {
+      getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
+    } },
+    loadPath: async (...args) => {
+      loads.push(args);
+      return { messages: [{}, {}, { role: 'user', nodeId: 'answer', content: 'saved' }, { role: 'assistant' }] };
+    },
+  });
+  try {
+    await view.chat.sendMessage({ parentId: 'branch', onSaved: pin => saved.push(pin) });
+    assert.equal(view.sent[0].readingPage, 9);
+    assert.equal(view.sent[0].tools, false);
+    assert.equal(view.sent[0].parentId, 'branch');
+    await view.chat.onStreamDone({ data: { content: 'ok', nodeId: 'answer' } });
+    assert.deepEqual(loads, [['book', '/test.pdf', 'session', 'answer']]);
+    assert.deepEqual(saved, [{ sessionId: 'session', nodeId: 'answer', messageIndex: 2, content: 'saved' }]);
   } finally { view.app.unmount(); }
 });

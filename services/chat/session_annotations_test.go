@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"hreader/llmkit"
 	"hreader/services/book"
@@ -42,7 +43,9 @@ func annotationSession(t *testing.T) (*ChatService, *chatScopeMeta, *storedChatS
 	for i := 0; i < 2; i++ {
 		user, answer := fmt.Sprintf("question %d", i), fmt.Sprintf("answer %d", i)
 		turns = append(turns, map[string]any{"user": map[string]string{"role": "user", "content": user}, "assistant": map[string]string{"role": "assistant", "content": answer}})
-		stored.Messages = append(stored.Messages, ChatMessageRecord{Role: "user", Content: user}, ChatMessageRecord{Role: "assistant", Content: answer})
+		id := fmt.Sprintf("node%d", i)
+		stored.Messages = append(stored.Messages, ChatMessageRecord{NodeID: id, ParentID: stored.StateTip, Role: "user", Content: user}, ChatMessageRecord{NodeID: id, ParentID: stored.StateTip, Role: "assistant", Content: answer})
+		stored.StateTip = id
 	}
 	state, _ := json.Marshal(map[string]any{"turns": turns})
 	stored.LLMStateJSON = string(state)
@@ -101,11 +104,11 @@ func TestRollbackRemovesOnlyAffectedRoundPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved.Messages) != 2 || saved.EditedMessagePins != nil {
+	if len(saved.Messages) != 4 || !saved.Messages[2].Deleted || !saved.Messages[3].Deleted || saved.MessageCount != 2 || saved.EditedMessagePins != nil {
 		t.Fatalf("unexpected saved state: %+v", saved)
 	}
 	// A new answer at the same message index must not inherit deleted pins.
-	saved.Messages = append(saved.Messages, ChatMessageRecord{Role: "user", Content: "new"}, ChatMessageRecord{Role: "assistant", Content: "new answer"})
+	saved.Messages = append(saved.Messages, ChatMessageRecord{NodeID: "new", ParentID: "node0", Role: "user", Content: "new"}, ChatMessageRecord{NodeID: "new", ParentID: "node0", Role: "assistant", Content: "new answer"})
 	if err := service.persistSession(scope, saved); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +149,13 @@ func TestEditRestoresPinsAfterRestartAndFailedSend(t *testing.T) {
 	fail = false
 	if _, err := restarted.SendMessageInSession("book", scope.BookPath, stored.SessionID, "updated question", nil); err != nil {
 		t.Fatal(err)
+	}
+	saved, err = restarted.loadStoredSession(scope, stored.SessionID)
+	if err != nil || saved.StateTip == "" || saved.StateTip == "node1" {
+		t.Fatalf("missing replacement: %+v %v", saved, err)
+	}
+	for i := 1; i <= 3; i++ {
+		pins[i].NodeID = saved.StateTip
 	}
 	pins[1].Note = "updated question"
 	pins[2].Note = "updated answer"
@@ -194,7 +204,12 @@ func TestPinRestoreReplaysWithoutDuplicatesAndIgnoresInvalidPositions(t *testing
 	}
 	// Old dangling pins must never cause an index panic or attach to another turn.
 	saved.EditedMessagePins.Pins = append(saved.EditedMessagePins.Pins, book.Annotation{ID: "dangling", MessageIndex: 100})
-	saved.Messages = append(saved.Messages, ChatMessageRecord{Role: "user", Content: "changed"}, ChatMessageRecord{Role: "assistant", Content: "changed answer"})
+	if err := saved.completeTurn(scope, PDFQuestion{ParentID: "node0", Message: "changed"}, ChatMessageRecord{Content: "changed answer"}, `{"turns":[{"user":{"role":"user","content":"changed"},"assistant":{"role":"assistant","content":"changed answer"}}]}`, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		pins[i].NodeID = saved.StateTip
+	}
 	if err := service.persistSession(scope, saved); err != nil {
 		t.Fatal(err)
 	}

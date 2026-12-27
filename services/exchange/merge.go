@@ -52,6 +52,16 @@ func sorted(records map[Key]Record) []Key {
 // Merge produces a detached logical result. No writes, clock reads or new
 // source sequence numbers occur during preview. Re-run with Choices to resolve.
 func Merge(local, other State, opt Options) (Plan, error) {
+	original := local
+	var err error
+	if !opt.OnlyNew {
+		if local, err = upgradeMixed(local, other); err != nil {
+			return Plan{}, err
+		}
+	}
+	if other, err = upgradeMixed(other, local); err != nil {
+		return Plan{}, err
+	}
 	result := NewState()
 	maps.Copy(result.Records, local.Records)
 	maps.Copy(result.Chats, local.Chats)
@@ -154,7 +164,7 @@ func Merge(local, other State, opt Options) (Plan, error) {
 	if err := p.links(local, other, routes, opt.OnlyNew); err != nil {
 		return Plan{}, err
 	}
-	p.diff(local, other)
+	p.diff(original, other)
 	return p, nil
 }
 
@@ -178,6 +188,11 @@ func (p *Plan) diff(local, other State) {
 			delete(p.Derived, k)
 			continue
 		}
+		// Legacy-to-tree projection clears the operation ID: the old
+		// change must never be reused for rewritten headers or pins.
+		if r.Version.ID == "" && r.Version.Device != "" && (k.Entity == "chat_sessions" || k.Entity == "annotations") {
+			p.Derived[k] = true
+		}
 		switch {
 		case r.deleted():
 			p.Deleted = append(p.Deleted, k)
@@ -191,11 +206,13 @@ func (p *Plan) diff(local, other State) {
 
 type link struct {
 	Session string `json:"sessionId"`
+	Node    string `json:"nodeId"`
 	Index   int    `json:"messageIndex"`
 	Inline  string `json:"inlineConversationId"`
 }
 
 func (p *Plan) links(local, other State, routes map[string]route, onlyNew bool) error {
+	fromPeer := map[Key]bool{}
 	for k, r := range other.Records {
 		if k.Entity != "annotations" {
 			continue
@@ -211,7 +228,7 @@ func (p *Plan) links(local, other State, routes map[string]route, onlyNew bool) 
 			}
 			book, _, _ := strings.Cut(k.ID, ":")
 			key := "chat:" + book + ":" + pin.Session
-			if onlyNew {
+			if onlyNew && !isTree(local.Records[Key{"chat_sessions", key}]) {
 				if current, exists := local.Chats[key]; exists && pin.Index >= common(current.Messages, other.Chats[key].Messages) {
 					continue
 				}
@@ -245,7 +262,9 @@ func (p *Plan) links(local, other State, routes map[string]route, onlyNew bool) 
 			}
 		}
 		p.Result.Records[k] = r
+		fromPeer[k] = true
 	}
+	liveNodes := map[string]map[string]bool{}
 	for k, r := range p.Result.Records {
 		if r.deleted() || (k.Entity != "notes" && k.Entity != "annotations") {
 			continue
@@ -283,7 +302,41 @@ func (p *Plan) links(local, other State, routes map[string]route, onlyNew bool) 
 			if x.Index < 0 {
 				return fmt.Errorf("无效的消息位置")
 			}
-			if !session.deleted() && x.Index < len(p.Result.Chats[id].Messages) {
+			if isTree(session) {
+				if liveNodes[id] == nil {
+					liveNodes[id] = map[string]bool{}
+					for _, m := range p.Result.Chats[id].Messages {
+						var row treeRow
+						if json.Unmarshal([]byte(m.Data), &row) != nil {
+							return errTree
+						}
+						liveNodes[id][row.ID] = !row.Deleted
+					}
+				}
+				// Resolve positional pins in their original history, never in the
+				// re-ordered union. Keep the path-relative index for same-turn roles.
+				if x.Node == "" {
+					source := local
+					if fromPeer[k] {
+						source = other
+					}
+					var row treeRow
+					messages := source.Chats[id].Messages
+					if x.Index < len(messages) && json.Unmarshal([]byte(messages[x.Index].Data), &row) == nil && row.ID != "" {
+						x.Node = row.ID
+						data, err := rewrite(r.Data, "nodeId", x.Node)
+						if err != nil {
+							return err
+						}
+						r.Data = data
+						p.Result.Records[k] = r
+						p.Derived[k] = true
+					}
+				}
+				if liveNodes[id][x.Node] {
+					continue
+				}
+			} else if !session.deleted() && x.Index < len(p.Result.Chats[id].Messages) {
 				continue
 			}
 			if onlyNew {

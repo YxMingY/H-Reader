@@ -1,153 +1,289 @@
-/**
- * useMessageActions - 消息操作管理 Composable
- * 
- * 职责：
- * - 管理消息的回滚（删除最新一轮对话）
- * - 处理消息的重新编辑
- * - 提供判断是否为最新一轮对话的工具函数
- * 
- * @param {Object} context - 上下文对象
- * @param {Ref<string>} context.activeSessionId - 当前活跃会话 ID
- * @param {Ref<Array>} context.messages - 消息列表
- * @param {Ref<string>} context.errorMessage - 错误消息引用
- * @param {Function} context.loadSession - 加载会话函数
- * @param {Object} context.props - 组件 props（包含 scopeType, bookPath）
- * @param {ComputedRef<string>} context.scopeBookPath - 作用域书籍路径
- * @param {Ref<string>} context.draft - 输入框草稿内容
- * @returns {Object} 消息操作相关的状态和方法
- */
+import { computed, nextTick, ref, watch } from 'vue';
 
-import { ChatService } from '../../../../bindings/hreader/services/chat';
+// treeMessages is flat, and may arrive in a different order than the active path.
+// Never infer a fork by comparing text, timestamps, or message offsets.
+export function indexTurns(messages) {
+  const nodes = new Map();
+  const children = new Map();
+  const removed = new Set(messages.filter(m => m.deleted).map(m => m.nodeId));
+  for (const message of messages) {
+    if (message.role !== 'user' || !message.nodeId || removed.has(message.nodeId)) continue;
+    nodes.set(message.nodeId, message);
+    const parent = message.parentId || '';
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(message);
+  }
+  const ordinary = new Map();
+  for (const [parent, turns] of children) {
+    ordinary.set(parent, turns.filter(turn => turn.kind !== 'inline'));
+  }
+  // A promoted aside remains immutable (kind=inline). Trace ordinary turns
+  // back through inline ancestors so those ancestors are navigable as messages.
+  const promoted = new Map();
+  for (const child of nodes.values()) {
+    if (child.kind === 'inline') continue;
+    let cursor = child;
+    let parent = nodes.get(cursor.parentId);
+    while (parent?.kind === 'inline' && !promoted.has(parent.nodeId)) {
+      promoted.set(parent.nodeId, cursor);
+      cursor = parent;
+      parent = nodes.get(cursor.parentId);
+    }
+  }
+  function tip(id, excluding) {
+    const seen = new Set();
+    while (!seen.has(id)) {
+      seen.add(id);
+      const next = ordinary.get(id)?.find(child => child.nodeId !== excluding)
+        || (!excluding && promoted.get(id));
+      if (!next) break;
+      id = next.nodeId;
+    }
+    return id;
+  }
+  function source(id) {
+    const seen = new Set();
+    while (nodes.get(id)?.kind === 'inline') {
+      if (seen.has(id)) return '';
+      seen.add(id);
+      id = nodes.get(id).parentId;
+    }
+    return nodes.has(id) ? id : '';
+  }
+  return { nodes, children, ordinary, promoted, tip, source };
+}
 
 export function useMessageActions({
-  activeSessionId,
-  messages,
-  errorMessage,
-  loadSession,
-  props,
-  scopeBookPath,
-  draft
+  activeSessionId, messages, treeMessages, draft, attachments, anchors, busy,
+  loadSession, deleteBranch, errorMessage, viewport, focus, scrollToBottom,
+  restorePosition, scrollToMessage,
 }) {
-  /**
-   * 判断指定索引是否是最新的一轮对话（最后两条消息）
-   * 
-   * @param {number} index - 消息索引
-   * @returns {boolean} 是否是最新一轮
-   */
-  const isLastRound = (index) => {
-    const len = messages.value.length;
-    // 最新的 user 和 assistant 消息是最后两条
-    return Number.isInteger(index) && index >= 0 && index < len && index >= len - 2;
+  const tree = computed(() => indexTurns(treeMessages.value));
+  const activeId = computed(() => messages.value.findLast(m => m.nodeId)?.nodeId || '');
+  const openId = ref('');
+  const currentId = ref('');
+  const staging = ref(null);
+  const changingPath = ref(false);
+  const drafts = new Map();
+  let previousMessages;
+  const blocked = () => busy.value || changingPath.value || !activeSessionId.value;
+  const parentId = computed(() => staging.value?.parent || activeId.value || '$root');
+  const siblings = computed(() => tree.value.ordinary);
+  const isLastRound = index => {
+    const id = messages.value[index]?.nodeId;
+    return !!id && !staging.value && id === activeId.value && !tree.value.children.has(id);
   };
 
-  /**
-   * 回滚最新的一轮对话（删除最新的 user + assistant 消息对）
-   * 
-   * 用途：
-   * - 用户点击"删除"按钮时删除本轮对话
-   * - 用户点击"重新编辑"时先回滚再填充输入框
-   * 
-   * 注意：
-   * - 只能回滚最新的消息对
-   * - 会同时删除 LLM 状态和 UI 消息列表
-   * - 回滚后需要重新加载会话以同步状态
-   * 
-   * @returns {Promise<boolean>} 是否成功回滚
-   */
-  let rollbackPending = false;
-  const rollbackLastRound = async (editing = false) => {
-    if (rollbackPending) return false;
-    if (!activeSessionId.value) {
-      errorMessage.value = '当前没有活跃会话';
-      return false;
+  function snapshot() {
+    return { text: draft.value, images: attachments.value, anchors: anchors.value };
+  }
+  function restore(saved) {
+    draft.value = saved?.text || '';
+    attachments.value = saved?.images || [];
+    anchors.value = saved?.anchors || [];
+  }
+  function stash(id, saved) {
+    if (saved.text || saved.images.length || saved.anchors.length) drafts.set(id, saved);
+    else drafts.delete(id);
+  }
+  function reset() {
+    drafts.clear();
+    previousMessages = undefined;
+    openId.value = '';
+    currentId.value = '';
+    staging.value = null;
+    restore();
+  }
+  watch(activeSessionId, reset, { flush: 'sync' });
+
+  function trackReading() {
+    const el = viewport.value;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    const rows = el.querySelectorAll('.chat-message[data-node-id]');
+    // Rows are in path order. Avoid measuring every message on each scroll.
+    let left = 0, right = rows.length;
+    const line = top + Math.min(90, el.clientHeight * 0.3);
+    while (left < right) {
+      const mid = (left + right) >> 1;
+      if (rows[mid].getBoundingClientRect().bottom < line) left = mid + 1;
+      else right = mid;
     }
-    
-    if (messages.value.length < 2) {
-      errorMessage.value = '没有可删除的消息';
-      return false;
-    }
-    
-    errorMessage.value = '';
-    rollbackPending = true;
+    currentId.value = el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+      ? activeId.value : rows[left]?.dataset.nodeId || activeId.value;
+  }
+  watch([messages, viewport], trackReading, { flush: 'post' });
+
+  // Switch only after a successful load. Leave drafts and scroll intact on failure.
+  async function selectPath(tipId) {
+    const old = activeId.value;
+    if (old === tipId) return true;
+    if (!await loadSession(activeSessionId.value, { tipId, preserveScroll: true })) return false;
+    stash(old, snapshot());
+    restore(drafts.get(activeId.value));
+    drafts.delete(activeId.value);
+    openId.value = '';
+    return true;
+  }
+
+  async function locate(id, role = 'user', inlineId = '') {
+    if (!id || blocked() || !tree.value.nodes.has(id)) return false;
+    changingPath.value = true;
     try {
-      const sessionId = activeSessionId.value;
-      const bookPath = scopeBookPath.value;
-      const reader = props.readerRef;
-      const deletedPairs = editing
-        ? await ChatService.PrepareSessionMessageEdit(props.scopeType, bookPath, sessionId)
-        : await ChatService.RollbackSessionMessages(props.scopeType, bookPath, sessionId, 1);
-      
-      if (deletedPairs > 0) {
-        // 重新加载会话以同步状态
-        if (activeSessionId.value === sessionId && scopeBookPath.value === bookPath) {
-          await loadSession(sessionId, { keepSelection: true });
-        }
-        if (props.readerRef === reader && scopeBookPath.value === bookPath) {
-          reader?.cancelSelectionMode?.();
-          await reader?.loadAnnotations?.();
-        }
-        return true;
-      } else {
-        errorMessage.value = '没有可删除的消息对';
-        return false;
+      if (!messages.value.some(m => m.nodeId === id)) {
+        if (staging.value) return false;
+        if (!await selectPath(tree.value.tip(id))) return false;
       }
-    } catch (err) {
-      errorMessage.value = `回滚失败：${err?.message || err}`;
-      return false;
+      await nextTick();
+      const index = messages.value.findIndex(m => m.nodeId === id && m.role === role);
+      if (index < 0) return false;
+      openId.value = inlineId;
+      currentId.value = id;
+      scrollToMessage(index);
+      return true;
     } finally {
-      rollbackPending = false;
+      changingPath.value = false;
     }
-  };
+  }
+  function jump(id) {
+    const source = tree.value.source(id);
+    // Promoted inline turns live in the transcript. Their markers can still
+    // reopen the original popup using source(), independent of index navigation.
+    if (source === id || tree.value.promoted.has(id) || !source) return locate(id);
+    return locate(source, 'assistant', id);
+  }
+  function scrollToNode(id, index) {
+    return locate(id, index % 2 === 1 ? 'assistant' : 'user');
+  }
 
-  /**
-   * 处理删除本轮对话
-   * 
-   * @param {number} messageIndex - 消息索引
-   * @returns {Promise<void>}
-   */
-  const handleDeleteRound = async (messageIndex) => {
-    if (!isLastRound(messageIndex)) return;
-    
+  // Staging is entirely local. A new sibling (or an edited leaf replacement)
+  // is persisted only when the stream succeeds.
+  async function stage(parent, edit) {
+    if (blocked() || staging.value || (parent !== '$root' && !tree.value.nodes.has(parent))) return;
+    const previous = activeId.value;
+    const originalPath = messages.value;
+    const offset = viewport.value?.scrollTop || 0;
+    changingPath.value = true;
     try {
-      const success = await rollbackLastRound();
-      if (success) {
-        console.log('成功删除本轮对话');
-      }
-    } catch (err) {
-      console.error('删除失败:', err);
+      if (previous !== parent &&
+        !await loadSession(activeSessionId.value, { tipId: parent, preserveScroll: true })) return;
+      // A fork at the current tip shares its prefix. Keep optimistic rows
+      // (and cancelled or rejected sends) out of the undo snapshot.
+      previousMessages = previous === parent ? originalPath.slice() : originalPath;
+      stash(previous, snapshot());
+      restore({ text: edit?.content });
+      openId.value = '';
+      staging.value = { previous, offset, parent, replaceId: edit?.nodeId,
+        round: messages.value.filter(m => m.role === 'user').length };
+    } finally {
+      changingPath.value = false;
     }
-  };
+    await nextTick();
+    if (!staging.value) return;
+    await scrollToBottom(true);
+    if (staging.value) focus();
+  }
+  function handleEditMessage(index) {
+    const message = messages.value[index];
+    if (message?.role === 'user' && isLastRound(index)) return stage(message.parentId || '$root', message);
+  }
+  async function cancelBranch() {
+    const staged = staging.value;
+    if (!staged || blocked()) return;
+    // Cancel is a synchronous local undo, not another path load. This also
+    // restores a non-default sibling when the bridge is busy or unavailable.
+    messages.value = previousMessages;
+    previousMessages = undefined;
+    staging.value = null;
+    openId.value = '';
+    errorMessage.value = '';
+    restore(drafts.get(staged.previous));
+    drafts.delete(staged.previous);
+    await nextTick();
+    await restorePosition(staged.offset);
+    focus();
+  }
+  function combine(saved) {
+    draft.value = [saved.text, draft.value].filter(Boolean).join('\n');
+    attachments.value = [...saved.images, ...attachments.value];
+    anchors.value = [...saved.anchors, ...anchors.value];
+  }
+  function sent() {
+    previousMessages = undefined;
+    if (staging.value && (staging.value.replaceId || staging.value.previous === staging.value.parent)) {
+      const old = drafts.get(staging.value.previous);
+      if (old) combine(old);
+      drafts.delete(staging.value.previous);
+    }
+    staging.value = null;
+  }
 
-  /**
-   * 处理重新编辑消息
-   * 
-   * @param {number} messageIndex - 消息索引
-   * @returns {Promise<string|null>} 返回消息内容，失败返回 null
-   */
-  const handleEditMessage = async (messageIndex) => {
-    const message = messages.value[messageIndex];
-    if (!message || message.role !== 'user' || !isLastRound(messageIndex)) {
-      return null;
+  // A sync may add siblings, delete our selected leaf, or invalidate a staged
+  // edit. Never treat the remote model cache tip as a navigation preference.
+  function syncedTip(all) {
+    const updated = indexTurns(all);
+    if (staging.value) return staging.value.parent;
+    const survivor = messages.value.findLast(m => updated.nodes.has(m.nodeId))?.nodeId;
+    if (!survivor) return '';
+    return draft.value || attachments.value.length || anchors.value.length ? survivor : updated.tip(survivor);
+  }
+  function reconcileSync() {
+    const staged = staging.value;
+    if (staged && (!tree.value.nodes.has(staged.previous) ||
+        (staged.parent !== '$root' && !tree.value.nodes.has(staged.parent)) ||
+        (staged.replaceId && tree.value.children.has(staged.replaceId)))) {
+      staging.value = null;
+      previousMessages = undefined;
+      const old = drafts.get(staged.previous);
+      if (old) combine(old);
+      drafts.delete(staged.previous);
+      errorMessage.value = '原路径已在其他设备上变更。已保留草稿，请核对路径后再发送。';
     }
-    
-    try {
-      const success = await rollbackLastRound(true);
-      if (success) {
-        // 返回消息内容，由调用者填充到输入框
-        console.log('已触发编辑，消息内容:', message.content);
-        return message.content;
+    if (staging.value) {
+      // A concurrent deletion can shorten the ancestry of an otherwise live tip.
+      const ancestors = new Set();
+      let node = tree.value.nodes.get(staged.previous);
+      while (node && !ancestors.has(node.nodeId)) {
+        ancestors.add(node.nodeId);
+        node = tree.value.nodes.get(node.parentId);
       }
-      return null;
-    } catch (err) {
-      console.error('重新编辑失败:', err);
-      return null;
+      // Filter the original path rather than the unordered sync payload.
+      previousMessages = previousMessages.filter(m => ancestors.has(m.nodeId));
     }
-  };
+    if (openId.value && !tree.value.nodes.has(openId.value)) openId.value = '';
+    for (const key of drafts.keys()) if (!tree.value.nodes.has(key)) drafts.delete(key);
+  }
+
+  async function remove(id) {
+    const turn = tree.value.nodes.get(id);
+    if (!turn || blocked() || staging.value) return;
+    const session = activeSessionId.value;
+    const affectsPath = messages.value.some(m => m.nodeId === id);
+    const next = affectsPath ? tree.value.tip(turn.parentId || '', id) : activeId.value;
+    changingPath.value = true;
+    try {
+      await deleteBranch(session, id);
+      if (session !== activeSessionId.value) return;
+      if (!await loadSession(session, { tipId: next, preserveScroll: true })) return;
+      if (affectsPath) {
+        const saved = drafts.get(next);
+        if (saved) combine(saved);
+        drafts.delete(next);
+        await scrollToBottom(true);
+      }
+      reconcileSync();
+    } catch (error) {
+      if (session === activeSessionId.value) errorMessage.value = '删除分支失败：' + (error?.message || error);
+    } finally {
+      changingPath.value = false;
+    }
+  }
 
   return {
-    isLastRound,
-    rollbackLastRound,
-    handleDeleteRound,
-    handleEditMessage
+    activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
+    jump, scrollToNode, stage, cancelBranch, sent, remove, syncedTip, reconcileSync, isLastRound, handleEditMessage,
+    handleDeleteRound(index) {
+      if (isLastRound(index)) return remove(messages.value[index].nodeId);
+    },
   };
 }

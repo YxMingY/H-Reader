@@ -56,6 +56,12 @@ type PDFScreenshotRegion struct {
 }
 
 type PDFQuestion struct {
+	ParentID     string                `json:"parentId,omitempty"`
+	ReplaceID    string                `json:"replaceId,omitempty"`
+	Kind         string                `json:"kind,omitempty"`
+	Quote        string                `json:"quote,omitempty"`
+	QuoteAnchor  *QuoteAnchor          `json:"quoteAnchor,omitempty"`
+	ReadingPage  int                   `json:"readingPage,omitempty"`
 	MaxCalls     int                   `json:"maxCalls,omitempty"`
 	PageCount    int                   `json:"pageCount,omitempty"`
 	BookPath     string                `json:"bookPath"`
@@ -148,7 +154,7 @@ func (c *ChatService) StreamPdfSessionQuestion(request PDFQuestion) error {
 	if err := request.validateScreenshotRegions(len(request.Images)); err != nil {
 		return err
 	}
-	return c.streamSessionQuestion("book", request.BookPath, request.SessionID, request.Message, request.Images, request.RequestID, &request)
+	return c.streamSessionQuestion("book", request.BookPath, request, true)
 }
 
 func (c *ChatService) CancelPdfQuestion(requestID string) {

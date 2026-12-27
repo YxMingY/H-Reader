@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"hreader/llmkit"
-	"hreader/services/book"
 	"hreader/services/database"
 )
 
@@ -37,6 +36,9 @@ func (c *ChatService) ListSessions(scopeType, bookPath string) ([]ChatSessionSum
 		return nil, err
 	}
 
+	if err := database.MigrateConversationTrees(scope.BookHash); err != nil {
+		return nil, err
+	}
 	return database.Headers[ChatSessionSummary](scope.BookHash, false)
 }
 
@@ -96,6 +98,11 @@ func (c *ChatService) CreateSession(scopeType, bookPath, title string) (ChatSess
 //   - 完整的会话详情（包含 Summary、Messages、LLMState）
 //   - 错误信息（如果会话不存在或读取失败）
 func (c *ChatService) LoadSession(scopeType, bookPath, sessionID string) (ChatSessionDetail, error) {
+	return c.LoadSessionPath(scopeType, bookPath, sessionID, "")
+}
+
+// LoadSessionPath reads one exact ancestor chain without persisting UI navigation.
+func (c *ChatService) LoadSessionPath(scopeType, bookPath, sessionID, tipID string) (ChatSessionDetail, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -109,15 +116,7 @@ func (c *ChatService) LoadSession(scopeType, bookPath, sessionID string) (ChatSe
 		return ChatSessionDetail{}, err
 	}
 
-	restoreToolNarration(stored)
-	detail := ChatSessionDetail{
-		Context:  c.sessionContext(stored),
-		Summary:  summaryFromStoredSession(stored),
-		Messages: stored.Messages,
-		LLMState: stored.LLMStateJSON,
-	}
-
-	return detail, nil
+	return stored.detail(c, tipID)
 }
 
 // Older sidebar sessions kept the narration only in their model history.
@@ -172,6 +171,11 @@ func (c *ChatService) DeleteEmptySession(scopeType, bookPath, sessionID string) 
 	if err != nil {
 		return false, err
 	}
+	release, err := scope.session(sessionID).BeginActivity()
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	stored, err := c.loadStoredSession(scope, sessionID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
@@ -213,6 +217,11 @@ func (c *ChatService) UpdateSessionTitle(scopeType, bookPath, sessionID, title s
 		return err
 	}
 
+	release, err := scope.session(sessionID).BeginActivity()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := c.loadStoredSession(scope, sessionID)
 	if err != nil {
 		return err
@@ -232,108 +241,6 @@ func (c *ChatService) UpdateSessionTitle(scopeType, bookPath, sessionID, title s
 
 	return nil
 }
-
-// RollbackSessionMessages 回滚会话中最新的 n 条消息对
-//
-// 参数：
-//   - scopeType: 作用域类型（"library" 或 "book"）
-//   - bookPath:  书籍路径（scopeType=="book" 时必需）
-//   - sessionID: 会话 ID
-//   - n:         要删除的消息对数量（1 = 删除最近的 user + assistant 各一条）
-//
-// 返回：
-//   - 实际删除的消息对数量
-//   - 错误信息（如果会话不存在或操作失败）
-//
-// 注意：
-//   - 每条消息对包含一条用户消息和一条助手回复
-//   - 会同时回滚 History 和 Trace State
-//   - 如果 n 大于实际消息对数，会删除所有消息
-func (c *ChatService) RollbackSessionMessages(scopeType, bookPath, sessionID string, n int) (int, error) {
-	return c.rollbackSessionMessages(scopeType, bookPath, sessionID, n, false)
-}
-
-// PrepareSessionMessageEdit removes the last round while retaining its pin positions.
-func (c *ChatService) PrepareSessionMessageEdit(scopeType, bookPath, sessionID string) (int, error) {
-	return c.rollbackSessionMessages(scopeType, bookPath, sessionID, 1, true)
-}
-
-func (c *ChatService) rollbackSessionMessages(scopeType, bookPath, sessionID string, n int, editing bool) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	scope, err := c.resolveScope(scopeType, bookPath)
-	if err != nil {
-		return 0, err
-	}
-
-	stored, err := c.loadStoredSession(scope, sessionID)
-	if err != nil {
-		return 0, err
-	}
-
-	// 恢复 BudgetConversation
-	conv, err := c.newSessionConversation(stored.LLMStateJSON)
-	if err != nil {
-		return 0, err
-	}
-
-	// 执行回滚
-	deletedPairs := conv.RollbackMessages(n)
-	if deletedPairs == 0 {
-		return 0, nil // 没有可删除的消息
-	}
-
-	// 重新导出状态
-	newState, err := exportSessionState(conv)
-	if err != nil {
-		return 0, err
-	}
-
-	// 更新存储
-	now := time.Now().Format(time.RFC3339)
-	stored.LLMStateJSON = newState
-	stored.UpdatedAt = now
-
-	// 删除对应的 Messages 记录（每条消息对 = 2 条记录）
-	messagesToRemove := deletedPairs * 2
-	if messagesToRemove > len(stored.Messages) {
-		messagesToRemove = len(stored.Messages)
-	}
-	firstRemoved := len(stored.Messages) - messagesToRemove
-	if scope.ScopeType == chatScopeBook {
-		pins, err := book.AnnotationsForSession(scope.BookHash, sessionID, firstRemoved)
-		if err != nil {
-			return 0, err
-		}
-		stored.EditedMessagePins = nil
-		if editing && len(pins) > 0 {
-			stored.EditedMessagePins = &editedMessagePins{MessageIndex: firstRemoved, Pins: pins}
-		}
-		stored.PendingAnnotationSync = &annotationSync{RemoveFrom: &firstRemoved}
-	}
-	stored.Messages = stored.Messages[:len(stored.Messages)-messagesToRemove]
-	stored.MessageCount = len(stored.Messages)
-
-	// 更新预览
-	if len(stored.Messages) > 0 {
-		lastMsg := stored.Messages[len(stored.Messages)-1]
-		stored.LastMessagePreview = clippedPreview(lastMsg.Content)
-	} else {
-		stored.LastMessagePreview = ""
-	}
-
-	// 持久化保存
-	if err := c.persistSession(scope, stored); err != nil {
-		return 0, err
-	}
-
-	return deletedPairs, nil
-}
-
-// ============================================================================
-// 辅助方法
-// ============================================================================
 
 // newSessionConversation 创建会话专用的 BudgetConversation 对象
 //

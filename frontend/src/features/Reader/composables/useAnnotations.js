@@ -43,19 +43,11 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
         }
     };
 
-    /**
-     * 添加大头针
-     * @param {number} pageNum - 页码
-     * @param {number} x - X 坐标（像素，相对于页面）
-     * @param {number} y - Y 坐标（像素，相对于页面）
-     * @param {string} sessionId - 会话 ID
-     * @param {number} messageIndex - 消息在会话中的索引位置
-     * @param {number} pageWidth - 当前页面宽度（用于归一化）
-     * @param {number} pageHeight - 当前页面高度（用于归一化）
-     * @param {string} messagePreview - 消息内容预览（可选）
-     * @param {string} bookPath - 异步保存使用的原始书籍路径（可选）
-     */
-    const addAnnotation = async (pageNum, x, y, sessionId, messageIndex, pageWidth, pageHeight, messagePreview = '', bookPath = bookPathRef.value, selectionRegions) => {
+    // 选区和截图传入归一化坐标，手动放置时传入页面尺寸。
+    const addAnnotation = async ({
+        pageNum, x, y, sessionId, nodeId, messageIndex, pageWidth = 1, pageHeight = 1,
+        messagePreview = '', bookPath = bookPathRef.value, selectionRegions,
+    }) => {
         if (!bookPath) {
             console.warn('无法添加大头针：bookPath 为空');
             return;
@@ -68,6 +60,7 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
         const annotation = {
             id: uuidv4(),
             sessionId,
+            ...(nodeId ? { nodeId } : {}),
             messageIndex,
             pageNum,
             x: normalizedX,
@@ -126,12 +119,13 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
     /**
      * 开始选择模式（等待用户点击 PDF）
      * @param {string} sessionId - 会话 ID
-     * @param {number} messageIndex - 消息索引
+     * @param {number} messageIndex - 消息索引（保留同轮消息的位置）
      * @param {string} messagePreview - 消息内容预览（可选）
+     * @param {string} nodeId - 会话树节点 ID（可选）
      */
-    const startSelectionMode = (sessionId, messageIndex, messagePreview = '') => {
+    const startSelectionMode = (sessionId, messageIndex, messagePreview = '', nodeId) => {
         isSelectingMode.value = true;
-        pendingAnnotationData = { sessionId, messageIndex, messagePreview };
+        pendingAnnotationData = { sessionId, nodeId, messageIndex, messagePreview };
         console.log('进入大头针选择模式，请点击 PDF 页面');
     };
 
@@ -157,16 +151,9 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
         }
 
         try {
-            const annotation = await addAnnotation(
-                pageNum,
-                clickX,
-                clickY,
-                pendingAnnotationData.sessionId,
-                pendingAnnotationData.messageIndex,
-                pageWidth,
-                pageHeight,
-                pendingAnnotationData.messagePreview // 传递消息预览
-            );
+            await addAnnotation({
+                ...pendingAnnotationData, pageNum, x: clickX, y: clickY, pageWidth, pageHeight,
+            });
 
             // 退出选择模式
             cancelSelectionMode();
@@ -183,15 +170,8 @@ export function useAnnotations(bookPathRef, emitNavigateToMessage) {
      * @param {Object} annotation - 大头针对象
      */
     const handlePinDoubleClick = (annotation) => {
-        console.log('双击大头针，导航到:', annotation.sessionId, annotation.messageIndex);
-        
-        // 通过 emit 通知父组件进行导航
-        if (emitNavigateToMessage) {
-            emitNavigateToMessage({
-                sessionId: annotation.sessionId,
-                messageIndex: annotation.messageIndex
-            });
-        }
+        const { sessionId, nodeId, messageIndex } = annotation;
+        emitNavigateToMessage?.({ sessionId, nodeId, messageIndex });
     };
 
     async function handlePinClick(annotation) {

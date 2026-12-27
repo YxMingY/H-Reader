@@ -64,10 +64,25 @@ func (c *ChatService) generateSessionTitle(job sessionTitleJob) string {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	release, err := job.scope.session(job.sessionID).BeginActivity()
+	if err != nil {
+		return ""
+	}
+	defer release()
 	// Reload under the lock so an intervening rename or reply is never overwritten.
 	stored, err := c.loadStoredSession(job.scope, job.sessionID)
 	if err != nil || stored.TitleManuallySet || stored.Title != job.fallback ||
-		len(stored.Messages) < 2 || stored.Messages[1].CreatedAt != job.firstReplyAt {
+		len(stored.Messages) < 2 {
+		return ""
+	}
+	// Tombstones keep their original positions and timestamps even after
+	// replacing the first question. Never apply a title from a deleted answer.
+	tree, err := indexTree(stored.Messages)
+	if err != nil {
+		return ""
+	}
+	main, err := tree.path(tree.mainTip())
+	if err != nil || len(main) < 2 || main[1].CreatedAt != job.firstReplyAt {
 		return ""
 	}
 	stored.Title = title
