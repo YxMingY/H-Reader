@@ -127,7 +127,7 @@ export HREADER_LINUX_PKG_CONFIG=/absolute/path/to/linux-pkg-config
 wails3 task windows:build ARCH=amd64 CGO_ENABLED=0
 ```
 
-完成后，`bin/hreader.exe` 就是便携版。将它复制到 Windows 电脑后可以直接双击。用 `file bin/hreader.exe` 检查时，x64 程序应显示为 `PE32+` 和 `x86-64`。构建任务会同时处理前端、图标和 Windows 版本信息。 [Windows Taskfile](build/windows/Taskfile.yml)
+完成后，`bin/hreader.exe` 就是便携版。将它复制到 Windows 电脑后可以直接双击。用 `file bin/hreader.exe` 检查时，x64 程序应显示为 `PE32+` 和 `x86-64`。构建任务会同时处理前端、图标和 Windows 版本信息。 [Windows Taskfile](../build/windows/Taskfile.yml)
 
 启动需要 Windows 上的 WebView2 Runtime。如果目标机器上缺少它，先安装运行时。 [Microsoft WebView2 分发文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
@@ -140,7 +140,7 @@ wails3 task windows:build ARCH=amd64 CGO_ENABLED=0
 wails3 task windows:package ARCH=amd64 CGO_ENABLED=0
 ```
 
-生成的 `bin/hreader-amd64-installer.exe` 可以重命名为带版本号的 `Setup.exe`。在 Windows 上运行它会打开安装向导。缺少 WebView2 Runtime 时，引导程序会联网安装。 [NSIS 配置](build/windows/nsis/project.nsi) · [Microsoft WebView2 分发文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+生成的 `bin/hreader-amd64-installer.exe` 可以重命名为带版本号的 `Setup.exe`。在 Windows 上运行它会打开安装向导。缺少 WebView2 Runtime 时，引导程序会联网安装。 [NSIS 配置](../build/windows/nsis/project.nsi) · [Microsoft WebView2 分发文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
 安装器外壳可能显示为 `PE32` 和 `Intel 80386`。判断安装进去的是不是 x64 程序，要检查里面使用的 `bin/hreader.exe`。完整验证还包括在 Windows 上安装、启动和卸载。
 
@@ -176,7 +176,7 @@ wails3 task darwin:package ARCH=amd64    # Intel
 wails3 task darwin:package:universal     # 两种芯片都能用
 ```
 
-三条命令的输出都叫 `bin/hreader.app`。它在 Finder 中看起来是一个应用图标，在终端中则是包含程序、图标和配置的目录。要打包另一种芯片，先把当前应用打成 ZIP 或 DMG，再运行下一条构建命令。 [macOS Taskfile](build/darwin/Taskfile.yml)
+三条命令的输出都叫 `bin/hreader.app`。它在 Finder 中看起来是一个应用图标，在终端中则是包含程序、图标和配置的目录。要打包另一种芯片，先把当前应用打成 ZIP 或 DMG，再运行下一条构建命令。 [macOS Taskfile](../build/darwin/Taskfile.yml)
 
 在继续之前，可以看它包含哪些架构，以及签名是否完整：
 
@@ -228,7 +228,7 @@ hdiutil verify bin/H-Reader-macOS-arm64.dmg
 
 两个单架构 DMG 均通过 `hdiutil verify`。打包前确认了架构和应用签名，ZIP 解压后也通过了同样的校验，且可执行文件与打包前逐字节一致。GitHub 上四份单架构附件的 SHA-256 与本地一致，两站均保留通用 DMG。此次未从这些新附件安装并启动应用。[GitHub 发行页](https://github.com/YxMingY/H-Reader/releases/tag/v1.0.1-beta.20261129.1) · [Gitee 发行页](https://gitee.com/xming-kaede/hreader/releases/tag/v1.0.1-beta.20261129.1)
 
-本次应用使用 ad-hoc 临时签名，未经 Apple 公证。公开分发所需的 Developer ID 签名和公证须另行配置。需要验证 Finder 启动和 PDF 交互时，按仓库 `AGENTS.md` 使用隔离的 QA 应用。[Apple 公证指南](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+本次应用使用 ad-hoc 临时签名，未经 Apple 公证。公开分发所需的 Developer ID 签名和公证须另行配置。需要验证 Finder 启动和 PDF 交互时，按仓库 [AGENTS.md](../AGENTS.md) 使用隔离的 QA 应用。[Apple 公证指南](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ## Linux
 
@@ -265,7 +265,7 @@ DEB 适合 Ubuntu 和 Debian。打包分三步：
    dpkg-deb -c bin/hreader.deb
    ```
 
-   第一条命令生成 `bin/hreader.deb`。后两条分别显示版本、架构、依赖和包内文件。带桌面的 Ubuntu 或 Debian 可以用 `sudo apt install ./bin/hreader.deb` 实装检查。本次发布只核对了包结构和程序架构。 [DEB 配置模板](build/linux/nfpm/nfpm.yaml) · [Ubuntu WebKitGTK 4.1](https://packages.ubuntu.com/noble/libwebkit2gtk-4.1-0)
+   第一条命令生成 `bin/hreader.deb`。后两条分别显示版本、架构、依赖和包内文件。带桌面的 Ubuntu 或 Debian 可以用 `sudo apt install ./bin/hreader.deb` 实装检查。本次发布只核对了包结构和程序架构。 [DEB 配置模板](../build/linux/nfpm/nfpm.yaml) · [Ubuntu WebKitGTK 4.1](https://packages.ubuntu.com/noble/libwebkit2gtk-4.1-0)
 
 ### AppImage
 
@@ -277,7 +277,7 @@ AppImage 是单个可执行文件。用户下载后加上执行权限，就可�
 wails3 task linux:create:appimage ARCH=amd64
 ```
 
-任务会构建程序，再调用 linuxdeploy。产物预期在 `bin/hreader.AppImage`。这个项目任务在该 beta 上尚未实测，已验证的打包方式是前面的发行脚本和下面折叠的 macOS 手工记录。 [AppImage 任务](build/linux/Taskfile.yml) · [linuxdeploy 脚本](build/linux/appimage/build.sh)
+任务会构建程序，再调用 linuxdeploy。产物预期在 `bin/hreader.AppImage`。这个项目任务在该 beta 上尚未实测，已验证的打包方式是前面的发行脚本和下面折叠的 macOS 手工记录。 [AppImage 任务](../build/linux/Taskfile.yml) · [linuxdeploy 脚本](../build/linux/appimage/build.sh)
 
 拿到文件后，在 Linux 上到文件所在目录运行：
 

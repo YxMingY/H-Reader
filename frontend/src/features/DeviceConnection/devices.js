@@ -1,5 +1,5 @@
 import { shallowRef, ref } from 'vue'
-import * as api from '../../../bindings/hreader/networkservice.js'
+import * as api from '../../../bindings/hreader/internal/app/networkservice.js'
 
 export const syncDevice = ref('')
 export const state = shallowRef({})

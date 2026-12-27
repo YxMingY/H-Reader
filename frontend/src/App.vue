@@ -193,7 +193,7 @@ import ChatPanel from './features/ChatPanel/ChatPanel.vue';
 import { reloadPrompts } from './prompts.js';
 import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
-import { SyncDisplayVersion } from '../bindings/hreader/networkservice.js';
+import { SyncDisplayVersion } from '../bindings/hreader/internal/app/networkservice.js';
 import { createSyncRefresh } from './composables/syncRefresh.js';
 import { pdfReadingMode, pdfToolLimit, savedPdfToolLimit } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';

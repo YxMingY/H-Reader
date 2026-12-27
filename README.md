@@ -177,8 +177,8 @@ wails3 build
 
 更多说明：
 
-- [桌面打包指南](PACKAGING.md) — 各平台依赖、安装包格式与发布流程
-- [项目结构](PROJECT_STRUCTURE.md) — 目录划分、模块职责、AI 工具链与本地数据路径
+- [桌面打包指南](docs/packaging.md) — 各平台依赖、安装包格式与发布流程
+- [项目结构](docs/architecture.md) — 目录划分、模块职责、AI 工具链与本地数据路径
 
 </details>
 

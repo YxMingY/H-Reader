@@ -8,7 +8,7 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as syncer$0 from "./services/syncer/models.js";
+import * as syncer$0 from "../../services/syncer/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -20,7 +20,7 @@ import * as $models from "./models.js";
  * @returns {$CancellablePromise<void>}
  */
 export function CancelSyncPreview(id, confirmation) {
-    return $Call.ByID(590381922, id, confirmation);
+    return $Call.ByID(1721439654, id, confirmation);
 }
 
 /**
@@ -30,7 +30,7 @@ export function CancelSyncPreview(id, confirmation) {
  * @returns {$CancellablePromise<void>}
  */
 export function Configure(name, port, $public) {
-    return $Call.ByID(2541647817, name, port, $public);
+    return $Call.ByID(3839275565, name, port, $public);
 }
 
 /**
@@ -38,7 +38,7 @@ export function Configure(name, port, $public) {
  * @returns {$CancellablePromise<void>}
  */
 export function ConfigurePeriodicSyncChecks(enabled) {
-    return $Call.ByID(3928394770, enabled);
+    return $Call.ByID(1195525310, enabled);
 }
 
 /**
@@ -49,7 +49,7 @@ export function ConfigurePeriodicSyncChecks(enabled) {
  * @returns {$CancellablePromise<$models.SyncWriteResponse>}
  */
 export function ConfirmSync(id, confirmation, selections, enableDefault) {
-    return $Call.ByID(870036206, id, confirmation, selections, enableDefault).then(/** @type {($result: any) => any} */(($result) => {
+    return $Call.ByID(3171516106, id, confirmation, selections, enableDefault).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }
@@ -60,7 +60,7 @@ export function ConfirmSync(id, confirmation, selections, enableDefault) {
  * @returns {$CancellablePromise<void>}
  */
 export function Connect(host, port) {
-    return $Call.ByID(268177595, host, port);
+    return $Call.ByID(4120998727, host, port);
 }
 
 /**
@@ -69,7 +69,7 @@ export function Connect(host, port) {
  * @returns {$CancellablePromise<void>}
  */
 export function ConnectManual(host, port) {
-    return $Call.ByID(3079106413, host, port);
+    return $Call.ByID(804045609, host, port);
 }
 
 /**
@@ -78,7 +78,7 @@ export function ConnectManual(host, port) {
  * @returns {$CancellablePromise<void>}
  */
 export function Decide(token, yes) {
-    return $Call.ByID(2819908511, token, yes);
+    return $Call.ByID(2857693675, token, yes);
 }
 
 /**
@@ -86,7 +86,7 @@ export function Decide(token, yes) {
  * @returns {$CancellablePromise<syncer$0.DefaultSyncStatus>}
  */
 export function DefaultSyncStatus(id) {
-    return $Call.ByID(789434765, id).then(/** @type {($result: any) => any} */(($result) => {
+    return $Call.ByID(4089170353, id).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType1($result);
     }));
 }
@@ -96,7 +96,7 @@ export function DefaultSyncStatus(id) {
  * @returns {$CancellablePromise<void>}
  */
 export function DisableDefaultSync(id) {
-    return $Call.ByID(1174803553, id);
+    return $Call.ByID(3160888013, id);
 }
 
 /**
@@ -104,7 +104,7 @@ export function DisableDefaultSync(id) {
  * @returns {$CancellablePromise<syncer$0.WriteResult>}
  */
 export function PendingSync(id) {
-    return $Call.ByID(707746997, id).then(/** @type {($result: any) => any} */(($result) => {
+    return $Call.ByID(396168617, id).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType2($result);
     }));
 }
@@ -114,14 +114,14 @@ export function PendingSync(id) {
  * @returns {$CancellablePromise<string>}
  */
 export function PreviewSync(id) {
-    return $Call.ByID(2265058142, id);
+    return $Call.ByID(69592538, id);
 }
 
 /**
  * @returns {$CancellablePromise<void>}
  */
 export function Refresh() {
-    return $Call.ByID(4212469754);
+    return $Call.ByID(2460601910);
 }
 
 /**
@@ -130,7 +130,7 @@ export function Refresh() {
  * @returns {$CancellablePromise<number>}
  */
 export function RemoteCache(clear, keep) {
-    return $Call.ByID(778251813, clear, keep);
+    return $Call.ByID(3667800169, clear, keep);
 }
 
 /**
@@ -140,7 +140,7 @@ export function RemoteCache(clear, keep) {
  * @returns {$CancellablePromise<string>}
  */
 export function RemoteCatalog(peer, library, revision) {
-    return $Call.ByID(1970047064, peer, library, revision);
+    return $Call.ByID(2167051700, peer, library, revision);
 }
 
 /**
@@ -150,7 +150,7 @@ export function RemoteCatalog(peer, library, revision) {
  * @returns {$CancellablePromise<string>}
  */
 export function RemoteCover(peer, library, id) {
-    return $Call.ByID(3734610112, peer, library, id);
+    return $Call.ByID(1259861332, peer, library, id);
 }
 
 /**
@@ -158,7 +158,7 @@ export function RemoteCover(peer, library, id) {
  * @returns {$CancellablePromise<string>}
  */
 export function RemoteLibraries(peer) {
-    return $Call.ByID(121123652, peer);
+    return $Call.ByID(1336186480, peer);
 }
 
 /**
@@ -170,7 +170,7 @@ export function RemoteLibraries(peer) {
  * @returns {$CancellablePromise<string>}
  */
 export function RemotePDF(peer, library, id, dir, relative) {
-    return $Call.ByID(686100885, peer, library, id, dir, relative);
+    return $Call.ByID(1742812769, peer, library, id, dir, relative);
 }
 
 /**
@@ -187,7 +187,7 @@ export function RemotePDF(peer, library, id, dir, relative) {
  * @returns {$CancellablePromise<void>}
  */
 export function RestoreRemotePDF(peer, library, id, local, key, owner, filename, version) {
-    return $Call.ByID(1280009133, peer, library, id, local, key, owner, filename, version);
+    return $Call.ByID(65898289, peer, library, id, local, key, owner, filename, version);
 }
 
 /**
@@ -195,7 +195,7 @@ export function RestoreRemotePDF(peer, library, id, local, key, owner, filename,
  * @returns {$CancellablePromise<$models.SyncWriteResponse>}
  */
 export function ResumeSync(id) {
-    return $Call.ByID(3549605167, id).then(/** @type {($result: any) => any} */(($result) => {
+    return $Call.ByID(3609357155, id).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }
@@ -207,14 +207,14 @@ export function ResumeSync(id) {
  * @returns {$CancellablePromise<void>}
  */
 export function ShareLibrary(peer, id, enable) {
-    return $Call.ByID(4156651169, peer, id, enable);
+    return $Call.ByID(1512473901, peer, id, enable);
 }
 
 /**
  * @returns {$CancellablePromise<string>}
  */
 export function Status() {
-    return $Call.ByID(3323858241);
+    return $Call.ByID(4149687237);
 }
 
 /**
@@ -222,7 +222,7 @@ export function Status() {
  * @returns {$CancellablePromise<number>}
  */
 export function SyncDisplayVersion() {
-    return $Call.ByID(1519303906);
+    return $Call.ByID(285388182);
 }
 
 /**
@@ -234,7 +234,7 @@ export function SyncDisplayVersion() {
  * @returns {$CancellablePromise<boolean>}
  */
 export function SyncPreviewCurrent(id, local, remote, localVersion, remoteVersion) {
-    return $Call.ByID(2956034129, id, local, remote, localVersion, remoteVersion);
+    return $Call.ByID(1060160325, id, local, remote, localVersion, remoteVersion);
 }
 
 /**
@@ -245,7 +245,7 @@ export function SyncPreviewCurrent(id, local, remote, localVersion, remoteVersio
  * @returns {$CancellablePromise<void>}
  */
 export function Update(id, host, port, remove) {
-    return $Call.ByID(2124325094, id, host, port, remove);
+    return $Call.ByID(2530533938, id, host, port, remove);
 }
 
 // Private type creation functions

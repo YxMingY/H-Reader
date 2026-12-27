@@ -8,10 +8,10 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as database$0 from "./services/database/models.js";
+import * as database$0 from "../../services/database/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as syncer$0 from "./services/syncer/models.js";
+import * as syncer$0 from "../../services/syncer/models.js";
 
 export class ExportProgress {
     /**

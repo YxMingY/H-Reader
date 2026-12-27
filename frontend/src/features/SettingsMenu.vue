@@ -324,7 +324,7 @@ const reasoningOptions = [
 ];
 const importBusy = ref(false);
 import { BookService } from '../../bindings/hreader/services/book';
-import { RemoteCache } from '../../bindings/hreader/networkservice';
+import { RemoteCache } from '../../bindings/hreader/internal/app/networkservice';
 const remoteSize = ref('读取中');
 async function remoteCache(clear) {
   try {

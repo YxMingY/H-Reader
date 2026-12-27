@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { Application, Clipboard } from '@wailsio/runtime'
-import * as api from '../../../bindings/hreader/migrationservice.js'
+import * as api from '../../../bindings/hreader/internal/app/migrationservice.js'
 
 const props = defineProps({ initial: Object })
 const emit = defineEmits(['ready'])

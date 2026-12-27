@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { ExportService } from '../../../bindings/hreader';
+import { ExportService } from '../../../bindings/hreader/internal/app';
 
 export const exporting = ref(false);
 export const status = ref(null);

@@ -1,3 +1,7 @@
+# H-Reader 开发约定
+
+新增或移动 Go 文件时，遵循[项目架构中的 Go 代码放置约定](docs/architecture.md#go-代码放置约定)。根目录的 Go 文件只保留 `main.go`，应用协调逻辑放在 `internal/app/`，业务逻辑放在 `services/`，通用模型能力放在 `llmkit/`。
+
 # H-Reader 的 macOS 打包版测试
 
 需要验证 macOS 双击启动、PDF 交互、系统剪贴板或重启恢复时，使用独立的测试应用。H-Reader 启动后正常运行自己的 Wails 桌面进程。agent 通过桌面操作工具点击这个进程的窗口，在终端核对测试目录里的文件。

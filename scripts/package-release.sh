@@ -11,12 +11,12 @@ Usage: scripts/package-release.sh TAG PLATFORM ARCH [--format FORMAT]
 
 Omit --format to build both formats. Artifacts and SHA256SUMS.txt are
 written to bin/releases/TAG/PLATFORM/ARCH/ relative to the repository.
-See PACKAGING.md for build tool and Linux cross-compilation setup.
+See docs/packaging.md for build tool and Linux cross-compilation setup.
 USAGE
 }
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-require() { command -v "$1" >/dev/null || fail "Missing tool: $1 (see PACKAGING.md)"; }
+require() { command -v "$1" >/dev/null || fail "Missing tool: $1 (see docs/packaging.md)"; }
 
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi
 if [[ $# != 3 && $# != 5 ]]; then usage >&2; exit 2; fi

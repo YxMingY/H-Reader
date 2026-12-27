@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import * as service from '../bindings/hreader/services/config/preferenceservice.js'
-import { Status } from '../bindings/hreader/migrationservice.js'
+import { Status } from '../bindings/hreader/internal/app/migrationservice.js'
 import * as promptService from '../bindings/hreader/services/config/promptservice.js'
 import { initializePrompts } from './prompts.js'
 import { initializePreferences } from './preferences.js'

@@ -1,13 +1,32 @@
 # H-Reader 项目结构
 
+## Go 代码放置约定
+
+新增 Go 文件时，按职责选择目录，测试文件与被测代码放在同一个包目录下。
+
+- 根目录的 Go 文件只保留 `main.go`，负责嵌入前端资源并调用 `app.Run`。
+- `internal/app/` 负责应用启动与退出、窗口管理、Wails 服务注册和跨模块流程协调。
+- `services/` 按业务模块组织代码。新增业务逻辑优先放入对应模块，即使该方法会直接暴露给前端。
+- `llmkit/` 放置可复用的模型调用、工具执行和上下文管理能力。阅读器特有的对话逻辑放在 `services/chat/`。
+
+例如，导出时由 `internal/app/export.go` 协调保存对话框、进度和取消操作，由 `services/backup/` 负责生成备份归档。
+
 ## 目录概览
 
 ```text
 hreader/
-├── main.go                     # 注册 Wails 服务、创建桌面窗口并嵌入前端构建产物
-├── network_service.go          # 设备连接、同步调度和提交事件
-├── library_service.go          # 共享授权、远程目录、PDF 下载与附件补齐
-├── greetservice.go             # Wails 示例服务
+├── main.go                     # 嵌入 frontend/dist 并调用 app.Run
+├── internal/app/
+│   ├── app.go                  # 注册 Wails 服务与事件，管理应用生命周期
+│   ├── window.go               # 创建桌面窗口
+│   ├── shutdown.go             # 退出时保存阅读进度并关闭数据库
+│   ├── shutdown_test.go        # 退出流程测试
+│   ├── network.go              # 设备连接、同步调度和提交事件
+│   ├── library.go              # 共享授权、远程目录、PDF 下载与附件补齐
+│   ├── migration.go            # 启动时的数据迁移、状态查询和书架入口
+│   ├── migration_test.go       # 迁移流程测试
+│   ├── export.go               # 导出和备份
+│   └── import.go               # 导入和恢复
 ├── services/
 │   ├── book/                   # 书架、阅读进度、大头针、笔记、截图剪贴板
 │   ├── chat/                   # 侧栏与页内对话、PDF 工具桥接、上下文统计、会话存储
@@ -36,6 +55,7 @@ hreader/
 │   ├── bindings/              # Wails 生成的前端绑定
 │   ├── public/                # PDF.js Worker、全局样式、字体和第三方许可证
 │   └── vite.config.js         # Vite、Vue 和 Wails 插件配置
+├── docs/                       # 项目结构与打包指南
 ├── build/                      # Wails 配置、各平台构建任务和打包资源
 ├── scripts/package-release.sh  # 从 Git 标签导出源码并构建发布附件
 ├── Taskfile.yml                 # build、run、dev、package 等任务入口
@@ -67,7 +87,7 @@ hreader/
 | PDF 内容读取 | 阅读器下的 `usePdfEvidence.js` 提取文字、执行搜索和页面读取、生成截图并管理引用跳转。`pdfPageStructure.js` 推断分栏、文字行和搜索范围，`pdfPageReading.js` 按整页或半页组织文字并支持续读。`pdfToolEvents.js` 将执行结果交回 Go 服务。 |
 | 截图交付 | 阅读器下的 `useScreenshot.ts` 生成截图，公共 `composables/useScreenshot.js` 负责复制到剪贴板及向已打开的侧栏添加图片附件。 |
 
-前端通过 `frontend/bindings/` 调用 `main.go` 中注册的 Wails 服务。绑定由 Wails 生成，修改 Go 服务接口和传输类型后需重新生成。
+前端通过 `frontend/bindings/` 调用 `internal/app/app.go` 中注册的 Wails 服务。应用层服务的绑定位于 `frontend/bindings/hreader/internal/app/`，业务服务的绑定位于 `frontend/bindings/hreader/services/`。绑定由 Wails 生成，修改 Go 服务接口和传输类型后需重新生成。
 
 ## AI 请求与 PDF 工具
 
@@ -120,12 +140,12 @@ hreader/
 ### 自动更新与跨设备进度
 
 - `useShelfUpdates.js` 负责本地书架变更检查，`useLibrary.js` 的 `reconcile()` 比较扫描结果。远程书架可见时，`useRemoteLibraries.js` 每 15 秒检查共享来源，并按目录版本更新当前书库和匹配的 Zotero 文库。
-- 同步提交后，`network_service.go` 发出 `sync:committed`。`App.vue` 将 `books` 和 `reading_progress` 记录的书籍哈希经 `Bookshelf.vue`、`BookGrid.vue` 传给 `useShelfProgress.js`。可见行通过 `BookService.ShelfState` 更新页码，屏幕外的行等进入视口再读取。漏收通知时重新核对进度，无需重新加载书库。
+- 同步提交后，`internal/app/network.go` 发出 `sync:committed`。`App.vue` 将 `books` 和 `reading_progress` 记录的书籍哈希经 `Bookshelf.vue`、`BookGrid.vue` 传给 `useShelfProgress.js`。可见行通过 `BookService.ShelfState` 更新页码，屏幕外的行等进入视口再读取。漏收通知时重新核对进度，无需重新加载书库。
 
 ### 远程书库与 Zotero 写入
 
 1. `DeviceConnection/DevicePanel.vue` 按设备管理共享。新旧设备默认共享全部现有和新增书库。旧版 `Shared` 字段不再参与授权，`Peer.Excluded` 保存取消共享的书库 ID。服务端通过 `Channel.Shares` 检查当前连接、配对及排除项。
-2. `library_service.go` 将书库请求交给 `services/remotelibrary/server.go`。`client.go` 分块下载并校验文件。直接阅读使用缓存，下载副本使用用户选择的目录。`LibrarySources.vue` 提供远程入口，分组标题通过 `--title-font` 跟随雾蓝和暖砂主题。
+2. `internal/app/library.go` 将书库请求交给 `services/remotelibrary/server.go`。`client.go` 分块下载并校验文件。直接阅读使用缓存，下载副本使用用户选择的目录。`LibrarySources.vue` 提供远程入口，分组标题通过 `--title-font` 跟随雾蓝和暖砂主题。
 3. `services/book/sharing.go` 读取 Zotero 个人账号 ID，生成仅用于当前连接的匹配凭据。`remoteCatalog.js` 按附件键整合匹配文库，优先保留本地 PDF。浏览和阅读不写入 Zotero。
 4. 用户确认补齐后，`zotero_restore.go` 核对已有附件记录和文件状态，通过 Zotero 本地 API 写入。`zotero_queue.go` 暂存离线操作。离线读取条目和集合时，`zotero.go` 优先取 `clientVersion` 与本地 API 版本比较，旧表缺少该列时回退到 `version`。真实版本冲突会阻止覆盖。
 
@@ -148,7 +168,7 @@ hreader/
 
 ### 备份导入与恢复
 
-`import_service.go` 管理文件选择、预览和确认。`services/backup/` 校验归档、读写快照及配置，`services/exchange/` 比较两端记录和聊天历史，`services/database/import.go` 管理事务及配置中断恢复。完整恢复前的本机备份位于 `backups/restore/`。界面入口在设置的数据管理页。详见[数据交换规则](docs/data-exchange.md)与[验收路线](docs/data-roadmap.md)。
+`internal/app/import.go` 管理文件选择、预览和确认。`services/backup/` 校验归档、读写快照及配置，`services/exchange/` 比较两端记录和聊天历史，`services/database/import.go` 管理事务及配置中断恢复。完整恢复前的本机备份位于 `backups/restore/`。界面入口在设置的数据管理页。详见[数据交换规则](data-exchange.md)与[验收路线](data-roadmap.md)。
 
 ### 数据库和变更日志
 
@@ -159,11 +179,13 @@ hreader/
 
 ### 启动和迁移
 
+`internal/app/migration.go` 负责启动迁移并向前端提供进度和结果。
+
 1. 没有版本文件时，`services/storage/` 先从旧版 `config.json`、`~/.hreader/` 和 `chat_store/scopes/` 生成 V1。Linux 旧配置取自首次升级时的工作目录。升级不要求原 PDF 在线。
 2. V1 从 `data/books/` 和 `data/library/` 按文件逐个读入同盘临时数据库，核对记录数、会话索引、外键和 SQLite 完整性。验证成功后通过硬链接发布数据库，最后写入 V2 版本。若中断发生在这两步之间，重启时比对 V1 输入摘要，避免重复导入。迁移冲突时保留文件，按错误路径检查后重试。
 3. V2 直接打开已有数据库。旧版文件和 V1 目录作为升级前副本留在原位，不再参与日常读写。旧版后续修改不会自动合并。首次升级应预留足够空间存放新数据与副本。不要删除版本文件来重新导入。
 
-数据库处于 WAL 模式时，不能仅复制运行中的主文件作为完整备份。`export_service.go` 负责原生保存对话框、进度和取消。`services/database/snapshot.go` 通过独立连接读取一致性快照，`services/backup/` 生成带校验清单的 .hreader 文件。完整备份默认包含供应商和明文 Key，可在设置的数据管理页取消。书架的单书及多书导出仅包含对应记录和关联附件。PDF 保留在原位置。Zotero 数据库和附件仍由 Zotero 管理，H-Reader 只读查询 SQLite，编辑和补齐通过授权的本地 API 提交。
+数据库处于 WAL 模式时，不能仅复制运行中的主文件作为完整备份。`internal/app/export.go` 负责原生保存对话框、进度和取消。`services/database/snapshot.go` 通过独立连接读取一致性快照，`services/backup/` 生成带校验清单的 .hreader 文件。完整备份默认包含供应商和明文 Key，可在设置的数据管理页取消。书架的单书及多书导出仅包含对应记录和关联附件。PDF 保留在原位置。Zotero 数据库和附件仍由 Zotero 管理，H-Reader 只读查询 SQLite，编辑和补齐通过授权的本地 API 提交。
 
 ## 回归测试与构建
 
@@ -183,4 +205,4 @@ npm --prefix frontend run build
 
 运行 `go test ./services/database -run "^$" -bench=BenchmarkUpgrade -benchtime=1x` 可测量 1,000 本书从 V1 迁入 SQLite 的时间。合成样本有 36,000 个小文件、30,000 个会话和 60,000 条短消息，不包含图片、PDF 和长模型上下文。计时排除样本生成和清理。
 
-需要启动 macOS 应用验证时，按 `AGENTS.md` 使用独立的 `HReaderQA.app` 和测试数据目录。发布打包流程见 [PACKAGING.md](PACKAGING.md)。
+需要启动 macOS 应用验证时，按 [AGENTS.md](../AGENTS.md) 使用独立的 `HReaderQA.app` 和测试数据目录。发布打包流程见 [桌面打包指南](packaging.md)。

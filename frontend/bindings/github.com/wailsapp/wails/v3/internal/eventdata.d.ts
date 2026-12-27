@@ -14,7 +14,6 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "sync:auto-result": syncer$0.AutomaticNotice;
             "sync:committed": syncer$0.WriteNotice;
-            "time": string;
         }
     }
 }

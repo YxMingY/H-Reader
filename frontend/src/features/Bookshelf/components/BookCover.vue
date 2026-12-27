@@ -8,7 +8,7 @@
 <script>
 import { readCover } from './coverCache.js';
 import * as pdfjs from 'pdfjs-dist';
-import { RemoteCover } from "../../../../bindings/hreader/networkservice.js";
+import { RemoteCover } from "../../../../bindings/hreader/internal/app/networkservice.js";
 import { BookService } from '../../../../bindings/hreader/services/book';
 
 // Limit concurrent full-file reads and keep only a bounded set of previews.

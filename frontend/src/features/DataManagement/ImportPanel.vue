@@ -39,7 +39,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { ImportService } from '../../../bindings/hreader';
+import { ImportService } from '../../../bindings/hreader/internal/app';
 import { exporting } from './export.js';
 
 const props = defineProps({ beforeImport: Function, afterImport: Function });
