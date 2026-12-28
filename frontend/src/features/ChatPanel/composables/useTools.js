@@ -9,7 +9,7 @@
  * @returns {Object} 工具函数集合
  */
 
-import { diagramFence } from '../diagrams/renderers.js';
+import { diagramFence, registerSvgBlocks } from '../diagrams/renderers.js';
 import MarkdownIt from 'markdown-it';
 import texmath from 'markdown-it-texmath';
 import katex from 'katex';
@@ -65,6 +65,8 @@ export function useTools() {
       }
     },
   });
+
+  registerSvgBlocks(markdownRenderer);
 
   // Only answer views opt into scrollable tables. Keep native table semantics.
   markdownRenderer.renderer.rules.table_open = (tokens, index, options, env, renderer) => {
@@ -148,13 +150,13 @@ export function useTools() {
     const text = String(content || '').replace(/\r\n?/g, '\n');
     const lines = text.split('\n');
     const tokens = [];
-    markdownRenderer.block.parse(text, markdownRenderer, {}, tokens);
+    markdownRenderer.block.parse(text, markdownRenderer, { diagrams }, tokens);
 
     // 公式预处理只作用于代码块以外的文本，保留代码中的空白和公式符号。
     const parts = [];
     let nextLine = 0;
     for (const { type, map } of tokens) {
-      if (type !== 'fence' && type !== 'code_block') continue;
+      if (type !== 'fence' && type !== 'code_block' && type !== 'svg_block') continue;
       const [start, end] = map;
       if (nextLine < start) {
         parts.push(normalizeMath(lines.slice(nextLine, start).join('\n'), false));
