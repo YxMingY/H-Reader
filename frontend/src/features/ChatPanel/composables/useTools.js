@@ -66,6 +66,18 @@ export function useTools() {
     },
   });
 
+  // Only answer views opt into scrollable tables. Keep native table semantics.
+  markdownRenderer.renderer.rules.table_open = (tokens, index, options, env, renderer) => {
+    const table = renderer.renderToken(tokens, index, options);
+    return env.scrollTables
+      ? '<div class="answer-table" role="region" aria-label="表格" tabindex="0">' + table
+      : table;
+  };
+  markdownRenderer.renderer.rules.table_close = (tokens, index, options, env, renderer) => {
+    const end = renderer.renderToken(tokens, index, options);
+    return env.scrollTables ? end + '</div>\n' : end;
+  };
+
   // 启用 texmath 插件以支持 LaTeX 数学公式
   // 配置说明：
   // - engine: katex - 使用 KaTeX 作为渲染引擎
@@ -132,7 +144,7 @@ export function useTools() {
       .replace(/__INLINE_CODE_(\d+)__/g, (marker, index) => inlineCodes[index] ?? marker);
   }
 
-  function renderMarkdown(content, streaming = false, { copyCode = false, diagrams } = {}) {
+  function renderMarkdown(content, streaming = false, { copyCode = false, diagrams, scrollTables = false } = {}) {
     const text = String(content || '').replace(/\r\n?/g, '\n');
     const lines = text.split('\n');
     const tokens = [];
@@ -156,7 +168,7 @@ export function useTools() {
 
     const normalized = parts.join('\n');
     return markdownRenderer.render(normalized, {
-      copyCode, diagrams, streaming, lineCount: normalized.split('\n').length - Number(normalized.endsWith('\n')),
+      copyCode, diagrams, scrollTables, streaming, lineCount: normalized.split('\n').length - Number(normalized.endsWith('\n')),
     });
   }
 
