@@ -96,7 +96,7 @@ func (cfg Config) nativeEndpoint() bool {
 // ValidReasoningLevel validates the app setting independently of the provider.
 func ValidReasoningLevel(level string) bool {
 	switch level {
-	case "", "low", "medium", "high":
+	case "", "off", "low", "medium", "high":
 		return true
 	default:
 		return false
@@ -148,6 +148,12 @@ func (c *Client) prepareRequest(ctx context.Context, req openai.ChatCompletionRe
 		req.Temperature, req.TopP = 0, 0
 	}
 	if !usesDefaultReasoning(ctx) && c.reasoningMode != reasoningQwenBudget {
+		if c.reasoningLevel == "off" {
+			if c.reasoningMode == reasoningGeneric || c.reasoningMode == reasoningOpenAI || c.reasoningMode == reasoningKimi {
+				req.ReasoningEffort = "none"
+			}
+			return req
+		}
 		req.ReasoningEffort = c.reasoningValue
 		if c.reasoningMode == reasoningKimi && c.reasoningValue != "" {
 			req.Temperature, req.TopP = 0, 0
@@ -158,7 +164,7 @@ func (c *Client) prepareRequest(ctx context.Context, req openai.ChatCompletionRe
 
 // AnswerMaxTokens reserves room when reasoning and reply share a token limit.
 func (c *Client) AnswerMaxTokens(base int) int {
-	if c == nil || c.reasoningValue == "" || c.reasoningMode == reasoningQwenBudget ||
+	if c == nil || c.reasoningLevel == "off" || c.reasoningValue == "" || c.reasoningMode == reasoningQwenBudget ||
 		(c.reasoningMode == reasoningGeneric && !c.openAIReasoningParams) {
 		return base
 	}
@@ -173,7 +179,7 @@ func (c *Client) AnswerMaxTokens(base int) int {
 }
 
 func (c *Client) streamReasoning(ctx context.Context) bool {
-	if usesDefaultReasoning(ctx) || c.reasoningValue == "" {
+	if usesDefaultReasoning(ctx) || c.reasoningLevel == "off" || c.reasoningValue == "" {
 		return false
 	}
 	switch c.reasoningMode {

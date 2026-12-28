@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -46,5 +47,49 @@ func TestObservedStreamReadsUsageAfterFinalText(t *testing.T) {
 			usage.PromptTokensDetails == nil || usage.PromptTokensDetails.CachedTokens != 128 {
 			t.Fatalf("withTools=%t input=%d usage=%+v err=%v", withTools, input, usage, err)
 		}
+	}
+}
+
+func TestFirstContentBeforeStreamEnd(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	cfg := openai.DefaultConfig("test")
+	cfg.HTTPClient = cacheUsageHTTPClient{next: &http.Client{Transport: toolTestTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: reader}, nil
+	})}}
+	client := &Client{client: openai.NewClientWithConfig(cfg), model: "test"}
+	conv := client.NewConversation()
+	conv.AddText("question")
+	ctx, cancel := WithStreamTimeouts(context.Background(), 5*time.Second, 5*time.Second, 10*time.Second)
+	defer cancel()
+	got := make(chan string, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- conv.SendToolStream(ctx, ToolStreamOptions{OnProgress: func(ToolStreamProgress) {}}, func(text string) error {
+			got <- text
+			return nil
+		})
+	}()
+	// No finish frame or EOF until the first callback arrives.
+	go func() {
+		io.WriteString(writer, "data: "+`{"choices":[{"delta":{"reasoning_content":"test"}}]}`+"\n\n")
+		io.WriteString(writer, "data: "+`{"choices":[{"delta":{"content":"首"}}]}`+"\n\n")
+	}()
+	select {
+	case text := <-got:
+		start, first, last := StreamTextTimes(ctx)
+		if text != "首" || start.IsZero() || first.Before(start) || first != last {
+			t.Fatalf("first=%q start=%v first=%v last=%v", text, start, first, last)
+		}
+	case err := <-done:
+		t.Fatalf("early completion: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("first character held until stream end")
+	}
+	io.WriteString(writer, "data: "+`{"choices":[{"delta":{"content":"字"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	writer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

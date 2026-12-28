@@ -144,7 +144,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
 
     return reactive({
       key: ++nextViewKey, id, anchor, messages: [], question: '', error: '',
-      path: bookPath.value, version: bookVersion, pdfVision: false,
+      path: bookPath.value, version: bookVersion,
       loadVersion: 0, loading: false, loaded: !id, sending, stopping: false,
       attachments, addAttachmentFromDataUrl, pasteImage, removeAttachment, pasteFeedback, processingPaste, pending: null,
     });
@@ -212,6 +212,10 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     if (requests.get(view.key) !== attempt) return;
     requests.delete(view.key);
     for (const dispose of attempt.disposers) dispose();
+    const content = view.pending?.answer.content;
+    if ((view.stopping || view.error) && /(?:`{3,}|~{3,})\s*(svg|mermaid)\b/i.test(content)) {
+      view.interrupted = { role: 'assistant', content };
+    }
     view.pending = null;
     view.stopping = false;
     view.sending = false;
@@ -239,7 +243,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     };
     view.pending = {
       question: { role: 'user', content: question, attachments: images },
-      answer: { role: 'assistant', content: '', status: '思考中', streaming: true },
+      answer: { role: 'assistant', content: '', status: '正在等待模型响应', streaming: true },
     };
     disposers.push(
       Events.On(`inline_chat_chunk:${requestID}`, onCurrent(data => {
@@ -273,8 +277,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
         controller.abort();
         stopListening();
       });
-      pdf = { ...context, imageRegions, maxCalls: pdfToolLimit.value, tools, vision: tools && view.pdfVision,
-        proactive: readingMode === 'encouraged' };
+      pdf = { ...context, imageRegions, maxCalls: pdfToolLimit.value, tools, vision: readingMode === 'images' };
     }
     await ChatService.StartInlineQuestion(view.path, view.id, question, images, requestID, pdf);
     return true;
@@ -314,6 +317,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     const question = reuseContext
       ? '请从上一条回答中断的位置继续，沿用已有的 PDF 资料和引用编号。'
       : view.question.trim() || defaultInlineQuestion;
+    view.interrupted = null;
     view.sending = true;
     view.error = '';
     view.pasteFeedback = '';

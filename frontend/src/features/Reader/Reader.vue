@@ -44,6 +44,9 @@ import { useNotes } from './composables/useNotes';
 // 定义组件属性
 const props = defineProps({
   insertSelectionIntoChat: { type: Function, required: true },
+  inlineSelection: { type: Object, required: true },
+  savingApiSettings: Boolean,
+  saveReasoningLevel: { type: Function, required: true },
   pdfSource: String,   // PDF 文件路径或 URL
   bookPath: String,    // 书籍文件路径（用于保存阅读进度）
 });
@@ -921,6 +924,9 @@ defineExpose({
       v-if="inlineAsk"
       :key="inlineAsk.key"
       :conversation="inlineAsk"
+      :model-selection="inlineSelection"
+      :saving-api-settings="savingApiSettings"
+      :save-reasoning-level="saveReasoningLevel"
       :document-id="pdfEvidence.documentId()"
       @locate="pdfEvidence.showSource"
       :page-canvas="pageCanvasRefs[inlineAsk.anchor.pageNum]"

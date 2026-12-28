@@ -26,6 +26,7 @@ export function createStreamEventBuffer() {
 
 export function applyStreamChunks(answer, chunks) {
   for (const chunk of chunks) {
+    if (chunk.reasoning) answer.reasoning = (answer.reasoning || '') + chunk.reasoning;
     if (chunk.narration) (answer.toolNarration ??= []).push(chunk.narration);
     if (chunk.reset) answer.content = '';
     if (chunk.status) answer.status = chunk.status;

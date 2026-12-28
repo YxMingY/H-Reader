@@ -45,3 +45,32 @@ test('快速切换右侧栏模型时保留已保存的思考强度', async () =>
   assert.equal(received.sidebar.reasoningLevel, 'high');
   assert.deepEqual(received.inline, current.inline);
 });
+
+test('输入框分别保存两处思考强度，切回模型时恢复原有额度和强度', async () => {
+  const sidebar = { profileId: 'a', model: 'first', inputLimit: 65536, outputLimit: 8192 };
+  const inline = { profileId: 'a', model: 'first', reasoningLevel: 'low' };
+  const preferences = { 'sidebar/a/second': { profileId: 'a', model: 'second', reasoningLevel: 'off' } };
+  const settings = useAppSettings({
+    chatService: {
+      SaveAPISelections: async selections => {
+        for (const [route, selection] of Object.entries(selections)) {
+          preferences[route + '/' + selection.profileId + '/' + selection.model] = selection;
+        }
+        return { selections, preferences };
+      },
+    },
+  });
+  settings.apiSettings.value = { selections: { sidebar, inline }, preferences };
+  const saving = settings.saveReasoningLevel('sidebar', 'high');
+  assert.equal(settings.settingsSaving.value, true);
+  assert.equal(await saving, true);
+  assert.deepEqual(settings.apiSettings.value.selections, { sidebar: { ...sidebar, reasoningLevel: 'high' }, inline });
+  await settings.saveReasoningLevel('inline', 'medium');
+  await settings.saveSidebarModel({ profileId: 'a', model: 'second' });
+  assert.equal(settings.apiSettings.value.selections.sidebar.reasoningLevel, 'off');
+  await settings.saveSidebarModel({ profileId: 'a', model: 'first' });
+  assert.deepEqual(settings.apiSettings.value.selections, {
+    sidebar: { ...sidebar, reasoningLevel: 'high' },
+    inline: { ...inline, reasoningLevel: 'medium' },
+  });
+});

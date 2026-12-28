@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,4 +85,39 @@ func (s *ExportService) Export(opt backup.Options) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// SaveDiagram accepts a raster snapshot only. Never write model-supplied markup.
+func (s *ExportService) SaveDiagram(encoded string) (bool, error) {
+	if len(encoded) > 32<<20 {
+		return false, errors.New("示意图过大")
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return false, err
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width > 4096 || cfg.Height > 4096 {
+		return false, errors.New("无效的 PNG 图片")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return false, err
+	}
+	path, err := application.Get().Dialog.SaveFile().SetMessage("保存示意图").SetFilename("diagram.png").AddFilter("PNG", "*.png").PromptForSingleSelection()
+	if err != nil && err.Error() == "cancelled by user" {
+		return false, nil
+	}
+	if err != nil || path == "" {
+		return false, err
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".png") {
+		return false, errors.New("请使用 .png 扩展名")
+	}
+	err = os.WriteFile(path, buf.Bytes(), 0600)
+	return err == nil, err
 }

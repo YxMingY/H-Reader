@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"hreader/services/database"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -19,16 +20,19 @@ type APIProfile struct {
 }
 
 type APISelection struct {
+	InputLimit     int    `json:"inputLimit,omitempty"`
+	OutputLimit    int    `json:"outputLimit,omitempty"`
 	ProfileID      string `json:"profileId"`
 	Model          string `json:"model"`
 	ReasoningLevel string `json:"reasoningLevel,omitempty"`
 }
 
 type APISettings struct {
-	Version  int          `json:"version"`
-	Profiles []APIProfile `json:"profiles"`
-	Sidebar  APISelection `json:"sidebar"`
-	Inline   APISelection `json:"inline"`
+	Preferences map[string]APISelection `json:"preferences,omitempty"`
+	Version     int                     `json:"version"`
+	Profiles    []APIProfile            `json:"profiles"`
+	Sidebar     APISelection            `json:"sidebar"`
+	Inline      APISelection            `json:"inline"`
 }
 
 type legacyAPIProfile struct {
@@ -86,6 +90,7 @@ func (c *Config) copyAPISettings() APISettings {
 		return APISettings{}
 	}
 	settings := *c.API
+	settings.Preferences = maps.Clone(settings.Preferences)
 	settings.Profiles = slices.Clone(settings.Profiles)
 	for i := range settings.Profiles {
 		settings.Profiles[i].Models = slices.Clone(settings.Profiles[i].Models)

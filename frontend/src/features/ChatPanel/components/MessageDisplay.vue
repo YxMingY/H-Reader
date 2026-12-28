@@ -12,12 +12,12 @@
     <!-- 加载状态 -->
     <div v-if="loadingMessages" class="chat-empty">正在加载对话...</div>
     <!-- 空状态 -->
-    <div v-else-if="messages.length === 0" class="chat-empty">
+    <div v-else-if="messages.length === 0 && !interrupted" class="chat-empty">
       当前会话还没有消息，输入内容开始对话
     </div>
     <!-- 消息列表 -->
     <div v-else class="chat-message-list">
-      <template v-for="(message, index) in messages" :key="`${message.nodeId || index}-${message.role}`">
+      <template v-for="(message, index) in messages" :key="`${sessionId}-${index}-${message.role}`">
       <BranchSwitcher
         v-if="message.role === 'user' && message.nodeId && message.kind !== 'inline' && siblings.get(message.parentId || '')?.length > 1"
         :turns="siblings.get(message.parentId || '')" :node-id="message.nodeId"
@@ -30,20 +30,23 @@
       >
         <!-- AI 助手消息：使用 Markdown 渲染 -->
         <template v-if="message.role === 'assistant'">
-          <div v-if="displayedStatus?.index === index" class="chat-answer-status" role="status">
+          <ReasoningBlock v-if="message.reasoning" :text="message.reasoning" :elapsed="message.reasoningMs"
+              :active="message.status === '模型正在推理'" />
+              <div v-if="displayedStatus?.index === index && !(message.reasoning && displayedStatus.text.startsWith('模型正在推理'))" class="chat-answer-status" role="status">
             {{ displayedStatus.text }}
           </div>
           <details v-if="message.toolNarration?.length" class="chat-tool-narration">
             <summary>查阅过程</summary>
             <p v-for="(text, step) in message.toolNarration" :key="step">{{ text }}</p>
           </details>
-          <div
+          <MarkdownAnswer
             v-if="message.content"
             class="chat-message-content markdown-body"
             :style="{ fontSize: sidebarAnswerSize + 'px' }"
             @click="copyCodeBlock"
-            v-html="getRenderedHtml(index)"
-          ></div>
+            :content="message.content" :streaming="index === streamingMessageIndex"
+            :links="threads.get(message.nodeId)"
+          />
           <div v-if="message.answerStatus" class="chat-answer-status chat-answer-completion">
             <span>{{ message.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}</span>
             <button
@@ -144,6 +147,10 @@
       </div>
       </template>
     </div>
+    <div v-if="interrupted" class="chat-message assistant">
+      <div class="chat-answer-status">回答中断，以下内容未保存</div>
+      <MarkdownAnswer class="chat-message-content markdown-body" :content="interrupted" @click="copyCodeBlock" />
+    </div>
   </div>
 </template>
 
@@ -163,7 +170,9 @@ import PdfSelectionList from './PdfSelectionList.vue';
  */
 
 import { ref, computed } from 'vue';
-import { inlineThreads, markQuotes } from '../composables/inlineQuotes.js';
+import ReasoningBlock from './ReasoningBlock.vue';
+import MarkdownAnswer from './MarkdownAnswer.vue';
+import { inlineThreads } from '../composables/inlineQuotes.js';
 import { indexTurns } from '../composables/useMessageActions.js';
 import PdfSourceList from './PdfSourceList.vue';
 import { useStreamStatus } from '../composables/useStreamStatus.js';
@@ -189,11 +198,7 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
-  /** Markdown 渲染函数 */
-  renderMarkdown: {
-    type: Function,
-    required: true
-  },
+  interrupted: String,
   streamingMessageIndex: {
     type: Number,
     default: -1
@@ -252,23 +257,7 @@ const emit = defineEmits([
  */
 const messageViewportRef = ref(null);
 
-// Different paths routinely reuse the same row index. Cache by message
-// identity instead; only re-render a streaming answer as its text changes,
-// including the final transition out of partial-formula mode.
-const renderedHtml = new WeakMap();
 const threads = computed(() => inlineThreads(indexTurns(props.treeMessages)));
-function getRenderedHtml(index) {
-  const message = props.messages[index];
-  const content = message.content;
-  const streaming = index === props.streamingMessageIndex;
-  const cached = renderedHtml.get(message);
-  const links = threads.value.get(message.nodeId);
-  if (cached && cached.content === content && cached.streaming === streaming && cached.links === links) return cached.html;
-  const html = markQuotes(props.renderMarkdown(content, streaming, { copyCode: true }), links);
-  renderedHtml.set(message, { content, streaming, html, links });
-  return html;
-}
-
 /**
  * 获取图片的 src
  * 

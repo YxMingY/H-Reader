@@ -12,7 +12,7 @@ export async function initializePreferences(service) {
   try {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith('hreader.notice.') ||
-          ['hreader.pdfReadingMode', 'hreader.sidebarSendShortcut', 'hreader.proactivePdfReading'].includes(key)) {
+          ['hreader.pdfReadingMode', 'hreader.sidebarSendShortcut'].includes(key)) {
         legacy[key] = localStorage.getItem(key);
       }
     }

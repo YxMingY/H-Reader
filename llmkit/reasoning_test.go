@@ -30,6 +30,10 @@ func TestReasoningRequestFields(t *testing.T) {
 		want     map[string]string
 		streamed bool
 	}{
+		{"DeepSeek off", Config{Provider: ProviderDeepSeek, Model: "deepseek-flash", ReasoningLevel: "off"}, map[string]string{"thinking": `{"type":"disabled"}`}, false},
+		{"GLM off", Config{Provider: "glm", Model: "glm-5.3", ReasoningLevel: "off"}, map[string]string{"thinking": `{"type":"disabled"}`}, false},
+		{"DashScope off", Config{Provider: ProviderAliyun, Model: "qwen3.7-plus", ReasoningLevel: "off"}, map[string]string{"enable_thinking": "false"}, false},
+		{"gateway off", Config{Provider: ProviderOpenAI, Model: "test", BaseURL: "https://custom.example/v1", ReasoningLevel: "off"}, map[string]string{"reasoning_effort": `"none"`}, false},
 		{"OpenAI", Config{Provider: ProviderOpenAI, Model: "gpt-5.2", ReasoningLevel: "medium"},
 			map[string]string{"reasoning_effort": `"medium"`, "max_completion_tokens": "1024", "temperature": ""}, false},
 		{"OpenAI default", Config{Provider: ProviderOpenAI, Model: "gpt-5.2"},

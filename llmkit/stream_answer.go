@@ -11,6 +11,16 @@ import (
 
 var ErrEmptyStreamAnswer = errors.New("模型没有返回正文，请重试")
 
+type visibleReasoningKey struct{}
+
+// WithVisibleReasoning receives only the provider's explicit reasoning_content field.
+func WithVisibleReasoning(ctx context.Context, emit func(string)) context.Context {
+	return context.WithValue(ctx, visibleReasoningKey{}, emit)
+}
+
+var ErrReasoningLimit = errors.New("模型在输出正文前已用完推理和回答额度，请提高输出上限或降低思考强度")
+var ErrOutputLimit = errors.New("已达到输出上限，尚未生成正文，请提高输出上限")
+
 type streamBoundaryKey struct{}
 
 type streamBoundary struct {

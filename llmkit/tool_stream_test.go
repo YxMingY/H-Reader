@@ -37,7 +37,7 @@ func TestToolStreamKeepsStableDefinitionsAndSavesToolTurn(t *testing.T) {
 				`{"tool_calls":[{"index":0,"function":{"arguments":"\"mass\"}"}}]}`,
 			}
 		case 2:
-			deltas = []string{`{"content":"See page 8 [S1]."}`}
+			deltas = []string{`{"reasoning_content":"private"}`, `{"reasoning_content":"more"}`, `{"content":"See page 8 [S1]."}`}
 		default:
 			return nil, fmt.Errorf("unexpected request")
 		}
@@ -63,12 +63,24 @@ func TestToolStreamKeepsStableDefinitionsAndSavesToolTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var answer strings.Builder
-	err = conv.SendToolStream(context.Background(), ToolStreamOptions{Registry: registry, Allowed: []string{"search_pdf"}, Evidence: "Initial selection", MaxCalls: 4}, func(chunk string) error {
+	var phases []ToolStreamPhase
+	err = conv.SendToolStream(context.Background(), ToolStreamOptions{
+		Registry: registry, Allowed: []string{"search_pdf"}, Evidence: "Initial selection", MaxCalls: 4,
+		OnProgress: func(p ToolStreamProgress) {
+			phases = append(phases, p.Phase)
+			if p.Narration != "" {
+				t.Fatal("unexpected reasoning in progress")
+			}
+		},
+	}, func(chunk string) error {
 		answer.WriteString(chunk)
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(phases, []ToolStreamPhase{ToolStreamCalling, ToolStreamReading, ToolStreamWaiting, ToolStreamThinking}) {
+		t.Fatalf("unexpected phases: %v", phases)
 	}
 	if len(requests) != 2 || answer.String() != "See page 8 [S1]." {
 		t.Fatalf("unexpected exchange: %d requests, %q", len(requests), answer.String())
@@ -182,9 +194,9 @@ func TestToolStreamRecoversFromDSMLInAssistantContent(t *testing.T) {
 				emitted.WriteString(chunk)
 				return nil
 			})
-			want := []ToolStreamPhase{ToolStreamThinking, ToolStreamReading, ToolStreamThinking, ToolStreamRetrying}
+			want := []ToolStreamPhase{ToolStreamCalling, ToolStreamReading, ToolStreamWaiting, ToolStreamRetrying}
 			if tc.maxCalls == 1 {
-				want = []ToolStreamPhase{ToolStreamThinking, ToolStreamReading, ToolStreamThinking, ToolStreamFinalizing, ToolStreamFinalizing}
+				want = []ToolStreamPhase{ToolStreamCalling, ToolStreamReading, ToolStreamWaiting, ToolStreamFinalizing, ToolStreamFinalizing}
 			}
 			if !reflect.DeepEqual(phases, want) {
 				t.Fatalf("unexpected progress: %v, want %v", phases, want)

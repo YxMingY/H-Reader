@@ -47,6 +47,8 @@ func (conv *Conversation) openObservedStream(ctx context.Context, req openai.Cha
 	if observer.OnUsage != nil {
 		req.StreamOptions = &openai.StreamOptions{IncludeUsage: true}
 	}
+	watch := watchFor(ctx)
+	watch.begin()
 	stream, err := conv.client.client.CreateChatCompletionStream(ctx, req)
 	var apiError *openai.APIError
 	if req.StreamOptions != nil && errors.As(err, &apiError) &&
@@ -54,6 +56,7 @@ func (conv *Conversation) openObservedStream(ctx context.Context, req openai.Cha
 		(strings.Contains(strings.ToLower(apiError.Message), "stream_options") ||
 			strings.Contains(strings.ToLower(apiError.Message), "include_usage")) {
 		req.StreamOptions = nil
+		watch.begin()
 		return conv.client.client.CreateChatCompletionStream(ctx, req)
 	}
 	return stream, err

@@ -21,9 +21,12 @@
       <div ref="history" class="inline-history" @click="copyCodeBlock">
         <template v-for="turn in displayedTurns" :key="turn.id">
           <div class="inline-question">{{ turn.question }}</div>
-          <div v-if="turn.answer" class="markdown-body" v-html="turn.answer"></div>
+          <ReasoningBlock v-if="turn.record?.reasoning" :text="turn.record.reasoning" :elapsed="turn.record.reasoningMs"
+            :active="turn.record.status === '模型正在推理'" />
+          <MarkdownAnswer v-if="turn.answer" class="markdown-body" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
         </template>
-        <div v-if="sending && !streamText" role="status">正在回答…</div>
+        <div v-if="sending && !streamText && !streamAnswer?.reasoning" role="status">{{ streamAnswer?.status || '正在回答…' }}</div>
+        <MarkdownAnswer v-if="failed && partial" class="markdown-body" :content="partial" />
         <div v-if="error && failed" class="inline-error" role="alert">{{ error }}</div>
       </div>
       <form @submit.prevent="submit">
@@ -40,7 +43,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { captureQuote, inlineThreads } from '../composables/inlineQuotes.js';
 import { indexTurns } from '../composables/useMessageActions.js';
-import { useTools } from '../composables/useTools.js';
+import ReasoningBlock from './ReasoningBlock.vue';
+import MarkdownAnswer from './MarkdownAnswer.vue';
 import { copyCodeBlock, copyText } from '../composables/chatCopy.js';
 
 const props = defineProps({
@@ -52,9 +56,10 @@ const props = defineProps({
   staging: Boolean,
   error: String,
   streamText: String,
+  streamAnswer: Object,
 });
 const emit = defineEmits(['ask', 'close', 'promote', 'open']);
-const { renderMarkdown } = useTools();
+const partial = ref('');
 const toolbar = ref(null);
 const popup = ref(null);
 const input = ref(null);
@@ -71,7 +76,7 @@ const assistantSelector = '[data-role="assistant"][data-node-id]';
 // 同轮的两条消息共享节点，追问链只沿父节点回溯。
 const tree = computed(() => indexTurns(props.treeMessages));
 const answers = computed(() => new Map(
-  props.treeMessages.filter(m => m.role === 'assistant').map(m => [m.nodeId, m.content])
+  props.treeMessages.filter(m => m.role === 'assistant').map(m => [m.nodeId, m])
 ));
 
 function thread(id) {
@@ -80,7 +85,7 @@ function thread(id) {
   const turns = [];
   let node = tree.value.nodes.get(id);
   while (node.kind === 'inline') {
-    turns.push({ id: node.nodeId, question: node.content, answer: answers.value.get(node.nodeId) });
+    turns.push({ id: node.nodeId, question: node.content, record: answers.value.get(node.nodeId), answer: answers.value.get(node.nodeId)?.content });
     node = tree.value.nodes.get(node.parentId);
   }
   turns.reverse();
@@ -139,16 +144,16 @@ function syncHighlight() {
 }
 watch([context, targets, threads], syncHighlight, { flush: 'post' });
 
-const savedTurns = computed(() => (context.value?.turns || []).map(turn => ({
-  ...turn, answer: renderMarkdown(turn.answer, false, { copyCode: true }),
-})));
+watch(() => props.streamText, text => {
+  if (pending.value && text) partial.value = text;
+});
 const displayedTurns = computed(() => {
-  const turns = savedTurns.value.slice();
+  const turns = (context.value?.turns || []).slice();
   if (pending.value) {
     turns.push({
       id: 'pending',
       question: pending.value.text,
-      answer: renderMarkdown(props.streamText, props.sending, { copyCode: true }),
+      record: props.streamAnswer, answer: props.streamText,
     });
   }
   return turns;
@@ -241,6 +246,7 @@ function submit() {
   if (!text || props.sending || pending.value || !context.value) return;
   const { source, tip, quote } = context.value;
   failed.value = false;
+  partial.value = '';
   pending.value = { parentId: tip || source, quote, text };
   if (!tip && context.value.quoteAnchor) pending.value.quoteAnchor = context.value.quoteAnchor;
   draft.value = '';

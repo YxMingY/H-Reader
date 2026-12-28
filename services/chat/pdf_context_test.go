@@ -343,34 +343,6 @@ func TestDecodedPDFSourcePreservesHalfPageInCitationLocation(t *testing.T) {
 	}
 }
 
-func TestProactivePDFReadingOnlyAppendsToCurrentEvidence(t *testing.T) {
-	service := &ChatService{}
-	for _, tools := range []bool{true, false} {
-		request := PDFQuestion{BookPath: "/test/Paper.pdf", DocumentID: "document", PageCount: 9, Tools: tools}
-		baseline, proactive := &pdfSystemPromptRecorder{}, &pdfSystemPromptRecorder{}
-		if _, err := service.sendPDFQuestion(context.Background(), baseline, defaultSidebarPrompt, request, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		request.Proactive = true
-		if _, err := service.sendPDFQuestion(context.Background(), proactive, defaultSidebarPrompt, request, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		if baseline.system != proactive.system || !slices.Equal(baseline.options.Allowed, proactive.options.Allowed) {
-			t.Fatal("proactive reading changed the system prompt or available tools")
-		}
-		want := baseline.options.Evidence
-		if strings.Contains(want, proactivePDFInstruction) {
-			t.Fatal("the default evidence includes the optional instruction")
-		}
-		if tools {
-			want += "\n" + proactivePDFInstruction
-		}
-		if proactive.options.Evidence != want {
-			t.Fatalf("proactive reading changed more than the evidence suffix (tools=%v)", tools)
-		}
-	}
-}
-
 func TestPDFToolLimitsAndOutlinePagination(t *testing.T) {
 	for input, want := range map[int]int{0: 50, -1: 50, 12: 50, 20: 20, 50: 50, 100: 100, 200: 200, 201: 50} {
 		o := pdfStreamOptions(PDFQuestion{Tools: true, MaxCalls: input}, "")

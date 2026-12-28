@@ -12,7 +12,11 @@ type ChatService struct {
 	config    *config.Config
 	newClient func(llmkit.Config) (*llmkit.Client, error)
 	sidebar   apiRoute
-	inline    apiRoute
+
+	// Sidebar turns hold mu through persistence. PDF threads only need a
+	// snapshot of their route, never the sidebar session lock.
+	inlineRouteMu sync.RWMutex
+	inline        apiRoute
 
 	streamRequests sync.Map
 	pdfCalls       sync.Map
@@ -21,9 +25,10 @@ type ChatService struct {
 }
 
 type apiRoute struct {
-	id     string
-	config llmkit.Config
-	client *llmkit.Client
+	input, output int
+	id            string
+	config        llmkit.Config
+	client        *llmkit.Client
 }
 
 func NewChatService() *ChatService { return newChatService(config.GetConfig(), llmkit.NewClient) }

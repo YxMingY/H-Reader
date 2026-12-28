@@ -165,8 +165,8 @@ func TestInlineStreamSendsAndPersistsImages(t *testing.T) {
 	}
 
 	request := <-requests
-	if request.MaxTokens != 8192 {
-		t.Fatalf("inline output limit = %d, want 8192", request.MaxTokens)
+	if request.MaxTokens != 16384 {
+		t.Fatalf("inline output limit = %d, want 16384", request.MaxTokens)
 	}
 	parts := request.Messages[len(request.Messages)-1].MultiContent
 	if !request.Stream || len(parts) != 2 || parts[0].ImageURL == nil || parts[0].ImageURL.URL != image || parts[1].Text != "请解释图片" {

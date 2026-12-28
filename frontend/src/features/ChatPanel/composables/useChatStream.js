@@ -37,7 +37,7 @@ import { applyStreamChunks, createStreamEventBuffer, newStreamRequestID } from '
 import { ChatService } from '../../../../bindings/hreader/services/chat';
 import { listenForPdfTools } from '../../Reader/composables/pdfToolEvents.js';
 
-export function useChatStream(activeSessionId, sending, messages, errorMessage, loadSession, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, proactivePdfReading) {
+export function useChatStream(activeSessionId, sending, messages, errorMessage, loadSession, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled) {
   // ========================================
   // 响应式状态
   // ========================================
@@ -49,7 +49,13 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
   /** 当前流式响应的 assistant 消息索引：用于追加内容 */
   const streamAssistantIndex = ref(-1);
   const streamInputEstimate = ref(null);
+  const lastTiming = ref(null);
   let savedMessageActions;
+  const interrupted = ref(null);
+  watch(activeSessionId, () => {
+    interrupted.value = null;
+    lastTiming.value = null;
+  });
   const inlineAnswer = ref(null);
   const inlineError = ref('');
   let pendingAnswer;
@@ -113,6 +119,9 @@ function restoreFailedSend() {
   if (activeSessionId.value !== streamSessionId.value || props.scopeType !== scopeType ||
       (scopeType === 'book' && (props.bookPath !== bookPath || props.readerRef !== reader))) return;
 
+  if (/(?:`{3,}|~{3,})\s*(svg|mermaid)\b/i.test(pendingAnswer?.content)) {
+    interrupted.value = { session: streamSessionId.value, content: pendingAnswer.content };
+  }
   messages.value = messages.value.filter(message => message !== user && message !== pendingAnswer);
   if (text && !pendingSend.reuseContext) draft.value = draft.value ? `${text}\n${draft.value}` : text;
   attachments.value = [...new Set([...images, ...attachments.value])];
@@ -138,7 +147,7 @@ const sendMessage = async ({
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
   const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
-  const proactive = useTools && proactivePdfReading.value;
+  const vision = useTools && pdfVisionEnabled.value;
   const outgoingAttachments = includeAttachments && !inline ? [...attachments.value] : [];
 
   
@@ -150,6 +159,7 @@ const sendMessage = async ({
   if (!text && outgoingAttachments.length === 0) return;
 
   // 步骤 2: 初始化状态
+  interrupted.value = null;
   inlineError.value = '';
   if (!inline) {
     errorMessage.value = '';
@@ -188,7 +198,7 @@ const sendMessage = async ({
     // 准备附件数据（用于立即显示）- 使用压缩后的图片
     const pendingImages = outgoingAttachments.map((item) => item.compressedDataUrl);
     
-    const answer = { role: 'assistant', content: '', status: '思考中', created_at: localNow };
+    const answer = { role: 'assistant', content: '', status: '正在等待模型响应', created_at: localNow };
     streamSessionId.value = sessionId;
     annotationContext = { bookPath, reader };
     if (inline) {
@@ -242,7 +252,7 @@ const sendMessage = async ({
       attempt.started = ChatService.StreamPdfSessionQuestion({
         ...request, documentId, imageRegions, anchors,
         pageCount: Number(reader.totalPages) || 0,
-        maxCalls: pdfToolLimit.value, tools: useTools, vision: useTools && pdfVisionEnabled.value, proactive,
+        maxCalls: pdfToolLimit.value, tools: useTools, vision,
       });
     } else {
       attempt.started = ChatService.StreamTreeQuestion(scopeType, bookPath, request);
@@ -313,7 +323,11 @@ const onStreamDone = async (event) => {
 
   const result = event?.data;
   if (pendingAnswer && typeof result?.content === 'string') {
-    Object.assign(pendingAnswer, result, { status: '' });
+    const { timing, ...answer } = result;
+    if (!attempt.inline && answer.nodeId) {
+      lastTiming.value = timing ? { ...timing, nodeId: answer.nodeId } : null;
+    }
+    Object.assign(pendingAnswer, answer, { status: '' });
   } else if (pendingAnswer && typeof result === 'string') {
     pendingAnswer.content = result;
     pendingAnswer.status = '';
@@ -421,12 +435,14 @@ onBeforeUnmount(abandonStream);
 
 
 return {
+  interrupted,
   inlineAnswer,
   inlineError,
   streamSessionId,
   streamAssistantIndex,
   retryableAnswer,
   streamInputEstimate,
+  lastTiming,
   resetStreamingState,
   sendMessage,
   stopMessage,

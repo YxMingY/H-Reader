@@ -18,7 +18,7 @@ import (
 const (
 	inlineConversationVersion = 1
 	inlineWindowRounds        = 6
-	inlineMaxOutputTokens     = sidebarOutputReserve
+	inlineMaxOutputTokens     = 16_384
 )
 
 var inlineConversationID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
@@ -240,10 +240,10 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	if err != nil {
 		return InlineConversation{}, err
 	}
-	c.mu.Lock()
-	client := c.inline.client
-	budget := effectiveSidebarBudget(c.inline, nil)
-	c.mu.Unlock()
+	c.inlineRouteMu.RLock()
+	route := c.inline
+	c.inlineRouteMu.RUnlock()
+	client := route.client
 	if client == nil {
 		return InlineConversation{}, errors.New("请先在设置中为原地问选择供应商和模型")
 	}
@@ -255,8 +255,11 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		}
 	}
 	conv.SetWindowSize(inlineWindowRounds)
-	conv.SetContextBudget(budget)
-	conv.SetMaxTokens(client.AnswerMaxTokens(inlineMaxOutputTokens))
+	if route.output == 0 {
+		route.output = inlineMaxOutputTokens
+	}
+	conv.SetContextBudget(effectiveSidebarBudget(route, nil))
+	conv.SetMaxTokens(outputLimit(route, nil))
 	prompts, err := c.systemPrompts()
 	if err != nil {
 		return InlineConversation{}, err
@@ -279,6 +282,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 
 	var answer string
 	var sources []PDFSource
+	var thinking visibleThinking
 	var answerStatus llmkit.StreamAnswerStatus
 	if emit == nil {
 		ctx, cancel := context.WithTimeout(ctx, chatTimeout)
@@ -293,9 +297,11 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
 			answerStatus = status
 		})
+		ctx = llmkit.WithVisibleReasoning(ctx, thinking.sender(emit))
 		var reply strings.Builder
 		callback := func(chunk string) error {
 			if chunk != "" {
+				thinking.pause()
 				reply.WriteString(chunk)
 				emit(streamChunk{Text: chunk})
 			}
@@ -303,6 +309,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 		}
 		if pdf != nil {
 			sources, err = c.sendPDFQuestion(ctx, conv, prompts.Inline, *pdf, callback, func(progress llmkit.ToolStreamProgress) {
+				thinking.pause()
 				if progress.DiscardText {
 					reply.Reset()
 				}
@@ -332,7 +339,7 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	now := time.Now().Format(time.RFC3339)
 	stored.Messages = append(stored.Messages,
 		ChatMessageRecord{Role: "user", Content: question, Attachments: images, CreatedAt: now},
-		ChatMessageRecord{Role: "assistant", Content: answer, PDFSources: sources, CreatedAt: now, AnswerStatus: string(answerStatus)},
+		ChatMessageRecord{Role: "assistant", Reasoning: thinking.text.String(), ReasoningMS: thinking.ms, Content: answer, PDFSources: sources, CreatedAt: now, AnswerStatus: string(answerStatus)},
 	)
 	if err := beginChatStreamSave(ctx); err != nil {
 		return InlineConversation{}, err

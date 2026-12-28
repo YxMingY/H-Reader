@@ -9,6 +9,7 @@
  * @returns {Object} 工具函数集合
  */
 
+import { diagramFence } from '../diagrams/renderers.js';
 import MarkdownIt from 'markdown-it';
 import texmath from 'markdown-it-texmath';
 import katex from 'katex';
@@ -97,6 +98,10 @@ export function useTools() {
   for (const rule of ['fence', 'code_block']) {
     const renderCode = markdownRenderer.renderer.rules[rule];
     markdownRenderer.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
+      if (rule === 'fence' && env.diagrams) {
+        const placeholder = diagramFence(tokens[index], env);
+        if (placeholder) return placeholder;
+      }
       const codeHtml = renderCode(tokens, index, options, env, renderer);
       if (!env.copyCode) return codeHtml;
 
@@ -127,7 +132,7 @@ export function useTools() {
       .replace(/__INLINE_CODE_(\d+)__/g, (marker, index) => inlineCodes[index] ?? marker);
   }
 
-  function renderMarkdown(content, streaming = false, { copyCode = false } = {}) {
+  function renderMarkdown(content, streaming = false, { copyCode = false, diagrams } = {}) {
     const text = String(content || '').replace(/\r\n?/g, '\n');
     const lines = text.split('\n');
     const tokens = [];
@@ -149,7 +154,10 @@ export function useTools() {
       parts.push(normalizeMath(lines.slice(nextLine).join('\n'), streaming));
     }
 
-    return markdownRenderer.render(parts.join('\n'), { copyCode });
+    const normalized = parts.join('\n');
+    return markdownRenderer.render(normalized, {
+      copyCode, diagrams, streaming, lineCount: normalized.split('\n').length - Number(normalized.endsWith('\n')),
+    });
   }
 
   return {

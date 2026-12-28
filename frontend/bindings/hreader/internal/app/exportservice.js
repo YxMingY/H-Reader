@@ -38,5 +38,14 @@ export function Progress() {
     }));
 }
 
+/**
+ * SaveDiagram accepts a raster snapshot only. Never write model-supplied markup.
+ * @param {string} encoded
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function SaveDiagram(encoded) {
+    return $Call.ByID(51669511, encoded);
+}
+
 // Private type creation functions
 const $$createType0 = $models.ExportProgress.createFrom;

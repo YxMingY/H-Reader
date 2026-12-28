@@ -209,7 +209,7 @@
               <p class="settings-hint">右侧栏和原地问共用，修改后自动保存。较高的上限适合长文档，可能增加等待时间和 API 费用。</p>
             </section>
 
-            <section class="settings-section">
+            <form class="settings-section" @submit.prevent="submitSelections">
               <h4>对话使用的配置</h4>
               <div class="settings-routes">
                 <div v-for="route in routes" :key="route.id" class="routing-entry">
@@ -219,12 +219,12 @@
                     <option v-for="profile in selectableProfiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option>
                   </select>
                   <label class="settings-label" :for="`${route.id}-api-model`">{{ route.label }}模型</label>
-                  <select :id="`${route.id}-api-model`" v-model="choices[route.id].model" class="settings-select" :disabled="saving || editing || !choices[route.id].profileId">
+                  <select :id="`${route.id}-api-model`" v-model="choices[route.id].model" @change="restoreLimits(route.id)" class="settings-select" :disabled="saving || editing || !choices[route.id].profileId">
                     <option value="">未选择模型</option>
                     <option v-for="model in modelsForRoute(route.id)" :key="model" :value="model">{{ modelLabel(route.id, model) }}</option>
                   </select>
                   <p v-if="route.id === 'sidebar'" class="settings-hint">使用截图提问时，请选择支持图片输入的模型。</p>
-                  <fieldset class="reasoning-setting" :disabled="saving || editing || !choices[route.id].model"
+                  <fieldset class="reasoning-setting" :key="choices[route.id].profileId + '/' + choices[route.id].model" :disabled="saving || editing || !choices[route.id].model"
                     :aria-describedby="`${route.id}-reasoning-hint`">
                     <legend class="settings-label">思考强度<span class="sr-only">（{{ route.label }}）</span></legend>
                     <div class="reasoning-options">
@@ -235,14 +235,19 @@
                       </label>
                     </div>
                     <p :id="`${route.id}-reasoning-hint`" class="settings-hint" role="status">{{ reasoningHint(route.id) }}</p>
+                    <TokenLimit settings label="输入上限" input hint="不限（受模型容量约束）" :value="choices[route.id].inputLimit"
+                      @change="choices[route.id].inputLimit = $event" />
+                    <TokenLimit settings label="输出上限" :hint="route.id === 'sidebar' ? '默认 32K' : '默认 16K'" :value="choices[route.id].outputLimit"
+                      @change="choices[route.id].outputLimit = $event" />
+                    <p class="settings-hint">按模型保存。推理可能占用输出额度，实际容量由接口决定。</p>
                   </fieldset>
                 </div>
               </div>
               <div v-if="!editing" class="settings-actions">
                 <button class="settings-button secondary" type="button" :disabled="saving" @click="close">关闭</button>
-                <button class="settings-button primary" type="button" :disabled="saving || !selectionChanged" @click="submitSelections">保存选择</button>
+                <button class="settings-button primary" type="submit" :disabled="saving || !selectionChanged">保存选择</button>
               </div>
-            </section>
+            </form>
           </template>
         </template>
       </div>
@@ -252,13 +257,14 @@
 
 <script setup>
 import {
-  defaultAnswerSize, minAnswerSize, maxAnswerSize, sidebarAnswerSize, inlineAnswerSize,
+  defaultAnswerSize, minAnswerSize, maxAnswerSize, sidebarAnswerSize, inlineAnswerSize, reasoningOptions,
 } from '../composables/useAppSettings.js';
 
 import { computed, reactive, ref, watch } from 'vue';
 import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
+import TokenLimit from '../components/TokenLimit.vue';
 import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
 import { pdfToolLimit, pdfToolLimits } from '../composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
@@ -315,12 +321,6 @@ const modelOptions = {
 const routes = [
   { id: 'sidebar', label: '右侧栏对话' },
   { id: 'inline', label: '原地问' },
-];
-const reasoningOptions = [
-  { value: '', label: '默认' },
-  { value: 'low', label: '低' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
 ];
 const importBusy = ref(false);
 import { BookService } from '../../bindings/hreader/services/book';
@@ -421,6 +421,7 @@ function addFetchedModels() {
 
 function sameSelection(a, b) {
   return a.profileId === b.profileId && a.model === b.model &&
+    (a.inputLimit || 0) === (b.inputLimit || 0) && (a.outputLimit || 0) === (b.outputLimit || 0) &&
     (a.reasoningLevel || '') === (b.reasoningLevel || '');
 }
 
@@ -446,11 +447,19 @@ function profileForRoute(id) {
 
 function resetRouteModel(id) {
   choices[id].model = '';
+  restoreLimits(id);
+}
+
+function restoreLimits(id) {
+  const target = choices[id];
+  const saved = props.settings.preferences?.[id + '/' + target.profileId + '/' + target.model];
+  Object.assign(target, { inputLimit: saved?.inputLimit || 0, outputLimit: saved?.outputLimit || 0, reasoningLevel: saved?.reasoningLevel || '' });
 }
 
 function reasoningHint(id) {
   if (!choices[id].model) return '选择模型后可设置思考强度。';
   const level = choices[id].reasoningLevel;
+  if (level === 'off') return '请求关闭推理。部分模型可能忽略或拒绝该选项。';
   if (!level) return '跟随供应商和模型的默认行为。';
   const value = profileForRoute(id)?.reasoningLevels?.[choices[id].model]?.[level];
   if (!value) return '接口拒绝此档位时，对话会显示错误，可切回默认。';
@@ -858,7 +867,7 @@ const answerSizes = [
   margin-top: 12px;
 }
 
-.settings-label {
+.settings-section :deep(.settings-label) {
   display: block;
   margin-bottom: 8px;
   font-size: 12px;
@@ -866,7 +875,7 @@ const answerSizes = [
   color: var(--text-secondary);
 }
 
-.settings-input {
+.settings-section :deep(.settings-input) {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--border-color);
@@ -878,12 +887,12 @@ const answerSizes = [
   outline: none;
 }
 
-.settings-input:focus {
+.settings-section :deep(.settings-input:focus) {
   border-color: var(--accent-color);
   box-shadow: 0 0 0 3px var(--reader-tint);
 }
 
-.settings-select {
+.settings-section :deep(.settings-select) {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--border-color);
@@ -901,7 +910,7 @@ const answerSizes = [
   padding-right: 36px;
 }
 
-.settings-select:focus {
+.settings-section :deep(.settings-select:focus) {
   border-color: var(--accent-color);
   box-shadow: 0 0 0 3px var(--reader-tint);
 }
@@ -930,7 +939,7 @@ const answerSizes = [
 
 .reasoning-options {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--border-color);
@@ -955,7 +964,7 @@ const answerSizes = [
 
 .reasoning-options input:checked + span {
   border-color: var(--accent-color);
-  background: white;
+  background: var(--reader-surface);
   color: var(--text-primary);
   font-weight: 600;
 }

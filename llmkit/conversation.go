@@ -380,7 +380,7 @@ func (conv *Conversation) SendStream(ctx context.Context, callback StreamCallbac
 		reply, err := conv.receiveToolRound(ctx, req, func(chunk string) error {
 			emitted = true
 			return callback(chunk)
-		})
+		}, nil)
 		if err != nil {
 			return err
 		}

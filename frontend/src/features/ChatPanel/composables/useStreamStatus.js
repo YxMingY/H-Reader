@@ -1,4 +1,4 @@
-import { ref, watch, onScopeDispose } from 'vue';
+import { computed, ref, watch, onScopeDispose } from 'vue';
 
 const MIN_READING_STATUS_MS = 1000;
 const isReadingStatus = text => /^正在(?:获取|读取|搜索|查看|截取|查找)/u.test(text);
@@ -8,6 +8,8 @@ export function useStreamStatus(input) {
   const displayed = ref(null);
   let shownAt = 0;
   let timer;
+  let tick;
+  const seconds = ref(0);
 
   function cancelTimer() {
     clearTimeout(timer);
@@ -17,6 +19,14 @@ export function useStreamStatus(input) {
   function show(status) {
     displayed.value = status;
     shownAt = Date.now();
+    clearTimeout(tick);
+    seconds.value = 0;
+    if (!status) return;
+    function updateElapsed() {
+      seconds.value = Math.floor((Date.now() - shownAt) / 1000);
+      tick = setTimeout(updateElapsed, 1000);
+    }
+    tick = setTimeout(updateElapsed, 1000);
   }
 
   watch(input, (state, previous) => {
@@ -38,6 +48,13 @@ export function useStreamStatus(input) {
     }
   }, { immediate: true, flush: 'sync' });
 
-  onScopeDispose(cancelTimer);
-  return displayed;
+  onScopeDispose(() => {
+    cancelTimer();
+    clearTimeout(tick);
+  });
+  return computed(() => {
+    const status = displayed.value;
+    if (!status || seconds.value < 3) return status;
+    return { ...status, text: `${status.text} · ${seconds.value} 秒` };
+  });
 }

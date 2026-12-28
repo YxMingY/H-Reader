@@ -17,16 +17,22 @@ type cacheUsageHTTPClient struct {
 }
 
 func (client cacheUsageHTTPClient) Do(request *http.Request) (*http.Response, error) {
+	boundary, _ := request.Context().Value(streamBoundaryKey{}).(*streamBoundary)
 	response, err := client.next.Do(request)
 	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 || response.Body == nil {
 		return response, err
 	}
-	boundary, _ := request.Context().Value(streamBoundaryKey{}).(*streamBoundary)
 	if boundary != nil || strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		if boundary != nil {
 			*boundary = streamBoundary{observed: true}
 		}
-		response.Body = &cacheUsageStream{body: response.Body, reader: bufio.NewReader(response.Body), boundary: boundary}
+		watch := watchFor(request.Context())
+		if watch != nil && boundary != nil {
+			watch.mu.Lock()
+			watch.headers = true
+			watch.mu.Unlock()
+		}
+		response.Body = &cacheUsageStream{watch: watch, body: response.Body, reader: bufio.NewReader(response.Body), boundary: boundary}
 		return response, nil
 	}
 	body, err := io.ReadAll(response.Body)
@@ -75,6 +81,7 @@ func normalizeCacheUsage(body []byte) []byte {
 
 // Transform one SSE line at a time so text remains available as it arrives.
 type cacheUsageStream struct {
+	watch    *streamWatch
 	body     io.ReadCloser
 	reader   *bufio.Reader
 	pending  []byte
@@ -87,7 +94,21 @@ func (stream *cacheUsageStream) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	if len(stream.pending) == 0 && stream.err == nil {
-		stream.pending, stream.err = stream.reader.ReadBytes('\n')
+		// The SDK consumes individual data lines and limits consecutive empty
+		// messages. Handle SSE comments and separators here during long pauses.
+		for {
+			stream.pending, stream.err = stream.reader.ReadBytes('\n')
+			if stream.err != nil || stream.watch == nil {
+				break
+			}
+			if bytes.HasPrefix(stream.pending, []byte(":")) {
+				stream.watch.activity(streamActivity{heartbeat: true})
+				continue
+			}
+			if len(bytes.TrimSpace(stream.pending)) != 0 {
+				break
+			}
+		}
 		if bytes.HasPrefix(stream.pending, []byte("data:")) {
 			data := bytes.TrimSpace(stream.pending[len("data:"):])
 			done := bytes.Equal(data, []byte("[DONE]"))

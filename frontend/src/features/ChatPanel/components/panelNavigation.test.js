@@ -15,6 +15,8 @@ async function compilePanel() {
     entryPoints: [fileURLToPath(new URL('../ChatPanel.vue', import.meta.url))],
     bundle: true, write: false, format: 'esm', loader: { '.css': 'empty' },
     plugins: [{ name: 'panel-test', setup(builder) {
+      // Match Vite's ?raw import for the sandboxed Mermaid bundle.
+      builder.onLoad({ filter: /mermaid\.min\.js$/ }, ({ path }) => ({ contents: readFileSync(path), loader: 'text' }));
       builder.onResolve({ filter: /^vue$/ }, () => ({ path: vue, external: true }));
       builder.onResolve({ filter: /bindings\/hreader\/services\/chat$|^@wailsio\/runtime$/ },
         () => ({ path: 'desktop', namespace: 'mock' }));
@@ -35,7 +37,7 @@ async function compilePanel() {
 function mount(Panel) {
   let focused;
   const create = (type, text = '') => ({
-    type, text, children: [], props: {}, value: '', scrollTop: 0, clientHeight: 500, scrollHeight: 600,
+    type, text, children: [], style: {}, props: {}, value: '', scrollTop: 0, clientHeight: 500, scrollHeight: 600,
     classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
     scrollTo() {}, scrollIntoView() {}, querySelector: () => null, querySelectorAll: () => [],
     focus() { focused = this.type; }, setSelectionRange() {},
@@ -60,7 +62,7 @@ function mount(Panel) {
     patchProp(node, key, _, value) { node.props[key] = value; if (key === 'value') node.value = value; },
   });
   const app = renderer.createApp(Panel, {
-    apiSettings: { profiles: [], selections: { sidebar: {} } }, saveSidebarModel() {},
+    apiSettings: { profiles: [], selections: { sidebar: {} } }, saveSidebarModel() {}, saveReasoningLevel() {},
   });
   const panel = app.mount(root);
   function find(predicate, node = root) {

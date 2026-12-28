@@ -61,6 +61,8 @@ type ToolStreamPhase string
 
 const (
 	ToolStreamThinking   ToolStreamPhase = "thinking"
+	ToolStreamWaiting    ToolStreamPhase = "waiting"
+	ToolStreamCalling    ToolStreamPhase = "calling"
 	ToolStreamReading    ToolStreamPhase = "reading"
 	ToolStreamRetrying   ToolStreamPhase = "retrying"
 	ToolStreamFinalizing ToolStreamPhase = "finalizing"
@@ -157,7 +159,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 		if !finalizing && !retryingFinalAnswer && remaining > 0 && used < limit-512 {
 			req.Tools = definitions
 		}
-		reply, err := conv.receiveToolRound(ctx, req, live)
+		reply, err := conv.receiveToolRound(ctx, req, live, progress)
 		if err != nil {
 			return err
 		}
@@ -240,7 +242,7 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 			continue
 		}
 		if progress != nil {
-			progress(ToolStreamProgress{Phase: ToolStreamThinking, DiscardText: true, Narration: strings.TrimSpace(reply.Content)})
+			progress(ToolStreamProgress{Phase: ToolStreamCalling, DiscardText: true, Narration: strings.TrimSpace(reply.Content)})
 		}
 		history = append(history, reply.ChatCompletionMessage)
 		serialized, _ := json.Marshal(reply.ChatCompletionMessage)
@@ -302,22 +304,27 @@ func (conv *Conversation) sendToolStream(ctx context.Context, options ToolStream
 		history = append(history, images...)
 		toolEnd = len(history)
 		if progress != nil {
-			progress(ToolStreamProgress{Phase: ToolStreamThinking})
+			progress(ToolStreamProgress{Phase: ToolStreamWaiting})
 		}
 	}
 }
 
-func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatCompletionRequest, live StreamCallback) (streamRound, error) {
+func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatCompletionRequest, live StreamCallback, progress func(ToolStreamProgress)) (streamRound, error) {
 	reply := streamRound{ChatCompletionMessage: openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant}}
+	watch := watchFor(ctx)
+	defer watch.end()
 	boundary := streamBoundary{}
 	stream, err := conv.openObservedStream(context.WithValue(ctx, streamBoundaryKey{}, &boundary), req)
 	if err != nil {
 		return reply, err
 	}
 	defer stream.Close()
-	activity, _ := ctx.Value(streamActivityKey{}).(func())
+
 	calls := make(map[int]openai.ToolCall)
 	var content, reasoning strings.Builder
+	reportedThinking := false
+	visible, _ := ctx.Value(visibleReasoningKey{}).(func(string))
+	hasReasoning := false
 	var output toolOutput
 	var usage *openai.Usage
 	for {
@@ -329,13 +336,11 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 		if err != nil {
 			return reply, err
 		}
-		if activity != nil {
-			activity()
-		}
 		if response.Usage != nil {
 			usage = response.Usage
 		}
 		if len(response.Choices) == 0 {
+			watch.activity(streamActivity{})
 			continue
 		}
 		choice := response.Choices[0]
@@ -343,6 +348,18 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 			reply.finish = choice.FinishReason
 		}
 		delta := choice.Delta
+		watch.activity(streamActivity{reasoning: delta.ReasoningContent != "", content: strings.TrimSpace(delta.Content) != "", tool: len(delta.ToolCalls) > 0})
+		if delta.ReasoningContent != "" {
+			hasReasoning = true
+			if visible != nil {
+				visible(delta.ReasoningContent)
+			}
+		}
+		// A silent connection alone is not a reasoning signal.
+		if visible == nil && progress != nil && !reportedThinking && delta.ReasoningContent != "" && content.Len() == 0 && len(calls) == 0 {
+			reportedThinking = true
+			progress(ToolStreamProgress{Phase: ToolStreamThinking})
+		}
 		content.WriteString(delta.Content)
 		if conv.client.reasoningSource != "" {
 			reasoning.WriteString(delta.ReasoningContent)
@@ -371,6 +388,14 @@ func (conv *Conversation) receiveToolRound(ctx context.Context, req openai.ChatC
 		observer.OnUsage(usage)
 	}
 	reply.Content = content.String()
+	exhausted := reply.finish == openai.FinishReasonLength ||
+		(usage != nil && req.MaxTokens > 0 && usage.CompletionTokens >= req.MaxTokens)
+	if len(calls) == 0 && strings.TrimSpace(reply.Content) == "" && exhausted {
+		if hasReasoning || (usage != nil && usage.CompletionTokensDetails != nil && usage.CompletionTokensDetails.ReasoningTokens > 0) {
+			return reply, ErrReasoningLimit
+		}
+		return reply, ErrOutputLimit
+	}
 	reply.ReasoningContent = reasoning.String()
 	if live != nil && len(calls) == 0 && !malformedToolOutput(reply.Content) && output.pending != "" {
 		if err := live(output.pending); err != nil {

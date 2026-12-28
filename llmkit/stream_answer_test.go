@@ -20,19 +20,22 @@ func TestToolAnswerCompletion(t *testing.T) {
 		return fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":%q}]}\n\n", encoded, reason)
 	}
 	for _, tc := range []struct {
-		name      string
-		final     []string
-		answer    string
-		status    StreamAnswerStatus
-		wantEmpty bool
-		maxCalls  int
+		name       string
+		final      []string
+		answer     string
+		status     StreamAnswerStatus
+		wantEmpty  bool
+		limitError error
+		maxCalls   int
 	}{
+		{name: "reasoning exhausted", final: []string{`data: {"choices":[{"delta":{"reasoning_content":"sample"},"finish_reason":"length"}]}` + "\n\n" + end}, limitError: ErrReasoningLimit},
+		{name: "reasoning exhausted by usage", final: []string{frame("", "stop") + `data: {"choices":[],"usage":{"completion_tokens":1024,"completion_tokens_details":{"reasoning_tokens":1024}}}` + "\n\n" + end}, limitError: ErrReasoningLimit},
 		{name: "normal", final: []string{frame("Answer", "stop") + end}, answer: "Answer"},
 		{name: "length with text", final: []string{frame("Partial", "length") + end}, answer: "Partial", status: StreamAnswerLength},
 		{name: "unterminated last line", final: []string{strings.TrimSpace(frame("Partial", ""))}, answer: "Partial", status: StreamAnswerInterrupted},
-		{name: "empty length then answer", final: []string{frame("", "length") + end, frame("Recovered", "stop") + end}, answer: "Recovered"},
+		{name: "empty length", final: []string{frame("", "length") + end}, limitError: ErrOutputLimit},
 		{name: "empty twice", final: []string{frame("", "stop") + end, frame("", "stop") + end}, wantEmpty: true},
-		{name: "empty at tool limit", final: []string{frame("", "stop") + end, frame("", "length") + end}, wantEmpty: true, maxCalls: 1},
+		{name: "empty at tool limit", final: []string{frame("", "stop") + end, frame("", "length") + end}, limitError: ErrOutputLimit, maxCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []openai.ChatCompletionRequest
@@ -59,7 +62,7 @@ func TestToolAnswerCompletion(t *testing.T) {
 					Body:   io.NopCloser(strings.NewReader(body))}, nil
 			})}}
 			client := &Client{client: openai.NewClientWithConfig(config), model: "test"}
-			conv := client.NewConversation()
+			conv := client.NewConversation().SetMaxTokens(1024)
 			conv.AddText("Explain the page")
 			registry := ToolRegistry{}
 			err := registry.Register(Tool{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`), Run: func(context.Context, json.RawMessage) (ToolResult, error) {
@@ -88,7 +91,11 @@ func TestToolAnswerCompletion(t *testing.T) {
 					}
 				},
 			}, func(chunk string) error { answer.WriteString(chunk); return nil })
-			if tc.wantEmpty {
+			if tc.limitError != nil {
+				if !errors.Is(err, tc.limitError) || len(conv.turns) != 0 {
+					t.Fatalf("limit: %v", err)
+				}
+			} else if tc.wantEmpty {
 				if !errors.Is(err, ErrEmptyStreamAnswer) || len(conv.turns) != 0 {
 					t.Fatalf("empty answer committed or wrong error: %v", err)
 				}

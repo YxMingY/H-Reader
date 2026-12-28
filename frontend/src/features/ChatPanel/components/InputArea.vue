@@ -33,7 +33,7 @@
       ref="textareaRef"
       :value="draft"
       class="chat-input"
-      rows="3"
+      rows="2"
       placeholder="输入问题，也可以粘贴截图…"
       aria-label="聊天消息"
       @input="updateDraft($event.target.value)"
@@ -54,51 +54,32 @@
       />
       <!-- 触发文件选择器 -->
       <button class="attachment-button" type="button" @click="handlePickImages" aria-label="添加图片" title="添加图片">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
       </button>
-      <div v-if="modelGroups.length" class="model-picker" @focusout="closeModelPickerOnBlur" @keydown.esc.stop="closeModelPicker">
-        <button
-          ref="modelButton"
-          class="chat-header-btn model-button"
-          type="button"
-          :disabled="sending || sendDisabled"
-          :aria-expanded="modelPickerOpen"
-          :aria-label="modelSelection.model ? `切换模型，当前为 ${modelSelection.model}` : '选择模型'"
-          :title="modelSelection.model || '选择模型'"
-          @pointerdown.prevent
-          @click="toggleModelPicker"
-        >
-          <span>{{ switchingModel ? '正在切换…' : modelSelection.model || '选择模型' }}</span>
-          <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m3 7.5 3-3 3 3"/></svg>
-        </button>
-        <div v-if="modelPickerOpen" ref="modelOptions" class="model-options" role="group" aria-label="切换右侧栏对话模型">
+      <ReasoningSelect v-if="modelGroups.length || modelSelection.model" :selection="modelSelection"
+        :model-label="modelSelection.model || '选择模型'"
+        :disabled="sending || (sendDisabled && !savingSelection)" :saving="savingSelection" @open="expandCurrentProfile" @change="emit('change-reasoning',$event)">
+        <template #default>
           <div v-for="profile in modelGroups" :key="profile.id" class="model-group" role="group" :aria-label="profile.name">
             <button class="model-group-label" type="button" :aria-expanded="expandedModelGroups.has(profile.id)"
-              @pointerdown.prevent @click="toggleModelGroup(profile.id, $event)">
-              <span>{{ profile.name }}</span>
-              <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
+              @click="toggleModelGroup(profile.id, $event)">
+              {{ profile.name }}
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
             </button>
-            <div v-if="expandedModelGroups.has(profile.id)">
-              <button
-                v-for="model in profile.models"
-                :key="model"
-                class="model-option"
-                type="button"
+            <template v-if="expandedModelGroups.has(profile.id)">
+              <button v-for="model in profile.models" :key="model" type="button"
                 :aria-pressed="isSelectedModel(profile.id, model)"
-                @pointerdown.prevent
-                @click="chooseModel(profile.id, model)"
-              >
-                <span>{{ model }}</span>
-                <svg v-if="isSelectedModel(profile.id, model)" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>
-              </button>
-            </div>
+                @click="chooseModel(profile.id, model)">{{ model }}</button>
+            </template>
           </div>
-        </div>
-      </div>
-      <span class="composer-shortcut" :title="shortcutLabel">{{ shortcutLabel }}</span>
-      <!-- 发送和停止共用一个按钮 -->
-      <button class="chat-header-btn primary" type="button" @click="sending ? emit('stop-message') : sendMessage()" :disabled="sending ? stopping : sendDisabled">
-        {{ sending ? '停止' : retryableAnswer ? '重试' : '发送' }}
+        </template>
+      </ReasoningSelect>
+      <button class="chat-header-btn primary" type="button" @click="sending ? emit('stop-message') : sendMessage()"
+        :aria-label="action" :title="action" :disabled="sending ? stopping : sendDisabled || (!draft.trim() && !attachments.length && !hasSelection && !retryableAnswer)">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <rect v-if="sending" x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>
+          <path v-else d="M12 20V4M5 11l7-7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+        </svg>
       </button>
     </div>
 
@@ -118,8 +99,9 @@
  * - 使用 :value + @input 模式实现 prop 双向绑定
  */
 
-import { computed, nextTick, ref, watch } from 'vue';
-import { sidebarShortcutLabel } from '../../../composables/keyboardPlatform.js';
+import { computed, ref, watchPostEffect } from 'vue';
+
+import ReasoningSelect from '../../../components/ReasoningSelect.vue';
 import { sidebarSendShortcut } from '../../../composables/useChatShortcut';
 import { previewImage } from '../../../composables/useImagePreview';
 
@@ -130,7 +112,8 @@ import { previewImage } from '../../../composables/useImagePreview';
 const props = defineProps({
   modelProfiles: { type: Array, default: () => [] },
   modelSelection: { type: Object, default: () => ({}) },
-  switchingModel: Boolean,
+  savingSelection: Boolean,
+  hasSelection: Boolean,
   sendDisabled: Boolean,
   /** 当前输入的文本内容（使用 :value + @update:draft 实现双向绑定） */
   draft: {
@@ -225,40 +208,20 @@ const emit = defineEmits([
   /** 输入内容变化时触发（用于 v-model 双向绑定） */
   'update:draft',
   'select-model',
+  'change-reasoning',
 ]);
 
-const modelButton = ref(null);
-const modelOptions = ref(null);
-const modelPickerOpen = ref(false);
 const expandedModelGroups = ref(new Set());
 const modelGroups = computed(() => props.modelProfiles.filter(profile => profile.hasKey && profile.models.length));
-const shortcutLabel = computed(() => sidebarShortcutLabel(sidebarSendShortcut.value));
 
 const isSelectedModel = (profileId, model) =>
   props.modelSelection.profileId === profileId && props.modelSelection.model === model;
 
-function closeModelPicker() {
-  if (!modelPickerOpen.value) return;
-  modelPickerOpen.value = false;
-  modelButton.value?.focus();
-}
-
-function closeModelPickerOnBlur(event) {
-  if (!event.currentTarget.contains(event.relatedTarget)) modelPickerOpen.value = false;
-}
-
-async function toggleModelPicker() {
-  if (modelPickerOpen.value) {
-    closeModelPicker();
-    return;
-  }
+function expandCurrentProfile() {
   const { profileId, model } = props.modelSelection;
   const defaultGroup = modelGroups.value.find(profile => profile.id === profileId && profile.models.includes(model))
     ?? modelGroups.value[0];
   expandedModelGroups.value = new Set(defaultGroup ? [defaultGroup.id] : []);
-  modelPickerOpen.value = true;
-  await nextTick();
-  modelOptions.value?.querySelector('.model-group-label[aria-expanded="true"]')?.focus();
 }
 
 function toggleModelGroup(profileId, event) {
@@ -268,13 +231,8 @@ function toggleModelGroup(profileId, event) {
 }
 
 function chooseModel(profileId, model) {
-  closeModelPicker();
   if (!isSelectedModel(profileId, model)) emit('select-model', { profileId, model });
 }
-
-watch(() => props.sending || props.sendDisabled, (busy) => {
-  if (busy) modelPickerOpen.value = false;
-});
 
 // ========================================
 // 事件处理函数
@@ -340,7 +298,15 @@ const sendMessage = () => {
   if (!props.sending && !props.sendDisabled) emit('send-message');
 };
 
+const action = computed(() => props.sending ? '停止' : props.retryableAnswer ? '重试' : '发送');
 const textareaRef = ref(null);
+watchPostEffect(() => {
+  const el = textareaRef.value;
+  if (!el) return;
+  props.draft;
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+});
 
 function focusAtEnd() {
   const textarea = textareaRef.value;
@@ -359,8 +325,8 @@ defineExpose({ focusAtEnd });
 .chat-composer {
   flex-shrink: 0;
   border: 1px solid var(--reader-line);
-  border-radius: 14px;
-  background: #fff;
+  border-radius: 17px;
+  background: var(--reader-surface);
   box-shadow: 0 2px 8px rgb(29 42 65 / 4%);
   transition: border-color .15s, box-shadow .15s;
 }
@@ -382,7 +348,8 @@ defineExpose({ focusAtEnd });
 }
 
 .chat-header-btn.primary {
-  background: var(--accent-color);
+  display:grid; place-items:center; width:32px; height:32px; padding:0; border-radius:50%;
+  background: var(--reader-accent);
   color: #fff;
   border-color: transparent;
 }
@@ -397,7 +364,7 @@ defineExpose({ focusAtEnd });
 .attachment-thumb {
   position: relative;
   aspect-ratio: 1 / 1;
-  border-radius: 14px;
+  border-radius: 17px;
   overflow: hidden;
   border: 1px solid rgba(0, 0, 0, 0.08);
   background: #fff;
@@ -440,17 +407,17 @@ defineExpose({ focusAtEnd });
   width: 100%;
   box-sizing: border-box;
   display: block;
-  resize: vertical;
-  min-height: 88px;
+  resize: none;
+  min-height: 76px;
   max-height: 200px;
   border-radius: 12px;
   border: 0;
-  padding: 12px;
+  padding: 11px 14px;
   font: inherit;
   font-size: 14px;
   line-height: 1.6;
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.96);
+  background: transparent;
   outline: none;
 }
 
@@ -459,11 +426,12 @@ defineExpose({ focusAtEnd });
 }
 
 .composer-actions {
+  container-type: inline-size;
   padding: 0 10px 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .attachment-button {
@@ -474,102 +442,20 @@ defineExpose({ focusAtEnd });
   height: 30px;
   border: 0;
   border-radius: 8px;
-  color: #617184;
+  color: var(--reader-ink);
   background: transparent;
   cursor: pointer;
 }
 .attachment-button:hover { background: var(--reader-tint); }
-.model-picker {
-  position: relative;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 48%;
-}
-.model-button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-.model-button span, .composer-shortcut {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.model-button svg, .model-option svg, .model-group-label svg {
-  flex: none;
-}
-.model-button:hover:not(:disabled), .model-button[aria-expanded="true"] {
-  background: var(--reader-tint);
-}
-.model-button:disabled {
-  opacity: .55;
-  cursor: default;
-}
-.model-options {
-  position: absolute;
-  z-index: 2;
-  box-sizing: border-box;
-  bottom: calc(100% + 8px);
-  left: -30px;
-  width: min(280px, calc(var(--chat-panel-width, 420px) - 64px));
-  max-height: min(260px, 35vh);
-  overflow: auto;
-  padding: 5px;
-  border: 1px solid var(--reader-line);
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(29 42 65 / 14%);
-}
-.model-group + .model-group {
-  margin-top: 4px;
-  border-top: 1px solid var(--border-color);
-}
-.model-group-label, .model-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  border: 0;
-  border-radius: 8px;
-  padding: 7px 8px;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.model-group-label {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-.model-group-label[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-.model-group-label:hover, .model-group-label:focus-visible,
-.model-option:hover, .model-option:focus-visible, .model-option[aria-pressed="true"] {
-  background: var(--reader-tint);
-}
-.model-option[aria-pressed="true"] {
-  color: var(--accent-color);
-}
-.composer-shortcut {
-  min-width: 0;
-  margin-right: auto;
-  color: #697686;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.composer-actions > button {
+.model-group + .model-group { border-top: 1px solid var(--reader-line); margin-top: 4px; }
+.model-group-label[aria-expanded="true"] svg { transform: rotate(90deg); }
+.composer-actions > button:not(.wide) {
   flex-shrink: 0;
   white-space: nowrap;
 }
+.composer-actions > .primary { margin-left: auto; }
 .chat-input::placeholder { color: #9aa4af; }
-.chat-header-btn.primary:disabled { opacity: .55; cursor: default; }
+.chat-header-btn.primary:disabled { background:var(--reader-group); color:var(--reader-ink); opacity:.6; cursor:default; }
 
 .file-input {
   display: none;

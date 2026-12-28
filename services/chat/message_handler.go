@@ -78,7 +78,7 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 	conv.SetSystemPrompt(prompts.Sidebar)
-	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored))
+	configureConversationBudget(conv, c.sidebar, stored)
 
 	for _, imgPath := range imagePaths {
 		conv.AddImage(imgPath)
@@ -145,7 +145,28 @@ func (c *ChatService) streamSessionQuestion(scopeType, bookPath string, q PDFQue
 	})
 }
 
+// Only sent to the active panel. Timings are not part of session history.
+type streamAnswer struct {
+	ChatMessageRecord
+	Timing streamTiming `json:"timing"`
+}
+
+func elapsedMS(start, end time.Time) *int64 {
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return nil
+	}
+	ms := end.Sub(start).Milliseconds()
+	return &ms
+}
+
+type streamTiming struct {
+	TextSpanMS  *int64 `json:"textSpanMs,omitempty"`
+	FirstTextMS *int64 `json:"firstTextMs"`
+	TotalMS     int64  `json:"totalMs"`
+}
+
 func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, bookPath string, q PDFQuestion, pdf bool, emit func(string, any)) {
+	started := time.Now()
 	sessionID, text := q.SessionID, q.Message
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -191,7 +212,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	if !pdf {
 		conv.SetSystemPrompt(prompts.Sidebar)
 	}
-	configureConversationBudget(conv, c.sidebar, effectiveSidebarBudget(c.sidebar, stored))
+	configureConversationBudget(conv, c.sidebar, stored)
 
 	for _, imgPath := range q.Images {
 		conv.AddImage(imgPath)
@@ -202,7 +223,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	defer cancel()
 
 	// 流式回调：每收到一个文本块就发送给前端
-	var full string
+	var full strings.Builder
 	var narration []string
 	var answerStatus llmkit.StreamAnswerStatus
 	ctx = llmkit.WithStreamAnswerStatus(ctx, func(status llmkit.StreamAnswerStatus) {
@@ -214,15 +235,18 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		sequence++
 		emit("chat_chunk", chunk)
 	}
+	var thinking visibleThinking
 	cb := func(chunk string) error {
 		if chunk == "" {
 			return nil
 		}
-		full += chunk
+		thinking.pause()
+		full.WriteString(chunk)
 		emitChunk(streamChunk{Text: chunk})
 		return nil
 	}
 
+	ctx = llmkit.WithVisibleReasoning(ctx, thinking.sender(emitChunk))
 	var usage []ModelRequestUsage
 	ctx = observeSidebarRequests(ctx, func(estimated int) {
 		emit("chat_context", estimated)
@@ -230,8 +254,9 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	var sources []PDFSource
 	if pdf {
 		sources, err = c.sendPDFQuestion(ctx, conv, prompts.Sidebar, q, cb, func(progress llmkit.ToolStreamProgress) {
+			thinking.pause()
 			if progress.DiscardText {
-				full = ""
+				full.Reset()
 			}
 			if progress.Narration != "" {
 				narration = append(narration, progress.Narration)
@@ -240,7 +265,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		})
 	} else {
 		ctx = llmkit.WithStreamRetry(ctx, func() {
-			full = ""
+			full.Reset()
 			emitChunk(streamChunk{Status: "正在重试", Reset: true})
 		})
 		err = conv.SendStream(ctx, cb)
@@ -248,11 +273,11 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil && strings.TrimSpace(full) == "" {
+	if err == nil && strings.TrimSpace(full.String()) == "" {
 		err = llmkit.ErrEmptyStreamAnswer
 	}
 	if err != nil {
-		if errors.Is(err, llmkit.ErrEmptyStreamAnswer) {
+		if errors.Is(err, llmkit.ErrEmptyStreamAnswer) || errors.Is(err, llmkit.ErrReasoningLimit) || errors.Is(err, llmkit.ErrOutputLimit) {
 			emit("chat_stream_error", map[string]any{"message": err.Error(), "retryable": true})
 		} else {
 			emit("chat_stream_error", streamErrorMessage(ctx, err))
@@ -266,7 +291,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		return
 	}
 
-	answer := ChatMessageRecord{Content: full, PDFSources: sources, ModelUsage: usage, ToolNarration: narration, AnswerStatus: string(answerStatus)}
+	answer := ChatMessageRecord{Reasoning: thinking.text.String(), ReasoningMS: thinking.ms, Content: full.String(), PDFSources: sources, ModelUsage: usage, ToolNarration: narration, AnswerStatus: string(answerStatus)}
 	if err := stored.completeTurn(scope, q, answer, state, time.Now()); err != nil {
 		emit("chat_stream_error", err.Error())
 		return
@@ -287,11 +312,17 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		return
 	}
 
-	emit("chat_done", answer)
+	requestStart, first, last := llmkit.StreamTextTimes(ctx)
+	timing := streamTiming{
+		TotalMS:     time.Since(started).Milliseconds(),
+		FirstTextMS: elapsedMS(requestStart, first),
+		TextSpanMS:  elapsedMS(first, last),
+	}
+	emit("chat_done", streamAnswer{ChatMessageRecord: answer, Timing: timing})
 	if autoTitle {
 		job := sessionTitleJob{
 			client: c.sidebar.client, scope: scope, sessionID: sessionID,
-			fallback: stored.Title, firstReplyAt: answer.CreatedAt, question: text, answer: full,
+			fallback: stored.Title, firstReplyAt: answer.CreatedAt, question: text, answer: full.String(),
 		}
 		go c.publishSessionTitle(job)
 	}
@@ -299,7 +330,34 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 
 func streamErrorMessage(ctx context.Context, err error) string {
 	if cause := context.Cause(ctx); errors.Is(cause, context.DeadlineExceeded) {
-		return cause.Error()
+		return cause.Error() + "。" + llmkit.StreamTimeoutDetails(ctx)
 	}
 	return err.Error()
+}
+
+// Keep provider-visible text separate from answer Markdown and client history prompts.
+type visibleThinking struct {
+	text  strings.Builder
+	since time.Time
+	ms    int64
+}
+
+func (v *visibleThinking) pause() {
+	if !v.since.IsZero() {
+		v.ms += time.Since(v.since).Milliseconds()
+		v.since = time.Time{}
+	}
+}
+
+func (v *visibleThinking) sender(emit func(streamChunk)) func(string) {
+	return func(part string) {
+		if v.since.IsZero() {
+			if v.text.Len() > 0 {
+				part = "\n\n" + part
+			}
+			v.since = time.Now()
+		}
+		v.text.WriteString(part)
+		emit(streamChunk{Reasoning: part, Status: "模型正在推理"})
+	}
 }

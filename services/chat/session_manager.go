@@ -269,13 +269,13 @@ func (c *ChatService) newSessionConversation(llmStateJSON string) (*llmkit.Budge
 		}
 	}
 
-	configureConversationBudget(conv, c.sidebar, defaultSidebarBudget)
+	configureConversationBudget(conv, c.sidebar, nil)
 	return conv, nil
 }
 
-// Use a conservative default for user-selected models whose context limits
-// are not available to the chat service.
-func configureConversationBudget(conv *llmkit.BudgetConversation, route apiRoute, budget int) {
-	conv.SetMaxTokens(route.client.AnswerMaxTokens(sidebarOutputReserve))
+// Use identical limits for draft estimation and the actual request.
+func configureConversationBudget(conv *llmkit.BudgetConversation, route apiRoute, stored *storedChatSession) {
+	budget := effectiveSidebarBudget(route, stored)
+	conv.SetMaxTokens(outputLimit(route, stored))
 	conv.SetContextBudget(budget, sidebarProtectedRounds)
 }

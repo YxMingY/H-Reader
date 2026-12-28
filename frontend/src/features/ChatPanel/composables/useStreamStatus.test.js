@@ -74,3 +74,27 @@ test('disposal cancels the pending status replacement', t => {
   t.mock.timers.tick(1000);
   assert.equal(displayed.value.text, '正在读取第 1 页');
 });
+
+test('long phases show elapsed seconds and reset at the first text or a new phase', t => {
+  const { displayed, update } = setup(t, '工具已完成，等待模型响应');
+  t.mock.timers.tick(3000);
+  assert.equal(displayed.value.text, '工具已完成，等待模型响应 · 3 秒');
+  update({ text: '模型正在推理' });
+  assert.equal(displayed.value.text, '模型正在推理');
+  t.mock.timers.tick(4000);
+  assert.equal(displayed.value.text, '模型正在推理 · 4 秒');
+  update({ text: '' });
+  t.mock.timers.tick(5000);
+  assert.equal(displayed.value, null);
+});
+
+test('tool wait remains visible past 90 seconds and clears on direct text without a reasoning phase', t => {
+  const { displayed, update } = setup(t, '正在获取 PDF 目录');
+  update({ text: '工具已完成，等待模型响应' });
+  t.mock.timers.tick(1000);
+  assert.equal(displayed.value.text, '工具已完成，等待模型响应');
+  t.mock.timers.tick(96000);
+  assert.equal(displayed.value.text, '工具已完成，等待模型响应 · 96 秒');
+  update({ text: '' });
+  assert.equal(displayed.value, null);
+});

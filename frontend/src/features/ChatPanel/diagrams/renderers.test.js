@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import MarkdownIt from 'markdown-it';
+import { diagramFence, renderDiagram } from './renderers.js';
+
+const md = new MarkdownIt();
+const ordinary = md.renderer.rules.fence;
+md.renderer.rules.fence = (tokens, i, options, env, self) =>
+  diagramFence(tokens[i], env) ?? ordinary(tokens, i, options, env, self);
+
+function parse(text, streaming = true) {
+  const env = { diagrams: [], streaming, lineCount: text.split('\n').length - Number(text.endsWith('\n')) };
+  return { html: md.render(text, env), diagrams: env.diagrams };
+}
+
+test('hide unfinished diagrams and render on exact fence closure', () => {
+  for (const suffix of ['', '\n', '\n<x>', '\n<x>\n', '\n<x>\n```']) {
+    const input = '````svg' + suffix;
+    const { html, diagrams } = parse(input);
+    assert.doesNotMatch(html, /<x>|&lt;x/);
+    assert.equal(diagrams[0].state, 'loading');
+    assert.equal(parse(input, false).diagrams[0].state, 'incomplete');
+    assert.equal(parse(input + '\n````').diagrams[0].state, 'ready');
+  }
+});
+
+test('preserve mixed, nested and ordinary fences when appending text', () => {
+  const text = '> ~~~SVG\n> <svg/>\n> ~~~\n\nhello\n```js\nfoo()\n```\n```mermaid\ngraph TD\n```';
+  const { html, diagrams } = parse(text);
+  assert.match(html, /language-js/);
+  assert.deepEqual(diagrams.map(item => item.source), ['<svg/>\n', 'graph TD\n']);
+  assert.ok(diagrams.every(d => d.state === 'ready'));
+  assert.deepEqual(parse(text + '\nmore').diagrams, diagrams);
+});
+
+test('reject oversized or empty diagrams before loading a renderer', async () => {
+  await assert.rejects(renderDiagram('svg', ' '.repeat(10)), /为空/);
+  await assert.rejects(renderDiagram('mermaid', 'a'.repeat(200001)), /过长/);
+});

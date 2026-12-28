@@ -73,6 +73,8 @@ type ChatMessageRecord struct {
 	// ModelTurn retains PDF evidence/tool results that cannot be reconstructed
 	// from display text. It is stripped before sending messages to the UI.
 	ModelTurn     json.RawMessage     `json:"modelTurn,omitempty"`
+	Reasoning     string              `json:"reasoning,omitempty"`
+	ReasoningMS   int64               `json:"reasoningMs,omitempty"`
 	ToolNarration []string            `json:"toolNarration,omitempty"`
 	AnswerStatus  string              `json:"answerStatus,omitempty"`
 	ModelUsage    []ModelRequestUsage `json:"modelUsage,omitempty"`
@@ -137,6 +139,7 @@ type storedChatSession struct {
 	PendingAnnotationSync *annotationSync     `json:"pending_annotation_sync,omitempty"`
 	EditedMessagePins     *editedMessagePins  `json:"edited_message_pins,omitempty"`
 	ContextBudget         int                 `json:"context_budget,omitempty"`
+	OutputOverride        int                 `json:"output_override,omitempty"`
 	ContextOutputReserve  int                 `json:"context_output_reserve,omitempty"`
 	SchemaVersion         int                 `json:"schema_version"` // 兼容性版本号
 	SessionID             string              `json:"session_id"`
@@ -155,6 +158,7 @@ type storedChatSession struct {
 
 // streamChunk carries the zero-based position assigned before Wails dispatch.
 type streamChunk struct {
+	Reasoning string `json:"reasoning,omitempty"`
 	Sequence  int    `json:"sequence"`
 	Text      string `json:"text"`
 	Status    string `json:"status,omitempty"`

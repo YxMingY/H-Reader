@@ -73,7 +73,7 @@
     <div v-else class="chat-body" @keydown.esc="!$event.isComposing && cancelBranch()">
       <ChatInlineAsk :key="'inline-' + activeSessionId" :container="viewport"
         :messages="messages" :tree-messages="treeMessages" :open-id="openId"
-        :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-text="inlineAnswer?.content || ''"
+        :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
         @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
@@ -81,7 +81,7 @@
         :tree-messages="treeMessages"
         :messages="messages"
         :loading-messages="loadingMessages"
-        :render-markdown="renderMarkdown"
+        :interrupted="interrupted?.session === activeSessionId ? interrupted.content : ''"
         :streaming-message-index="streamSessionId === activeSessionId ? streamAssistantIndex : -1"
         :reader-ref="readerRef"
         :session-id="activeSessionId"
@@ -104,14 +104,17 @@
         :estimated="contextEstimate"
         :may-compact="mayCompactContext"
         :input-too-large="inputTooLarge"
-        :usage="lastModelUsage"
+        :usage="lastAnswer?.modelUsage || []"
+        :timing="lastTiming?.nodeId === lastAnswer?.nodeId ? lastTiming : null"
         :preview="contextPreview"
         :busy="sending || changingContextBudget || switchingModel"
         @change-budget="updateContextBudget"
-      />
+      >
+        <PdfReadingMode v-if="scopeType === 'book' && readerRef" />
+      </ChatContextStatus>
       <InputArea
         ref="inputAreaRef"
-        :draft="draft"
+        :draft="draft" :has-selection="!!pdfDraftAnchors.length"
         @update:draft="draft = $event"
         :attachments="attachments"
         :sending="sending"
@@ -120,8 +123,9 @@
         :send-disabled="panelBusy"
         :model-profiles="apiSettings.profiles"
         :model-selection="apiSettings.selections.sidebar"
-        :switching-model="switchingModel"
+        :saving-selection="switchingModel || savingApiSettings"
         @select-model="selectModel"
+        @change-reasoning="changeReasoning"
         :error-message="errorMessage"
         :clear-error-on-input="clearErrorOnInput"
         :handle-paste="handlePaste"
@@ -138,10 +142,8 @@
               @mousedown.prevent @click.stop="cancelBranch">取消</button>
           </div>
           <PdfSelectionList :anchors="pdfDraftAnchors" compact removable @remove="removePdfSelection" />
-          <div v-if="scopeType === 'book' && readerRef" class="pdf-chat-options">
-            <span v-if="currentPage > 0" title="提问时附带当前阅读页码，不自动发送页面正文">第 {{ currentPage }} 页</span>
+          <div v-if="!currentContext && scopeType === 'book' && readerRef" class="pdf-chat-options">
             <PdfReadingMode />
-            <label v-if="pdfToolsEnabled" class="pdf-vision-option"><input v-model="pdfVisionEnabled" type="checkbox"> 允许 AI 自行截图</label>
           </div>
         </template>
       </InputArea>
@@ -168,7 +170,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Events } from '@wailsio/runtime';
 import { ChatService } from '../../../bindings/hreader/services/chat';
-import { useChatInput, useChatStream, useSession, useTools, useScrollBottom, useMessageActions } from './composables';
+import { useChatInput, useChatStream, useSession, useScrollBottom, useMessageActions } from './composables';
 import { SessionList, MessageDisplay, InputArea } from './components';
 import ChatInlineAsk from './components/ChatInlineAsk.vue';
 import ConversationTree from './components/ConversationTree.vue';
@@ -176,7 +178,7 @@ import ChatContextStatus from './components/ChatContextStatus.vue';
 import PdfSelectionList from './components/PdfSelectionList.vue';
 import { usePdfSelections } from './composables/usePdfSelections.js';
 import PdfReadingMode from '../../components/PdfReadingMode.vue';
-import { pdfToolsEnabled, proactivePdfReading } from '../../composables/usePdfReadingMode.js';
+import { pdfToolsEnabled, pdfVisionEnabled } from '../../composables/usePdfReadingMode.js';
 import { useContextPreview } from './composables/useContextPreview.js';
 import { savedPrompt } from '../../prompts.js';
 import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTitleEditing.js';
@@ -190,6 +192,7 @@ const props = defineProps({
   savingApiSettings: Boolean,
   currentPage: { type: Number, default: 0 },
   saveSidebarModel: { type: Function, required: true },
+  saveReasoningLevel: { type: Function, required: true },
   /** 作用域类型：'library' | 'book' */
   scopeType: {
     type: String,
@@ -263,9 +266,6 @@ const scopeKey = computed(() =>
 // ========================================
 // 工具函数
 // ========================================
-
-/** Markdown 渲染工具 */
-const { renderMarkdown } = useTools();
 
 /** 智能滚动管理 */
 const {
@@ -398,15 +398,16 @@ function editHeadingTitle() {
 
 /** 流式响应管理：处理后端推送的实时消息更新 */
 const { anchors: pdfDraftAnchors, add: addPdfSelection, remove: removePdfSelection, clear: clearPdfSelections } = usePdfSelections();
-const pdfVisionEnabled = ref(false);
 watch([scopeKey, activeSessionId], clearPdfSelections, { flush: 'sync' });
 
 const { 
   inlineAnswer,
+  interrupted,
   inlineError,
   streamSessionId,
   streamAssistantIndex,
   streamInputEstimate,
+  lastTiming,
   retryableAnswer,
   resetStreamingState,
   sendMessage: sendStreamMessage,
@@ -415,7 +416,7 @@ const {
   onStreamChunk,
   onStreamDone,
   onStreamError,
-} = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, proactivePdfReading);
+} = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled);
 
 
 const changingContextBudget = ref(false);
@@ -521,6 +522,14 @@ async function continueAnswer() {
   }
 }
 
+async function changeReasoning(level) {
+  if (panelBusy.value) return;
+  errorMessage.value = '';
+  if (!await props.saveReasoningLevel('sidebar', level)) {
+    errorMessage.value = '保存思考强度失败，请重试。';
+  }
+}
+
 async function selectModel(selection) {
   if (sending.value || switchingModel.value || props.savingApiSettings ||
       changingContextBudget.value || returningToSessions.value) return;
@@ -544,14 +553,30 @@ async function selectModel(selection) {
   }
 }
 
+watch(() => props.apiSettings.selections.sidebar, async (selection, previous) => {
+  if (selection.profileId === previous?.profileId && selection.model === previous?.model &&
+      selection.inputLimit === previous?.inputLimit && selection.outputLimit === previous?.outputLimit) return;
+  const id = activeSessionId.value;
+  const scope = scopeKey.value;
+  if (!id || switchingModel.value) return;
+  try {
+    const { context } = await ChatService.LoadSessionPath(props.scopeType, scopeBookPath.value, id, activeId.value);
+    if (selection === props.apiSettings.selections.sidebar && scope === scopeKey.value && id === activeSessionId.value) {
+      sessionContext.value = { sessionId: id, ...context };
+    }
+  } catch {
+    if (scope === scopeKey.value && id === activeSessionId.value) errorMessage.value = '读取模型的上下文设置失败。';
+  }
+});
+
 const currentContext = computed(() => (
   sessionContext.value?.sessionId === activeSessionId.value ? sessionContext.value : null
 ));
-const lastModelUsage = computed(() => {
+const lastAnswer = computed(() => {
   const pending = streamSessionId.value === activeSessionId.value ? streamAssistantIndex.value : -1;
   return messages.value.findLast((message, index) => (
     index !== pending && message.role === 'assistant'
-  ))?.modelUsage || [];
+  ));
 });
 
 const previewAttachments = computed(() => [...attachments.value]);
@@ -563,7 +588,7 @@ const contextPreview = useContextPreview(() => ({
   imageCount: previewAttachments.value.length, attachments: previewAttachments.value, anchors: pdfDraftAnchors.value,
   reader: props.readerRef, documentId: props.readerRef?.getPdfDocumentId?.(),
   tools: props.scopeType === 'book' && !!props.readerRef && pdfToolsEnabled.value,
-  vision: pdfVisionEnabled.value, proactive: proactivePdfReading.value, sending: sending.value,
+  vision: pdfVisionEnabled.value, sending: sending.value,
   context: currentContext.value, messageCount: messages.value.length,
   modelSelection: props.apiSettings.selections.sidebar,
   systemPrompt: savedPrompt('sidebar'),
@@ -578,13 +603,13 @@ const contextEstimate = computed(() => {
 const mayCompactContext = computed(() => !sending.value && !!(draft.value.trim() || attachments.value.length) && !!contextPreview.value?.willCompact);
 const inputTooLarge = computed(() => !sending.value && !!contextPreview.value?.inputTooLarge);
 
-async function updateContextBudget(budget) {
+async function updateContextBudget({ input, output }) {
   const sessionId = activeSessionId.value;
   const scope = scopeKey.value;
   if (!sessionId || sending.value || changingContextBudget.value || switchingModel.value) return;
   changingContextBudget.value = true;
   try {
-    const context = await ChatService.SetSessionContextBudget(props.scopeType, scopeBookPath.value, sessionId, budget);
+    const context = await ChatService.SetSessionLimits(props.scopeType, scopeBookPath.value, sessionId, input, output);
     if (scope === scopeKey.value && sessionId === activeSessionId.value) {
       sessionContext.value = { sessionId, ...context };
     }
@@ -833,8 +858,6 @@ defineExpose({
   font-size: 12px;
 }
 
-.pdf-vision-option { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
-.pdf-chat-options input { margin: 0; accent-color: var(--accent-color); }
 
 .chat-panel {
   height: 100%;
@@ -946,6 +969,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   padding: 16px 18px 18px;
-  gap: 10px;
+  --chat-gap: 10px;
+  gap: var(--chat-gap);
 }
 </style>

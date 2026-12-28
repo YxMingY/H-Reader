@@ -35,7 +35,7 @@ for (const mode of ['insert', 'ask', 'explain']) {
           async () => {}, async () => {}, { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
             getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
             readInitialPdfPage() { reads++; throw new Error('must not read'); },
-          } }, draft, attachments, draftAnchor, ref(tools), ref(false), ref(true));
+          } }, draft, attachments, draftAnchor, ref(tools), ref(true));
         return () => null;
       } });
       app.mount({});
@@ -50,7 +50,7 @@ for (const mode of ['insert', 'ask', 'explain']) {
         assert.deepEqual(sent[0].anchors, [anchor]);
         assert.equal(sent[0].maxCalls, 100);
         assert.equal(sent[0].tools, tools);
-        assert.equal(sent[0].proactive, tools);
+        assert.equal(sent[0].vision, tools);
         assert.equal(reads, 0);
         assert.equal(messages.value[0].pdfAnchors[0].quote, anchor.quote);
         assert.doesNotMatch(sent[0].message, /unique selected words/);
@@ -90,7 +90,7 @@ function mountSender(anchors, sendRequest = async () => {}, initialAttachments =
     chat = useChatStream(ref('session'), sending, messages, error, options.reload || (async () => {}), async () => {},
       options.scroll || (async () => {}), async () => {}, options.props || { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
         getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
-      } }, draft, attachments, selections, ref(options.tools ?? true), ref(false), ref(false));
+      } }, draft, attachments, selections, ref(options.tools ?? true), ref(false));
     return () => null;
   } });
   app.mount({});
@@ -203,7 +203,7 @@ for (const outcome of ['success', 'failure', 'switched-book']) {
     const app = renderer.createApp({ setup() {
       chat = useChatStream(ref('session'), ref(false), ref([]), ref(''), async () => {},
         async () => {}, async () => {}, async () => {}, props, ref('edited question'),
-        ref([]), ref([]), ref(false), ref(false), ref(false));
+        ref([]), ref([]), ref(false), ref(false));
       return () => null;
     } });
     app.mount({});
@@ -390,4 +390,59 @@ test('tools-off pin callbacks locate the saved user on the exact returned path',
     assert.deepEqual(loads, [['book', '/test.pdf', 'session', 'answer']]);
     assert.deepEqual(saved, [{ sessionId: 'session', nodeId: 'answer', messageIndex: 2, content: 'saved' }]);
   } finally { view.app.unmount(); }
+});
+
+test('stopped drawing remains readable outside persisted conversation', async () => {
+  const view = mountSender(multipleAnchors);
+  try {
+    const draft = view.draft.value;
+    await view.chat.sendMessage();
+    const text = '图示\n```svg\n<svg>';
+    await view.chat.onStreamChunk({ data: { sequence: 0, text } });
+    await view.chat.stopMessage();
+    assert.equal(view.chat.interrupted.value.content, text);
+    assert.equal(view.messages.value.length, 0);
+    assert.equal(view.draft.value, draft);
+  } finally { view.app.unmount(); }
+});
+
+test('completion associates transient timing with the saved sidebar answer only', async () => {
+  const view = mountSender(multipleAnchors);
+  try {
+    await view.chat.sendMessage();
+    const timing = { textSpanMs: 730, firstTextMs: 1234, totalMs: 2200 };
+    await view.events.get('chat_done:request-1')({ data: { nodeId: 'answer', content: 'ok', timing } });
+    assert.deepEqual(view.chat.lastTiming.value, { nodeId: 'answer', ...timing });
+    assert.ok(view.messages.value.every(message => !message.timing));
+  } finally { view.app.unmount(); }
+});
+
+test('first text is applied before completion after out-of-order tool status', async () => {
+  const view = mountSender(multipleAnchors);
+  try {
+    await view.chat.sendMessage();
+    const chunk = view.events.get('chat_chunk:request-1');
+    await chunk({ data: { sequence: 1, text: '首' } });
+    assert.equal(view.messages.value.at(-1).content, '');
+    await chunk({ data: { sequence: 0, text: '', status: '等待' } });
+    assert.equal(view.messages.value.at(-1).content, '首');
+    assert.equal(view.sending.value, true);
+    assert.equal(view.messages.value.at(-1).status, '');
+  } finally { view.app.unmount(); }
+});
+
+test('visible reasoning stays separate from Markdown across reordered and duplicate events', () => {
+  const accept = createStreamEventBuffer();
+  const answer = { content: '' };
+  const push = (sequence, fields) => applyStreamChunks(answer, accept({ sequence, text: '', ...fields }));
+  push(0, { reasoning: 'first', status: '正在思考' });
+  push(2, { text: '**answer**' });
+  assert.equal(answer.reasoning, 'first');
+  assert.equal(answer.content, '');
+  assert.equal(answer.status, '正在思考');
+  push(1, { reasoning: ' second' });
+  push(1, { reasoning: ' second' });
+  assert.equal(answer.reasoning, 'first second');
+  assert.equal(answer.content, '**answer**');
+  assert.equal(answer.status, '');
 });

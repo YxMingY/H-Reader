@@ -127,7 +127,7 @@ func TestCustomPDFRoleAndPreview(t *testing.T) {
 		return p.InputTokens
 	}
 	before := preview()
-	custom := strings.Repeat("x", 4000)
+	custom := strings.Repeat("长", 4000)
 	value := custom
 	if _, err := (&config.PromptService{}).Save("sidebar", &value); err != nil {
 		t.Fatal(err)
@@ -143,6 +143,16 @@ func TestCustomPDFRoleAndPreview(t *testing.T) {
 		}
 		if !strings.HasPrefix(recorder.system, custom) || strings.Contains(recorder.system, defaultSidebarPrompt) || !strings.Contains(recorder.system, "doc.pdf") || !strings.Contains(recorder.system, "[S1]") || strings.Contains(recorder.system, "已允许使用截图") != vision {
 			t.Fatal("role or protocol mismatch")
+		}
+	}
+}
+
+func TestDefaultVisualExplanation(t *testing.T) {
+	for _, prompt := range []string{defaultSidebarPrompt, defaultInlinePrompt} {
+		for _, term := range []string{"主动选择", "LaTeX", "xmlns", "viewBox", "mermaid", "引用文档时标明来源"} {
+			if !strings.Contains(prompt, term) {
+				t.Errorf("missing %s", term)
+			}
 		}
 	}
 }

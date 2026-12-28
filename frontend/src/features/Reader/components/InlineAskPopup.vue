@@ -6,21 +6,24 @@ import { confirmDelete, confirmEdit } from '../../../composables/useToast.js';
 import { inlineSelectionRegions } from '../composables/pdfSelectionUnderlines.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PdfReadingMode from '../../../components/PdfReadingMode.vue';
-import { pdfToolsEnabled } from '../../../composables/usePdfReadingMode.js';
+import ReasoningSelect from '../../../components/ReasoningSelect.vue';
 import { defaultInlineQuestion } from '../composables/useInlineAsk';
 import PdfSourceList from '../../ChatPanel/components/PdfSourceList.vue';
 import { useScrollBottom } from '../../ChatPanel/composables/useScrollBottom.js';
 import { useStreamStatus } from '../../ChatPanel/composables/useStreamStatus.js';
-import { useTools } from '../../ChatPanel/composables/useTools';
+import ReasoningBlock from '../../ChatPanel/components/ReasoningBlock.vue';
+import MarkdownAnswer from '../../ChatPanel/components/MarkdownAnswer.vue';
 import { copyCodeBlock, copyText } from '../../ChatPanel/composables/chatCopy';
 
 const props = defineProps({
   conversation: { type: Object, required: true },
+  modelSelection: { type: Object, required: true },
+  savingApiSettings: Boolean,
+  saveReasoningLevel: { type: Function, required: true },
   documentId: String,
   pageCanvas: { type: Object, default: null },
 });
 const emit = defineEmits(['locate', 'rollback', 'close', 'send', 'continue-answer', 'stop', 'update:question', 'retry', 'save-note', 'toggle-underline']);
-const { renderMarkdown } = useTools();
 const underlineLabel = computed(() => props.conversation.anchor.underlineHidden ? '显示下划线' : '隐藏下划线');
 
 const lastQuestion = computed(() => {
@@ -112,12 +115,8 @@ watch(position, placeImagePreview, { flush: 'post' });
 
 const messages = computed(() => {
   const { messages, pending } = props.conversation;
-  return (pending ? [...messages, pending.question, pending.answer] : messages).map(message => ({
-    ...message,
-    html: message.role === 'assistant'
-      ? renderMarkdown(message.content, message.streaming, { copyCode: true })
-      : '',
-  }));
+  if (pending) return [...messages, pending.question, pending.answer];
+  return props.conversation.interrupted ? [...messages, props.conversation.interrupted] : messages;
 });
 
 const displayedStatus = useStreamStatus(() => ({
@@ -158,6 +157,14 @@ watch([
   await scrollToBottom(viewport.value);
 }, { immediate: true });
 
+const reasoningError = ref('');
+async function changeReasoning(level) {
+  reasoningError.value = '';
+  if (!await props.saveReasoningLevel('inline', level)) {
+    reasoningError.value = '保存思考强度失败，请重试。';
+  }
+}
+
 function handleKeydown(event) {
   if (event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Escape') {
@@ -165,7 +172,7 @@ function handleKeydown(event) {
     emit('close');
   } else if (event.key === 'Enter' && !event.shiftKey && event.target === input.value) {
     event.preventDefault();
-    emit('send');
+    if (!props.savingApiSettings) emit('send');
   }
 }
 </script>
@@ -227,11 +234,13 @@ function handleKeydown(event) {
             :class="message.role === 'assistant' ? 'inline-answer' : 'inline-question'"
           >
             <template v-if="message.role === 'assistant'">
-              <div v-if="displayedStatus?.index === index" class="inline-answer-status" role="status">
+              <ReasoningBlock v-if="message.reasoning" :text="message.reasoning" :elapsed="message.reasoningMs"
+              :active="message.status === '模型正在推理'" />
+              <div v-if="displayedStatus?.index === index && !(message.reasoning && displayedStatus.text.startsWith('模型正在推理'))" class="inline-answer-status" role="status">
                 {{ displayedStatus.text }}
               </div>
-              <div v-if="message.content" class="inline-markdown"
-                :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" v-html="message.html"></div>
+              <MarkdownAnswer v-if="message.content" class="inline-markdown"
+                :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" :content="message.content" :streaming="message.streaming" />
               <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
                 :document-id="documentId" @locate="emit('locate', $event)" />
               <div v-if="message.answerStatus" class="inline-answer-status inline-answer-completion">
@@ -239,7 +248,7 @@ function handleKeydown(event) {
                 <button
                   v-if="index === conversation.messages.length - 1 && !conversation.pending"
                   type="button"
-                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste || savingApiSettings"
                   @click="emit('continue-answer')"
                 >继续回答</button>
               </div>
@@ -321,9 +330,11 @@ function handleKeydown(event) {
         <div v-if="conversation.pasteFeedback" role="status">{{ conversation.pasteFeedback }}</div>
         <div class="inline-pdf-options">
           <PdfReadingMode :disabled="conversation.sending" />
-          <label v-if="pdfToolsEnabled" class="inline-pdf-vision"><input v-model="conversation.pdfVision" type="checkbox" :disabled="conversation.sending"> 允许 AI 自行截图</label>
+          <ReasoningSelect v-if="modelSelection.model" :selection="modelSelection"
+            :disabled="conversation.sending || savingApiSettings" @change="changeReasoning" />
         </div>
-        <form @submit.prevent="conversation.sending ? emit('stop') : emit('send')">
+        <div v-if="reasoningError" class="inline-error" role="alert">{{ reasoningError }}</div>
+        <form @submit.prevent="conversation.sending ? emit('stop') : !savingApiSettings && emit('send')">
           <textarea
             ref="input"
             :value="conversation.question"
@@ -334,7 +345,7 @@ function handleKeydown(event) {
             @input="emit('update:question', $event.target.value)"
             @paste="conversation.pasteImage"
           />
-          <button class="inline-send" type="submit" :disabled="conversation.sending ? conversation.stopping : conversation.processingPaste || conversation.loading">
+          <button class="inline-send" type="submit" :disabled="conversation.sending ? conversation.stopping : conversation.processingPaste || conversation.loading || savingApiSettings">
             {{ conversation.sending ? '停止' : '发送' }}
           </button>
         </form>
@@ -389,18 +400,8 @@ header,
 
 .inline-pdf-options {
   align-items: center;
-}
-
-.inline-pdf-vision {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.inline-pdf-options input {
-  margin: 0;
-  accent-color: var(--accent-color);
+  container-type: inline-size;
+  justify-content: space-between;
 }
 
 .inline-answer-status {

@@ -76,7 +76,6 @@ type PDFQuestion struct {
 	Initial      []PDFSource           `json:"initial"`
 	Tools        bool                  `json:"tools"`
 	Vision       bool                  `json:"vision"`
-	Proactive    bool                  `json:"proactive,omitempty"`
 }
 
 type PDFOutlineEntry struct {
@@ -246,6 +245,12 @@ func pdfToolStatus(progress llmkit.ToolStreamProgress) string {
 
 func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 	switch progress.Phase {
+	case llmkit.ToolStreamCalling:
+		return "正在准备调用工具"
+	case llmkit.ToolStreamWaiting:
+		return "工具已完成，等待模型响应"
+	case llmkit.ToolStreamThinking:
+		return "模型正在推理"
 	case llmkit.ToolStreamFinalizing:
 		return "正在整理回答"
 	case llmkit.ToolStreamRetrying:
@@ -287,8 +292,6 @@ func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 
 const pdfSourceCharacterLimit = 6000
 
-const proactivePDFInstruction = "回答依赖当前 PDF 且摘录不足时，先查阅相关上下文，再作答。"
-
 func preparePDFQuestion(request PDFQuestion) (string, []PDFSource, *pdfLocations) {
 	locations := newPDFLocations(request.DocumentID)
 	initial := request.Initial
@@ -318,9 +321,6 @@ func preparePDFQuestion(request PDFQuestion) (string, []PDFSource, *pdfLocations
 	}
 	excerpts, sources := locations.addSources(initial, 0, pdfSourceCharacterLimit)
 	evidence := pdfEvidenceInstruction + "\n" + excerpts + "\nSource rects marked coordinateSpace=percent use displayed-page percentages [left,top,right,bottom], with [0,0] at the top-left and [100,100] at the bottom-right. PDF text is ordered using inferred columns. Each source reports page, part and layout. left-right means side-by-side columns; top-bottom means upper/lower halves. A truncated source is incomplete. When available, resume with offset=nextOffset: read_pdf_pages for one full page or read_pdf_half for the same page/part."
-	if request.Tools && request.Proactive {
-		evidence += "\n" + proactivePDFInstruction
-	}
 	return evidence, sources, locations
 }
 

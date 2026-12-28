@@ -39,8 +39,9 @@ type APISelections struct {
 }
 
 type APISettingsView struct {
-	Profiles   []APIProfileView `json:"profiles"`
-	Selections APISelections    `json:"selections"`
+	Preferences map[string]config.APISelection `json:"preferences,omitempty"`
+	Profiles    []APIProfileView               `json:"profiles"`
+	Selections  APISelections                  `json:"selections"`
 }
 
 func (c *ChatService) GetAPISettings() APISettingsView {
@@ -140,8 +141,7 @@ func (c *ChatService) SaveAPIProfile(input APIProfileInput) (APISettingsView, er
 					continue
 				}
 				if !slices.Contains(profile.Models, selection.Model) {
-					selection.Model = ""
-					selection.ReasoningLevel = ""
+					*selection = config.APISelection{ProfileID: profile.ID}
 				}
 			}
 		}
@@ -177,7 +177,7 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 				return errors.New("无效的思考强度")
 			}
 			if selection.Model == "" {
-				selection.ReasoningLevel = ""
+				*selection = config.APISelection{ProfileID: selection.ProfileID}
 			}
 			if selection.ProfileID == "" && selection.Model == "" {
 				continue
@@ -194,11 +194,38 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 			}
 			cfg := profileClientConfig(profile, selection.Model)
 			cfg.ReasoningLevel = selection.ReasoningLevel
+			route := apiRoute{config: cfg}
+			if selection.OutputLimit < 0 || selection.OutputLimit > maximumOutput(route) {
+				return fmt.Errorf("输出上限应在 1 到 %d token 之间", maximumOutput(route))
+			}
+			fallback := sidebarOutputReserve
+			if selection == &selections.Inline {
+				fallback = inlineMaxOutputTokens
+			}
+			output := selection.OutputLimit
+			if output == 0 {
+				output = min(fallback, maximumOutput(route))
+			}
+			if selection.InputLimit != 0 && (selection.InputLimit < minimumSidebarInput || selection.InputLimit > maximumSidebarBudget(route)-output) {
+				return fmt.Errorf("输入上限应在 %d 到 %d token 之间", minimumSidebarInput, maximumSidebarBudget(route)-output)
+			}
 			if _, err := c.newClient(cfg); err != nil {
 				return fmt.Errorf("无法使用 API 配置「%s」：%w", profile.Name, err)
 			}
 		}
+		if settings.Preferences == nil {
+			settings.Preferences = make(map[string]config.APISelection)
+		}
+		remember := func(id string, s config.APISelection) {
+			if s.Model != "" {
+				settings.Preferences[id+"/"+s.ProfileID+"/"+s.Model] = s
+			}
+		}
+		remember("sidebar", settings.Sidebar)
+		remember("inline", settings.Inline)
 		settings.Sidebar, settings.Inline = selections.Sidebar, selections.Inline
+		remember("sidebar", settings.Sidebar)
+		remember("inline", settings.Inline)
 		return nil
 	})
 	if err != nil {
@@ -209,7 +236,8 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 
 func apiSettingsView(settings config.APISettings) APISettingsView {
 	view := APISettingsView{
-		Profiles: make([]APIProfileView, 0, len(settings.Profiles)),
+		Preferences: settings.Preferences,
+		Profiles:    make([]APIProfileView, 0, len(settings.Profiles)),
 		Selections: APISelections{
 			Sidebar: effectiveAPISelection(settings, settings.Sidebar),
 			Inline:  effectiveAPISelection(settings, settings.Inline),
@@ -248,7 +276,11 @@ func (c *ChatService) refreshAPISettingsLocked() APISettingsView {
 
 func (c *ChatService) applyAPISettingsLocked(settings config.APISettings) {
 	c.sidebar = c.resolveAPIRoute(settings, settings.Sidebar, c.sidebar)
-	c.inline = c.resolveAPIRoute(settings, settings.Inline, c.inline)
+	// Writers are serialized by mu. Construct the client before publishing it.
+	next := c.resolveAPIRoute(settings, settings.Inline, c.inline)
+	c.inlineRouteMu.Lock()
+	c.inline = next
+	c.inlineRouteMu.Unlock()
 }
 
 func (c *ChatService) resolveAPIRoute(settings config.APISettings, selection config.APISelection, current apiRoute) apiRoute {
@@ -258,6 +290,7 @@ func (c *ChatService) resolveAPIRoute(settings config.APISettings, selection con
 	}
 	cfg := profileClientConfig(profile, selection.Model)
 	cfg.ReasoningLevel = effectiveAPISelection(settings, selection).ReasoningLevel
+	current.input, current.output = selection.InputLimit, selection.OutputLimit
 	if current.id == profile.ID && current.config == cfg {
 		return current
 	}
@@ -265,7 +298,7 @@ func (c *ChatService) resolveAPIRoute(settings config.APISettings, selection con
 	if err != nil {
 		return apiRoute{}
 	}
-	return apiRoute{id: profile.ID, config: cfg, client: client}
+	return apiRoute{id: profile.ID, config: cfg, client: client, input: selection.InputLimit, output: selection.OutputLimit}
 }
 
 func profileClientConfig(profile config.APIProfile, model string) llmkit.Config {

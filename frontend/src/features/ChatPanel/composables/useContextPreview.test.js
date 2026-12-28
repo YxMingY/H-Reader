@@ -12,7 +12,7 @@ test('preview sends only the selection metadata and rejects stale responses', as
   let reads = 0;
   const anchor = { documentId: 'document', quote: 'selected words', regions: [{ page: 3, part: 'right', rects: [[330, 700, 450, 712]] }] };
   const input = shallowRef({ sessionId: 'first', scopeType: 'book', bookPath: '/test.pdf', text: 'old draft',
-    imageCount: 1, documentId: 'document', tools: true, vision: false, proactive: true, anchors: [anchor],
+    imageCount: 1, documentId: 'document', tools: true, vision: false, anchors: [anchor],
     reader: { totalPages: 10, readInitialPdfPage: async () => { reads++; throw new Error('must not pre-read'); } } });
   const scope = effectScope();
   const preview = scope.run(() => useContextPreview(() => input.value, (...args) => {
@@ -25,7 +25,6 @@ test('preview sends only the selection metadata and rejects stale responses', as
   assert.deepEqual(requests[0][5].anchors, [anchor]);
   assert.equal(reads, 0);
   assert.equal(requests[0][5].pageCount, 10);
-  assert.equal(requests[0][5].proactive, true);
   input.value = { ...input.value, sessionId: 'second', text: 'new draft' };
   await nextTick();
   resolvers[0]({ inputTokens: 50000, willCompact: true });
@@ -106,7 +105,7 @@ test('complete estimates are invalidated when PDF context or session changes', a
   const scope = effectScope();
   const preview = scope.run(() => useContextPreview(() => input.value,
     async () => ({ inputTokens: 1500, willCompact: true })));
-  for (const update of [{ tools: false }, { tools: true }, { vision: true }, { proactive: true },
+  for (const update of [{ tools: false }, { tools: true }, { vision: true },
     { documentId: 'other' }, { sessionId: 'two' }, { imageCount: 1 }, { anchors: [{}] }]) {
     t.mock.timers.tick(200);
     await flush();

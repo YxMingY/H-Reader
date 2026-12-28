@@ -1,4 +1,5 @@
 <script setup>
+import TokenLimit from '../../../components/TokenLimit.vue';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -7,6 +8,7 @@ const props = defineProps({
   estimated: { type: Number, default: null },
   mayCompact: Boolean,
   inputTooLarge: Boolean,
+  timing: Object,
   usage: { type: Array, default: () => [] },
   busy: Boolean,
 });
@@ -14,24 +16,27 @@ const emit = defineEmits(['change-budget']);
 
 const bar = ref(null);
 const budgetButton = ref(null);
-const cacheButton = ref(null);
+let leaveTimer;
 const open = ref('');
-const customLimit = ref(null);
+const input = ref(0);
+const output = ref(0);
 const format = new Intl.NumberFormat('zh-CN');
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 
-const reserve = computed(() => props.settings.budget - props.settings.inputLimit);
-const inputOptions = computed(() => props.settings.budgets.map(budget => budget - reserve.value));
-const budgetHint = computed(() => [
-  `输入上限 ${format.format(props.settings.inputLimit)} token，另为回答预留 ${format.format(reserve.value)} token`,
-  props.mayCompact ? '本次发送将压缩旧对话' : '',
-].filter(Boolean).join('。'));
-const validCustomLimit = computed(() => Number.isInteger(customLimit.value) &&
-  customLimit.value >= props.settings.minInputLimit && customLimit.value <= props.settings.maxInputLimit);
+const capacity = computed(() => props.settings.modelCapacity || 0);
+const occupation = computed(() => capacity.value && props.estimated != null
+  ? percent.format(props.estimated / capacity.value)
+  : '');
+const contextLabel = computed(() => {
+  if (props.estimated == null) return '上下文 · 暂无估算';
+  const used = format.format(props.estimated);
+  if (!capacity.value) return '上下文约 ' + used + ' token';
+  return '上下文 ' + used + ' / ' + format.format(capacity.value) + '（' + occupation.value + '）';
+});
 
-function budgetLabel(input) {
-  return input % 1024 === 0 ? `${input / 1024}K` : format.format(input);
+function duration(ms) {
+  return ms < 1000 ? ms + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒';
 }
 
 function cacheStats(requests) {
@@ -46,33 +51,64 @@ function cacheStats(requests) {
   };
 }
 
-const groups = [
-  ['基础开销', { system: '系统提示词', document: '文档信息与阅读规则', tools: '工具定义', framing: '消息格式' }],
-  ['会话内容', { history: '历史对话', summary: '历史摘要', evidence: '摘录与工具记录', images: '图片（估算）', draft: '当前输入' }],
-];
-const details = computed(() => groups.map(([label, fields]) => {
-  const rows = Object.entries(fields).map(([key, name]) => [name, props.preview?.breakdown?.[key] ?? 0]);
-  return { label, rows, total: rows.reduce((sum, [, value]) => sum + value, 0) };
-}));
+const fields = {
+  system: '系统提示词', document: '文档信息与阅读规则', history: '历史对话',
+  summary: '历史摘要', tools: '工具定义', evidence: '摘录与工具记录',
+  images: '图片（估算）', framing: '消息格式', draft: '当前输入',
+};
+const details = computed(() => Object.entries(fields)
+  .map(([key, label]) => ({ label, tokens: props.preview?.breakdown?.[key] }))
+  .filter(row => row.tokens > 0));
 const lastActual = computed(() => props.usage.at(-1)?.inputTokens);
-const remaining = computed(() => Math.max(0, props.settings.inputLimit - props.estimated -
-  (props.preview?.safetyTokens || 0) - (props.preview?.toolReserve || 0)));
 const lastCache = computed(() => cacheStats(props.usage));
 
-function togglePanel(panel) {
-  if (open.value === panel) {
-    open.value = '';
-    return;
-  }
-  if (panel === 'budget') customLimit.value = props.settings.inputLimit;
-  open.value = panel;
+function fitPopover() {
+  const row = bar.value;
+  if (!row?.parentElement) return;
+  const space = row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top;
+  row.style.setProperty('--available-height', Math.max(0, space - 12) + 'px');
 }
 
-function chooseLimit(input) {
+watch(open, (mode, previous, cleanup) => {
+  if (!mode) return;
+  fitPopover();
+  const observer = new ResizeObserver(fitPopover);
+  observer.observe(bar.value.parentElement);
+  if (bar.value.previousElementSibling) observer.observe(bar.value.previousElementSibling);
+  cleanup(() => observer.disconnect());
+});
+
+function showPanel(mode) {
+  clearTimeout(leaveTimer);
+  if (props.busy || open.value === 'pinned') return;
+  if (!open.value) {
+    input.value = props.settings.inputOverride || 0;
+    output.value = props.settings.outputOverride || 0;
+  }
+  open.value = mode;
+}
+
+function enter(event) {
+  if (event.pointerType === 'mouse') showPanel('hover');
+}
+
+function leave() {
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => {
+    if (open.value === 'hover') open.value = '';
+  }, 200);
+}
+
+function togglePanel() {
+  if (open.value === 'pinned') open.value = '';
+  else showPanel('pinned');
+}
+
+function applyLimits() {
   if (props.busy) return;
   open.value = '';
   budgetButton.value?.focus();
-  if (input !== props.settings.inputLimit) emit('change-budget', input + reserve.value);
+  emit('change-budget', { input: input.value, output: output.value });
 }
 
 function closeOnOutside(event) {
@@ -81,96 +117,78 @@ function closeOnOutside(event) {
 
 function closeOnEscape(event) {
   if (!open.value || event.key !== 'Escape') return;
-  const trigger = open.value === 'budget' ? budgetButton.value : cacheButton.value;
   open.value = '';
-  trigger?.focus();
+  budgetButton.value?.focus();
 }
 
 watch(() => props.settings.sessionId, () => { open.value = ''; });
 onMounted(() => document.addEventListener('pointerdown', closeOnOutside, true));
-onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside, true));
+onBeforeUnmount(() => {
+  clearTimeout(leaveTimer);
+  document.removeEventListener('pointerdown', closeOnOutside, true);
+});
 </script>
 
 <template>
   <div ref="bar" class="chat-context-status" @keydown="closeOnEscape">
-    <div class="chat-context-size" :title="budgetHint">
-      <span>预计输入</span>
-      <span class="estimate-accessible">{{ estimated == null ? '暂无估算' : format.format(estimated) }}</span>
-      <span class="estimated-full" aria-hidden="true">{{ estimated == null ? '—' : format.format(estimated) }}</span>
-      <span class="estimated-short" aria-hidden="true">{{ estimated == null ? '—' : compact.format(estimated) }}</span>
-      <span aria-hidden="true">/</span>
-      <button
-        ref="budgetButton"
-        type="button"
-        class="context-trigger"
-        :class="{ 'context-warning': mayCompact }"
-        :disabled="busy"
-        :aria-expanded="open === 'budget'"
-        :aria-label="budgetHint"
-        @click="togglePanel('budget')"
-      >
-        {{ budgetLabel(settings.inputLimit) }} <span aria-hidden="true">▾</span>
-      </button>
-    </div>
+    <button
+      ref="budgetButton"
+      type="button"
+      class="context-trigger context-size"
+      :class="{ 'context-warning': mayCompact }"
+      :disabled="busy"
+      :aria-expanded="!!open"
+      :aria-label="contextLabel"
+      @pointerenter="enter"
+      @pointerleave="leave"
+      @click="togglePanel"
+    >
+      <span class="ring" aria-hidden="true" :style="{ '--used': capacity ? Math.min(100, estimated / capacity * 100) + '%' : '0%' }"></span>
+      <span v-if="estimated != null">
+        {{ compact.format(estimated) }}<template v-if="capacity"> / {{ compact.format(capacity) }}</template>
+      </span>
+      <span v-else>—</span>
+
+    </button>
     <span v-if="mayCompact || inputTooLarge" class="compaction-notice" role="status">
       {{ inputTooLarge ? '输入过长' : '本次将压缩' }}
     </span>
-    <button
-      ref="cacheButton"
-      type="button"
-      class="context-trigger"
-      :aria-expanded="open === 'cache'"
-      :title="lastCache.detail"
-      @click="togglePanel('cache')"
-    >缓存 {{ lastCache.ratio }}</button>
+    <div class="permission"><slot /></div>
 
-    <div v-if="open === 'budget'" class="context-popover context-popover-left">
-      <section v-if="preview?.breakdown && estimated != null" class="usage-details">
-        <strong>预计输入 {{ format.format(estimated) }}<span>{{ percent.format(estimated / settings.inputLimit) }}</span></strong>
-        <progress :max="settings.inputLimit" :value="estimated" aria-label="预计输入占比" />
-        <template v-for="group in details" :key="group.label">
-          <strong>{{ group.label }}<span>{{ format.format(group.total) }}</span></strong>
-          <div v-for="[name, value] in group.rows" :key="name">{{ name }}<span>{{ format.format(value) }}</span></div>
+    <div v-if="open" class="context-popover"
+      @pointerenter="enter" @pointerleave="leave" @focusin="showPanel('pinned')">
+      <section class="usage-details">
+        <strong>
+          预计上下文占用
+          <span>{{ estimated == null ? '—' : format.format(estimated) + ' token' }}</span>
+        </strong>
+        <template v-if="occupation">
+          <progress :max="capacity" :value="estimated" aria-label="预计上下文占比" />
+          <div class="capacity">总容量 {{ format.format(capacity) }} token<span>{{ occupation }}</span></div>
         </template>
-        <strong>剩余可用<span>{{ format.format(remaining) }}</span></strong>
-        <small>已扣除安全余量 {{ format.format(preview.safetyTokens) }} 和工具预留 {{ format.format(preview.toolReserve) }}，另为回答预留 {{ format.format(reserve) }}。</small>
-        <div v-if="lastActual != null">上次请求实际输入<span>{{ format.format(lastActual) }}</span></div>
+        <template v-if="estimated != null">
+          <div v-for="row in details" :key="row.label">{{ row.label }}<span>{{ format.format(row.tokens) }}</span></div>
+        </template>
+        <div v-if="lastActual != null" class="actual">上次请求实际输入<span>{{ format.format(lastActual) }} token</span></div>
       </section>
-      <div class="context-note">输入上限</div>
-      <div class="context-presets" aria-label="常用输入上限">
-        <button
-          v-for="input in inputOptions"
-          :key="input"
-          type="button"
-          class="context-preset"
-          :disabled="busy"
-          :aria-pressed="input === settings.inputLimit"
-          @click="chooseLimit(input)"
-        >{{ budgetLabel(input) }}</button>
-      </div>
-      <form class="custom-limit" @submit.prevent="validCustomLimit && chooseLimit(customLimit)">
-        <label>
-          自定义输入上限
-          <input
-            v-model.number="customLimit"
-            type="number"
-            step="1"
-            :min="settings.minInputLimit"
-            :max="settings.maxInputLimit"
-            :disabled="busy"
-            required
-          >
-        </label>
-        <button type="submit" :disabled="busy || !validCustomLimit">应用</button>
+      <section class="usage-details">
+        <strong>上一轮缓存命中率<span>{{ lastCache.ratio }}</span></strong>
+        <p>{{ lastCache.detail }}</p>
+        <ol v-if="usage.length > 1">
+          <li v-for="(request, index) in usage" :key="index">请求 {{ index + 1 }} · {{ cacheStats([request]).detail }}</li>
+        </ol>
+      </section>
+      <section v-if="timing" class="usage-details">
+        <strong>上一轮总用时<span>{{ duration(timing.totalMs) }}</span></strong>
+        <div v-if="timing.firstTextMs != null">首字等待（最后一次请求）<span>{{ duration(timing.firstTextMs) }}</span></div>
+        <div v-if="timing.textSpanMs != null">正文输出<span>{{ duration(timing.textSpanMs) }}</span></div>
+      </section>
+      <form @submit.prevent="applyLimits">
+        <strong>本会话额度</strong>
+        <TokenLimit label="本会话输入上限" hint="跟随模型设置" input :value="input" @change="input = $event" />
+        <TokenLimit label="本会话输出上限" hint="跟随模型设置" :max="settings.maxOutputLimit" :value="output" @change="output = $event" />
+        <button type="submit" :disabled="busy" class="apply">应用</button>
       </form>
-      <div class="context-note">{{ format.format(settings.minInputLimit) }}–{{ format.format(settings.maxInputLimit) }} token</div>
-    </div>
-
-    <div v-else-if="open === 'cache'" class="context-popover context-popover-right">
-      <div>上一轮缓存 {{ lastCache.detail }}</div>
-      <ol v-if="usage.length > 1">
-        <li v-for="(request, index) in usage" :key="index">请求 {{ index + 1 }} · {{ cacheStats([request]).detail }}</li>
-      </ol>
     </div>
   </div>
 </template>
@@ -178,38 +196,48 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
 <style scoped>
 .chat-context-status {
   position: relative;
-  container-type: inline-size;
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 2px;
-  color: #46566a;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-bottom: calc(2px - var(--chat-gap, 10px));
+  padding: 0 4px;
+  color: color-mix(in srgb, var(--reader-ink) 70%, var(--reader-surface));
+  font-weight: 400;
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
 }
 
-.chat-context-size {
-  display: flex;
-  align-items: center;
-  gap: 3px;
+.permission { display: flex; margin-left: auto; }
+.permission:empty { display: none; }
+.permission :deep(.picker) {
+  font: inherit;
+  color: inherit;
+  height: 24px;
+  padding: 0 4px;
 }
-
+.ring { flex: none; width:12px; height:12px; border-radius:50%; background:conic-gradient(var(--reader-accent) var(--used),var(--reader-line) 0); mask:radial-gradient(transparent 44%,black 50%); }
 .context-trigger {
-  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 4px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 7px;
   background: transparent;
-  color: #365477;
+  color: inherit;
   font: inherit;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .context-trigger:hover:not(:disabled), .context-trigger[aria-expanded='true'] {
-  background: #e8edf5;
+  color: var(--reader-ink);
+  background: var(--reader-tint);
 }
 
 .context-trigger:disabled {
@@ -217,31 +245,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
   cursor: default;
 }
 
-.compaction-notice { color: #92651b; font-size: 11px; margin-left: auto; }
+.compaction-notice { color: #92651b; font-size: 11px; }
 
 .context-warning {
   color: #825514;
 }
 
-.estimate-accessible {
-  position: absolute;
-  width: 1px;
-  height: 1px;
+.context-size {
+  min-width: 0;
   overflow: hidden;
-  clip-path: inset(50%);
-}
-
-.estimated-short {
-  display: none;
-}
-
-@container (max-width: 370px) {
-  .estimated-full {
-    display: none;
-  }
-  .estimated-short {
-    display: inline;
-  }
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .context-popover {
@@ -250,65 +264,30 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOnOutside
   bottom: calc(100% + 4px);
   box-sizing: border-box;
   width: min(100%, 290px);
-  max-height: min(55vh, 240px);
+  left: 0;
+  max-height: min(var(--available-height, 55vh), 490px);
   overflow: auto;
   padding: 8px;
-  border: 1px solid #dfe5ea;
+  border: 1px solid var(--reader-line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--reader-surface);
   box-shadow: 0 4px 16px rgb(29 42 65 / 15%);
   white-space: normal;
 }
 
-.context-popover-left { left: 0; max-height: min(55vh, 490px); }
-.usage-details { color: #526170; font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.usage-details p { margin: 2px 0; }
+.usage-details { color: var(--reader-ink); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .usage-details strong, .usage-details div { display: flex; justify-content: space-between; }
-.usage-details strong { margin-top: 4px; color: #24374b; }
+.usage-details strong { margin-top: 4px; color: var(--reader-ink); }
 .usage-details div { padding-left: 8px; }
-.usage-details progress { width: 100%; height: 6px; accent-color: #277865; }
-.usage-details small { display: block; margin: 4px 0; font-size: 11px; }
-.context-popover-right { right: 0; }
+.usage-details progress { width: 100%; height: 6px; accent-color: var(--reader-accent); }
+.usage-details .capacity, .usage-details .actual { padding-left: 0; }
+.usage-details .capacity { margin-bottom: 8px; }
+.usage-details .actual { margin-top: 8px; }
+.usage-details + .usage-details, .context-popover form { border-top: 1px solid var(--reader-line); margin-top: 10px; padding-top: 10px; }
 
-.context-presets, .custom-limit {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  align-items: end;
-}
 
-.context-preset, .custom-limit button {
-  padding: 2px 7px;
-  border: 1px solid #d6dee9;
-  border-radius: 4px;
-  background: #f7f9fc;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.context-preset[aria-pressed='true'] {
-  background: #e4eefc;
-  border-color: #adc3e1;
-}
-
-.custom-limit {
-  margin-top: 8px;
-}
-
-.custom-limit label {
-  display: grid;
-  gap: 2px;
-}
-
-.custom-limit input {
-  box-sizing: border-box;
-  width: 108px;
-  font: inherit;
-}
-
-.context-note {
-  margin-top: 3px;
-}
+.apply { background: var(--reader-accent); color: white; padding: 5px 14px; margin-top: 10px; border: 0; border-radius: 6px; cursor: pointer; }
 
 ol {
   margin: 4px 0 0;

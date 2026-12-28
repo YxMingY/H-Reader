@@ -14,6 +14,19 @@ const script = compileScript(descriptor, { id: 'inline-test', inlineTemplate: tr
   .replace(/import .* from '..\/composables\/chatCopy.js';/, 'const copyText = text => window.copied = text, copyCodeBlock = () => {};');
 const { outputFiles } = await build({
   stdin: { contents: script, resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
+  plugins: [{
+    name: 'markdown-answer',
+    setup(builder) {
+      // Match Vite's ?raw import for the sandboxed Mermaid bundle.
+      builder.onLoad({ filter: /mermaid\.min\.js$/ }, ({ path }) => ({ contents: readFileSync(path), loader: 'text' }));
+      builder.onLoad({ filter: /ReasoningBlock\.vue$/ }, () => ({ contents: "export default 'reasoning-block'" }));
+      builder.onLoad({ filter: /MarkdownAnswer\.vue$/ }, ({ path }) => ({
+        contents: parse(readFileSync(path, 'utf8')).descriptor.script.content
+          .replace("import DiagramBlock from './DiagramBlock.vue';", "const DiagramBlock = 'diagram-block';")
+          .replace("from 'vue'", `from '${pathToFileURL(require.resolve('vue/dist/vue.runtime.esm-bundler.js')).href}'`),
+      }));
+    },
+  }],
   bundle: true, write: false, format: 'esm', external: ['file:*'], loader: { '.css': 'empty' },
 });
 const { default: ChatInlineAsk } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);

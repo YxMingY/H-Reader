@@ -29,6 +29,15 @@ func (client reasoningHTTPClient) Do(request *http.Request) (*http.Response, err
 		fields = map[string]json.RawMessage{"thinking": json.RawMessage(`{"type":"disabled"}`)}
 	case client.value == "" || usesDefaultReasoning(request.Context()):
 		return client.next.Do(request)
+	case client.value == "off":
+		switch client.mode {
+		case reasoningDeepSeek, reasoningGLM, reasoningGLMMaxOnly:
+			fields = map[string]json.RawMessage{"thinking": json.RawMessage(`{"type":"disabled"}`)}
+		case reasoningDashScopeDeepSeek, reasoningDashScopeKimi, reasoningDashScopeXHigh, reasoningDashScopeQwen4, reasoningQwenBudget:
+			fields = map[string]json.RawMessage{"enable_thinking": json.RawMessage("false")}
+		default:
+			return client.next.Do(request)
+		}
 	case client.mode == reasoningDeepSeek || client.mode == reasoningGLM || client.mode == reasoningGLMMaxOnly:
 		fields = map[string]json.RawMessage{"thinking": json.RawMessage(`{"type":"enabled"}`)}
 	case client.mode == reasoningDashScopeDeepSeek || client.mode == reasoningDashScopeKimi ||

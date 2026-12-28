@@ -143,6 +143,9 @@
           :key="currentBookPath"
           :pdf-source="pdfSource"
           :insert-selection-into-chat="insertSelectionIntoChat"
+          :inline-selection="apiSettings.selections.inline"
+          :saving-api-settings="settingsSaving"
+          :save-reasoning-level="saveReasoningLevel"
           :book-path="currentBookPath"
           @loaded="onPDFLoaded"
           @pagechange="currentPage = $event"
@@ -169,6 +172,7 @@
           :api-settings="apiSettings"
           :saving-api-settings="settingsSaving"
           :save-sidebar-model="saveSidebarModel"
+          :save-reasoning-level="saveReasoningLevel"
         />
       </aside>
     </div>
@@ -195,7 +199,7 @@ import { initializePreferences, preferences } from './preferences.js';
 import * as preferenceService from '../bindings/hreader/services/config/preferenceservice.js';
 import { SyncDisplayVersion } from '../bindings/hreader/internal/app/networkservice.js';
 import { createSyncRefresh } from './composables/syncRefresh.js';
-import { pdfReadingMode, pdfToolLimit, savedPdfToolLimit } from './composables/usePdfReadingMode.js';
+import { pdfReadingMode, savedPdfReadingMode, pdfToolLimit, savedPdfToolLimit } from './composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from './composables/useChatShortcut.js';
 import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
@@ -291,6 +295,7 @@ const {
   saveApiProfile,
   saveApiSelections,
   saveSidebarModel,
+  saveReasoningLevel,
 } = useAppSettings({ chatService: ChatService });
 
 function toggleSettings() {
@@ -379,7 +384,7 @@ async function beforeImport() {
 async function afterImport() {
   await initializePreferences(preferenceService);
   await reloadPrompts();
-  pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
+  pdfReadingMode.value = savedPdfReadingMode();
   pdfToolLimit.value = savedPdfToolLimit();
   sidebarSendShortcut.value = preferences.getItem('hreader.sidebarSendShortcut') || 'enter';
   await Promise.all([loadApiSettings(), readerRef.value?.refreshImported(), chatPanelRef.value?.refreshImported()]);
@@ -398,7 +403,7 @@ async function refreshSynchronizedData(records) {
     work.push((async () => {
       await initializePreferences(preferenceService);
       await reloadPrompts();
-      pdfReadingMode.value = preferences.getItem('hreader.pdfReadingMode') || 'allowed';
+      pdfReadingMode.value = savedPdfReadingMode();
       if (!await loadApiSettings()) throw new Error('读取 API 配置失败');
     })());
   }

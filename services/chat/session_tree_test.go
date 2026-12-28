@@ -63,7 +63,7 @@ func TestTreeStreamReplaysOnlySelectedAncestors(t *testing.T) {
 		svc.runSessionQuestion(context.Background(), "book", path, q, true, func(name string, data any) {
 			switch name {
 			case "chat_done":
-				answer = data.(ChatMessageRecord)
+				answer = data.(streamAnswer).ChatMessageRecord
 			case "chat_stream_error":
 				failed = true
 				if q.Message != "FAIL" {
@@ -333,7 +333,7 @@ func TestTreeCompactionAcrossReloadAndBranchSwitch(t *testing.T) {
 				t.Fatalf("send failed: %v", data)
 			}
 			if name == "chat_done" {
-				tip = data.(ChatMessageRecord).NodeID
+				tip = data.(streamAnswer).NodeID
 			}
 		})
 		var compressed, answered bool

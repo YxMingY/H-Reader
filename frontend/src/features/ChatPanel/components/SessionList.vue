@@ -31,6 +31,8 @@
         role="button"
         tabindex="0"
         @click="loadSession(session.session_id)"
+        @keydown.enter.self.prevent="loadSession(session.session_id)"
+        @keydown.space.self.prevent="loadSession(session.session_id)"
       >
         <!-- 会话主要信息区 -->
         <div class="chat-session-main">

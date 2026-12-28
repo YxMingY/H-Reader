@@ -18,7 +18,7 @@ test('stopping inline answers preserves the composer and ignores callbacks after
   const controllers = [];
   let id = 0;
   let notices = 0;
-  const readingMode = ref('encouraged');
+  const readingMode = ref('images');
   const useInlineAsk = load(computed, onBeforeUnmount, reactive, ref, watch, {
     On(name, callback) {
       handlers.set(name, callback);
@@ -50,7 +50,7 @@ test('stopping inline answers preserves the composer and ignores callbacks after
     view.question = '  Original question  ';
     view.attachments = [image];
     await inline.send(view);
-    assert.equal(sent[0][5].proactive, true);
+    assert.equal(sent[0][5].vision, true);
     const lateChunk = handlers.get('inline_chat_chunk:request-1');
     const lateDone = handlers.get('inline_chat_done:request-1');
     const lateError = handlers.get('inline_chat_error:request-1');
@@ -75,7 +75,7 @@ test('stopping inline answers preserves the composer and ignores callbacks after
     assert.equal(view.pending.answer.content, '');
     assert.equal(view.error, '');
     assert.deepEqual(sent[1], ['/test.pdf', 'thread', 'Original question', [image.compressedDataUrl],
-      'request-2', { documentId: 'pdf', anchors: [selection], imageRegions: [], maxCalls: 100, tools: true, vision: false, proactive: false }]);
+      'request-2', { documentId: 'pdf', anchors: [selection], imageRegions: [], maxCalls: 100, tools: true, vision: false }]);
     const partial = { role: 'assistant', content: 'new reply', answerStatus: 'length' };
     handlers.get('inline_chat_done:request-2')({ data: { messages: [partial] } });
     assert.equal(view.messages[0].content, 'new reply');

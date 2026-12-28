@@ -5,7 +5,7 @@ function textParts(root) {
   const parts = [];
   let text = '';
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.data || node.parentElement?.closest('button, .katex-mathml, script, style, svg')) continue;
+    if (!node.data || node.parentElement?.closest('button, .answer-diagram, .katex-mathml, script, style, svg')) continue;
     parts.push({ node, start: text.length, end: text.length + node.length });
     text += node.data;
   }

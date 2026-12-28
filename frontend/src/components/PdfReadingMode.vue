@@ -1,61 +1,36 @@
 <script setup>
+import ComposerPicker from './ComposerPicker.vue';
+import { computed } from 'vue';
 import { pdfReadingMode } from '../composables/usePdfReadingMode.js';
 
 defineProps({ disabled: Boolean });
+const modes = [
+  { value: 'disabled', label: '关闭', description: '禁止 AI 自行读取 PDF' },
+  { value: 'allowed', label: '文字', description: '可搜索和阅读 PDF 文字' },
+  { value: 'images', label: '图文', description: '可阅读文字并自行截取 PDF 图片' },
+];
+const index = computed(() => modes.findIndex(mode => mode.value === pdfReadingMode.value));
 </script>
 
 <template>
-  <label class="pdf-reading-mode">
-    AI 阅读 PDF
-    <select v-model="pdfReadingMode" :disabled="disabled">
-      <option value="disabled">禁止</option>
-      <option value="allowed">允许</option>
-      <option value="encouraged">鼓励</option>
-    </select>
-  </label>
+  <ComposerPicker hover title="AI 权限" :label="'AI 权限：' + modes[index].label" :disabled="disabled">
+    <div class="permissions">
+      <strong>AI 权限</strong>
+      <div class="choices" :style="{ '--index': index }">
+        <button v-for="(mode,i) in modes" :key="mode.value" type="button"
+          :aria-pressed="index === i" @click="pdfReadingMode = mode.value">{{ mode.label }}</button>
+      </div>
+      <span>{{ modes[index].description }}</span>
+    </div>
+  </ComposerPicker>
 </template>
 
 <style scoped>
-.pdf-reading-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-select {
-  appearance: none;
-  box-sizing: border-box;
-  min-inline-size: 5.5em;
-  min-block-size: 24px;
-  padding: 2px 22px 2px 7px;
-  border: 1px solid var(--border-color, #d8e0e9);
-  border-radius: 6px;
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath fill='none' stroke='%23536278' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.25' d='m2 4 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center;
-  font: inherit;
-  color: var(--text-primary, #202731);
-  cursor: pointer;
-}
-
-select:hover:enabled {
-  border-color: #9eafc2;
-}
-
-select:focus-visible {
-  outline: 2px solid var(--accent-color, #007acc);
-  outline-offset: 1px;
-}
-
-select:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-@media (forced-colors: active) {
-  select {
-    appearance: auto;
-    background-image: none;
-    padding-inline-end: 4px;
-  }
-}
+.permissions strong { font-weight: 500; }
+.permissions span { font-size: 12px; opacity: .72; }
+.choices { position:relative; display:grid; grid-template-columns:repeat(3,1fr); background:var(--reader-group); border:3px solid var(--reader-group); border-radius:11px; margin:10px 0; }
+.choices::before { content:''; position:absolute; inset:0 auto 0 0; width:33.333%; transform:translateX(calc(var(--index)*100%)); background:var(--reader-surface); border-radius:8px; box-shadow:0 1px 4px #1623371a; transition:transform .18s; }
+.permissions .choices button { position:relative; justify-content:center; background:transparent; }
+.permissions .choices button[aria-pressed=true]::after { content:none; }
+.permissions .choices button[aria-pressed=true] { font-weight:600; background:transparent; }
 </style>

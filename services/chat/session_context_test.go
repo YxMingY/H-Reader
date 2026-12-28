@@ -34,8 +34,18 @@ func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) 
 		if maximum != tc.max {
 			t.Fatalf("%+v: got maximum %d, want %d", tc.config, maximum, tc.max)
 		}
-		const custom = sidebarOutputReserve + 7001
-		if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: custom, ContextOutputReserve: sidebarOutputReserve}); got != custom {
+		custom := outputLimit(route, nil) + 7001
+		service := &ChatService{sidebar: route}
+		wantCapacity := maximum
+		if maximum == customSidebarBudget {
+			wantCapacity = 0
+		}
+		for _, session := range []*storedChatSession{nil, {ContextBudget: custom, ContextOutputReserve: outputLimit(route, nil), OutputOverride: 8192}} {
+			if got := service.sessionContext(session).ModelCapacity; got != wantCapacity {
+				t.Fatalf("%+v: model capacity %d, want %d", tc.config, got, wantCapacity)
+			}
+		}
+		if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: custom, ContextOutputReserve: outputLimit(route, nil)}); got != custom {
 			t.Fatalf("custom limit changed from %d to %d", custom, got)
 		}
 		for _, invalid := range []int{8191, maximum + 1} {
@@ -66,7 +76,7 @@ func TestCustomProviderContextSupportsLargeLimitsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := service.sessionContext(stored); got.InputLimit != 262_144 || got.MaxInputLimit != 1_048_576 {
+	if got := service.sessionContext(stored); !got.Unlimited || got.MaxInputLimit < 1_048_576 {
 		t.Fatalf("unexpected default or maximum: %+v", got)
 	}
 	for _, input := range []int{65_536, 131_072, 262_144, 524_288, 1_048_576, 200_000} {
@@ -83,7 +93,7 @@ func TestCustomProviderContextSupportsLargeLimitsAndPersistence(t *testing.T) {
 			t.Fatalf("restored limit %d, want %d", got, input)
 		}
 	}
-	if !slices.Contains(sidebarBudgets(customSidebarBudget, sidebarOutputReserve), customSidebarBudget) {
+	if !slices.Contains(sidebarBudgets(customSidebarBudget, sidebarOutputReserve), 1_048_576+sidebarOutputReserve) {
 		t.Fatal("1M input preset missing")
 	}
 	if _, err := service.SetSessionContextBudget("library", "", session.SessionID, customSidebarBudget+1); err == nil {
@@ -188,15 +198,13 @@ func TestEmptySessionPreviewDoesNotInventImageQuestion(t *testing.T) {
 	}
 }
 
-func TestSidebarDefaultInputLimitIs256K(t *testing.T) {
+func TestSidebarDefaultInputHasNoAppLimit(t *testing.T) {
 	service := &ChatService{}
 	settings := service.sessionContext(&storedChatSession{})
-	if settings.InputLimit != 262_144 || settings.Budget != 262_144+sidebarOutputReserve {
+	if !settings.Unlimited || settings.OutputLimit != 32_768 {
 		t.Fatalf("unexpected default context: %+v", settings)
 	}
-	if !slices.Contains(settings.Budgets, settings.Budget) {
-		t.Fatal("default budget is missing from selectable presets")
-	}
+
 	// A previously chosen limit remains a per-session preference.
 	settings = service.sessionContext(&storedChatSession{ContextBudget: 12_288 + 4096})
 	if settings.InputLimit != 12_288 {
@@ -209,7 +217,7 @@ func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
 		level   string
 		reserve int
 	}{
-		{"", 8192}, {"low", 8192}, {"medium", 12_288}, {"high", 16_384},
+		{"", 32768}, {"low", 32768}, {"medium", 32768}, {"high", 32768},
 	} {
 		cfg := llmkit.Config{Provider: llmkit.ProviderOpenAI, APIKey: "test", Model: "gpt-5.2", ReasoningLevel: tc.level}
 		client, err := llmkit.NewClient(cfg)
@@ -221,7 +229,7 @@ func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
 			session storedChatSession
 			input   int
 		}{
-			{storedChatSession{}, 262_144},
+			{storedChatSession{}, customSidebarBudget - 32768},
 			{storedChatSession{ContextBudget: 8192}, 4096},
 			{storedChatSession{ContextBudget: 32_768 + 8192, ContextOutputReserve: 8192}, 32_768},
 		} {
@@ -232,9 +240,9 @@ func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
 		}
 	}
 	service := &ChatService{sidebar: apiRoute{config: llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini"}}}
-	for total, input := range map[int]int{8192: 4096, 32_768: 28_672, 128_000: 119_808} {
+	for total, input := range map[int]int{8192: 4096, 32_768: 28_672, 128_000: 111_616} {
 		got := service.sessionContext(&storedChatSession{ContextBudget: total})
-		if got.InputLimit != input || got.Budget != input+8192 {
+		if got.InputLimit != input || got.Budget != input+16384 {
 			t.Fatalf("legacy total %d: unexpected context %+v", total, got)
 		}
 	}
@@ -250,8 +258,8 @@ func TestSidebarRequestsUseExpandedOutputLimit(t *testing.T) {
 		var req struct {
 			MaxTokens int `json:"max_tokens"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MaxTokens != 8192 {
-			t.Errorf("sidebar output limit = %d, want 8192: %v", req.MaxTokens, err)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MaxTokens != 32768 {
+			t.Errorf("sidebar output limit = %d, want 32768: %v", req.MaxTokens, err)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
@@ -306,7 +314,7 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		conv := (&llmkit.Client{}).NewBudgetConversation()
-		configureConversationBudget(conv, apiRoute{}, defaultSidebarBudget)
+		configureConversationBudget(conv, apiRoute{}, nil)
 		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, nil), sidebarProtectedRounds)
 		conv.SetSystemPrompt(pdfSystemPrompt(defaultSidebarPrompt, request))
 		conv.AddText(pdfSelectionMessage(request))
@@ -316,13 +324,6 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 		if err != nil || preview.InputTokens != expected.InputTokens {
 			t.Fatalf("selection preview differs from send: %+v vs %+v (%v)", preview, expected, err)
 		}
-		request.Proactive = true
-		proactive, err := service.PreviewSessionQuestion("book", path, session.SessionID, request.Message, 0, &request)
-		if err != nil || (tools && proactive.InputTokens <= preview.InputTokens) ||
-			(!tools && proactive.InputTokens != preview.InputTokens) {
-			t.Fatalf("unexpected estimate with proactive reading (tools=%v): %+v vs %+v (%v)", tools, proactive, preview, err)
-		}
-		request.Proactive = false
 		request.Initial = nil
 		withoutPage, err := service.PreviewSessionQuestion("book", path, session.SessionID, request.Message, 0, &request)
 		if err != nil || withoutPage.InputTokens != preview.InputTokens {
@@ -361,5 +362,32 @@ func TestPDFPreviewCountsScreenshotCoordinates(t *testing.T) {
 	}
 	if _, err := service.PreviewSessionQuestion("library", "", session.SessionID, "", 1, &request); err == nil {
 		t.Fatal("preview accepted a screenshot region without its corresponding image")
+	}
+}
+
+func TestSessionOverridesAndRestoringModelSettings(t *testing.T) {
+	isolatedAPIConfig(t)
+	svc := &ChatService{sidebar: apiRoute{output: 50000}}
+	session, err := svc.CreateSession("library", "", "limits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := session.SessionID
+	ctx, err := svc.SetSessionLimits("library", "", id, 0, 12345)
+	if err != nil || !ctx.Unlimited || ctx.OutputLimit != 12345 {
+		t.Fatalf("%+v %v", ctx, err)
+	}
+	scope, _ := svc.resolveScope("library", "")
+	saved, err := svc.loadStoredSession(scope, id)
+	if err != nil || svc.sessionContext(saved).OutputLimit != 12345 {
+		t.Fatal("override not restored", err)
+	}
+	ctx, err = svc.SetSessionLimits("library", "", id, 65536, 0)
+	if err != nil || ctx.InputLimit != 65536 || ctx.OutputLimit != 50000 {
+		t.Fatalf("%+v %v", ctx, err)
+	}
+	ctx, err = svc.SetSessionLimits("library", "", id, 0, 0)
+	if err != nil || !ctx.Unlimited || ctx.OutputOverride != 0 {
+		t.Fatalf("%+v %v", ctx, err)
 	}
 }

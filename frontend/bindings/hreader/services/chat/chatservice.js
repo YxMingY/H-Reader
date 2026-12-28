@@ -373,6 +373,20 @@ export function SetSessionContextBudget(scopeType, bookPath, sessionID, budget) 
 }
 
 /**
+ * @param {string} scopeType
+ * @param {string} bookPath
+ * @param {string} sessionID
+ * @param {number} input
+ * @param {number} output
+ * @returns {$CancellablePromise<$models.SessionContext>}
+ */
+export function SetSessionLimits(scopeType, bookPath, sessionID, input, output) {
+    return $Call.ByID(622294575, scopeType, bookPath, sessionID, input, output).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType10($result);
+    }));
+}
+
+/**
  * StartInlineQuestion acknowledges registration before the frontend can
  * request cancellation and reports the result on request-specific events.
  * @param {string} bookPath

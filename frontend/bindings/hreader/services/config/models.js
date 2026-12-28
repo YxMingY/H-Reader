@@ -12,6 +12,20 @@ export class APISelection {
      * @param {Partial<APISelection>} [$$source = {}] - The source object to create the APISelection.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["inputLimit"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["outputLimit"] = undefined;
+        }
         if (!("profileId" in $$source)) {
             /**
              * @member

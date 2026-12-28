@@ -21,6 +21,14 @@ function answerSize(key) {
 export const sidebarAnswerSize = answerSize('hreader.sidebarAnswerSize');
 export const inlineAnswerSize = answerSize('hreader.inlineAnswerSize');
 
+export const reasoningOptions = [
+  { value: '', label: '默认' },
+  { value: 'off', label: '关闭' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+];
+
 export function useAppSettings({ chatService }) {
   const apiSettings = ref({ profiles: [], selections: { sidebar: { profileId: '', model: '' }, inline: { profileId: '', model: '' } } });
   const settingsOpen = ref(false);
@@ -54,6 +62,9 @@ export function useAppSettings({ chatService }) {
 
   const save = async (operation) => {
     if (settingsSaving.value) return false;
+    // An earlier settings refresh must not overwrite a quick selection.
+    ++loadGeneration;
+    settingsLoading.value = false;
     settingsSaving.value = true;
     settingsError.value = '';
     try {
@@ -69,11 +80,19 @@ export function useAppSettings({ chatService }) {
 
   const saveApiProfile = (profile) => save(() => chatService.SaveAPIProfile(profile));
 
+  const saveReasoningLevel = (route, reasoningLevel) => save(() => {
+    const { selections } = apiSettings.value;
+    return chatService.SaveAPISelections({
+      ...selections,
+      [route]: { ...selections[route], reasoningLevel },
+    });
+  });
+
   const saveSidebarModel = (sidebar) => save(() => {
     const { selections } = apiSettings.value;
     return chatService.SaveAPISelections({
       ...selections,
-      sidebar: { ...sidebar, reasoningLevel: selections.sidebar.reasoningLevel || '' },
+      sidebar: apiSettings.value.preferences?.['sidebar/' + sidebar.profileId + '/' + sidebar.model] || { ...sidebar, reasoningLevel: selections.sidebar.reasoningLevel || '' },
     });
   });
 
@@ -93,6 +112,7 @@ export function useAppSettings({ chatService }) {
     toggleSettings,
     saveApiProfile,
     saveApiSelections,
+    saveReasoningLevel,
     saveSidebarModel,
   };
 }
