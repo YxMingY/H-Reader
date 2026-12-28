@@ -587,8 +587,8 @@ func TestPreviewNegotiation(t *testing.T) {
 	}
 }
 func TestDefaultSyncWriteNegotiation(t *testing.T) {
-	current := hello{Preview: 1, PreviewMax: 3, WriteMax: 2}
-	for _, version := range []int{0, 1, 2} {
+	current := hello{Preview: 1, PreviewMax: 3, WriteMax: syncWriteProtocolMax}
+	for _, version := range []int{0, 1, 2, 3} {
 		peer := hello{Preview: 1, PreviewMax: 3, WriteMax: version}
 		if negotiatedWrite(current, peer) != version || negotiatedWrite(peer, current) != version {
 			t.Fatalf("negotiation with write version %d changed compatibility", version)

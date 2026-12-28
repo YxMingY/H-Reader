@@ -68,7 +68,8 @@ func (p *Plan) settings(local, other State, opt Options) error {
 	aliases := map[string]string{}
 	unresolved := map[string]bool{}
 	deferred := map[string][]string{}
-	for _, k := range sorted(other.Records) {
+	keys := sorted(other.Records)
+	for _, k := range keys {
 		if k.Entity != "settings" || !strings.HasPrefix(k.ID, prefix) {
 			continue
 		}
@@ -203,6 +204,55 @@ func (p *Plan) settings(local, other State, opt Options) error {
 		}
 		p.Derived[key] = true
 		if a != b {
+			p.Derived[k] = true
+		}
+	}
+	// Merge remembered settings independently of the two active selections.
+	for _, k := range keys {
+		key, found := strings.CutPrefix(k.ID, config.PreferencePrefix)
+		if k.Entity != "settings" || !found {
+			continue
+		}
+		scope, src, model, ok := config.ParsePreferenceKey(key)
+		if !ok {
+			return fmt.Errorf("无效的模型偏好标识")
+		}
+		in := other.Records[k]
+		id := src
+		if mapped := aliases[src]; mapped != "" {
+			id = mapped
+			k.ID = config.PreferencePrefix + scope + "/" + id + "/" + model
+			in.Version.Record = k.ID
+		}
+		if unresolved[id] {
+			if opt.DeferKeyConflicts {
+				deferred[id] = append(deferred[id], k.ID)
+			}
+			continue
+		}
+		if !in.deleted() {
+			var sel config.APISelection
+			if json.Unmarshal([]byte(in.Data), &sel) != nil || sel.ProfileID != src || sel.Model != model {
+				return fmt.Errorf("模型偏好与标识不匹配")
+			}
+			if src != id {
+				sel.ProfileID = id
+				data, _ := json.Marshal(sel)
+				in.Data = string(data)
+			}
+		}
+		old, exists := p.Result.Records[k]
+		if opt.OnlyNew && (exists || in.deleted()) {
+			continue
+		}
+		if exists {
+			cmp := in.Version.CompareVersion(old.Version)
+			if src != id && same(in, old) || cmp < 0 || cmp == 0 && in.Data <= old.Data {
+				continue
+			}
+		}
+		p.Result.Records[k] = in
+		if src != id {
 			p.Derived[k] = true
 		}
 	}

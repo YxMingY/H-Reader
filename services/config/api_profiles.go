@@ -9,6 +9,14 @@ import (
 )
 
 const apiSettingsVersion = 2
+const PreferencePrefix = "api:preference:"
+
+// Model names may contain slashes, e.g. vendor/model.
+func ParsePreferenceKey(key string) (scope, profile, model string, ok bool) {
+	scope, rest, _ := strings.Cut(key, "/")
+	profile, model, _ = strings.Cut(rest, "/")
+	return scope, profile, model, (scope == "sidebar" || scope == "inline") && profile != "" && model != ""
+}
 
 type APIProfile struct {
 	ID       string   `json:"id"`
@@ -243,6 +251,9 @@ func trackAPI(api *APISettings, publish func() error) error {
 		}
 		entries["sidebar"] = api.Sidebar
 		entries["inline"] = api.Inline
+		for key, selection := range api.Preferences {
+			entries["preference:"+key] = selection
+		}
 	}
 	return database.TrackSettings("api", entries, publish)
 }

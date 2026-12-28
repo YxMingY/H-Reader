@@ -39,5 +39,7 @@ func configurationMatch(ctx context.Context, pair network.AuthenticatedPair, com
 	if err != nil {
 		return nil, err
 	}
-	return cfg.Matches(values), nil
+	matches := cfg.Matches(values)
+	delete(matches, database.ModelPreferencesTag)
+	return matches, nil
 }

@@ -439,3 +439,42 @@ func TestPendingCredentialDefersDependentModelChange(t *testing.T) {
 		t.Fatal("resolved credential did not release its dependent choice")
 	}
 }
+
+func TestPreferenceAliasAndDeletion(t *testing.T) {
+	local, peer := NewState(), NewState()
+	profile(local, "a", "url", "shared", 1)
+	profile(peer, "b", "url", "shared", 2)
+	src := Key{"settings", config.PreferencePrefix + "inline/b/vendor/model"}
+	dst := Key{"settings", config.PreferencePrefix + "inline/a/vendor/model"}
+	put(peer, src, 3, `{"profileId":"b","model":"vendor/model","inputLimit":16000,"reasoningLevel":"low"}`)
+	plan := merge(t, local, peer, Options{})
+	got := plan.Result.Records[dst]
+	var sel config.APISelection
+	must(t, json.Unmarshal([]byte(got.Data), &sel))
+	if !plan.Derived[dst] || got.Version.Record != dst.ID || sel.ProfileID != "a" || sel.Model != "vendor/model" || sel.InputLimit != 16000 || sel.ReasoningLevel != "low" {
+		t.Fatalf("incorrect alias: %+v", got)
+	}
+	put(local, dst, 4, got.Data)
+	if again := merge(t, local, peer, Options{}); again.Derived[dst] {
+		t.Fatal("alias caused another write")
+	}
+	put(peer, src, 5, "")
+	if merge(t, local, peer, Options{OnlyNew: true}).Result.Records[dst].deleted() {
+		t.Fatal("only-new deleted local settings")
+	}
+	deletion := merge(t, local, peer, Options{})
+	if !deletion.Result.Records[dst].deleted() {
+		t.Fatal("newer deletion ignored")
+	}
+	const path = "data/providers.json"
+	previous := config.APISettings{Preferences: map[string]config.APISelection{"inline/a/vendor/model": sel, "sidebar/a/vendor/model": sel}}
+	data, err := json.Marshal(previous)
+	must(t, err)
+	files, err := SettingsFiles(deletion, map[string][]byte{path: data}, nil, false)
+	must(t, err)
+	var result config.APISettings
+	must(t, json.Unmarshal(files[path], &result))
+	if len(result.Preferences) != 1 || result.Preferences["sidebar/a/vendor/model"] != sel {
+		t.Fatalf("unexpected preferences: %+v", result.Preferences)
+	}
+}

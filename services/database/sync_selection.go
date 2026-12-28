@@ -19,10 +19,14 @@ type PlannedChange struct {
 	Session  string
 }
 
+// A legacy round may acknowledge changes whose preference records were omitted.
+const ModelPreferencesTag = "capability:model-preferences"
+
 type SyncSelection struct {
-	Baseline SyncBaseline
-	Changes  []PlannedChange
-	Pending  int64
+	NeedsModelPreferences bool
+	Baseline              SyncBaseline
+	Changes               []PlannedChange
+	Pending               int64
 }
 
 func upgradeSyncRoutes(tx *sql.Tx) error {
@@ -63,6 +67,11 @@ func SelectSyncChanges(ctx context.Context, local, peer, scope string, upper Ver
 		return SyncSelection{}, err
 	}
 	selection := SyncSelection{Baseline: baseline}
+	if err := tx.QueryRowContext(ctx, `SELECT CASE
+        WHEN EXISTS(SELECT 1 FROM sync_configuration WHERE local_id=? AND peer_id=? AND record_id=?) THEN 0
+        ELSE EXISTS(SELECT 1 FROM change_log WHERE entity='settings' AND record_id GLOB 'api:preference:*') END`, local, peer, ModelPreferencesTag).Scan(&selection.NeedsModelPreferences); err != nil {
+		return SyncSelection{}, err
+	}
 	next := map[string]int64{}
 	for source, cursor := range baseline.Acknowledged {
 		if cursor.Continuous > 0 {

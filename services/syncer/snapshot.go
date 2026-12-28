@@ -15,9 +15,20 @@ import (
 	"strings"
 	"time"
 
+	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/exchange"
+	"hreader/services/network"
 )
+
+type legacySettingsKey struct{}
+
+func withSettingsProtocol(ctx context.Context, ch *network.Channel) context.Context {
+	if ch != nil && ch.WriteVersion() < network.ModelPreferencesWriteVersion {
+		return context.WithValue(ctx, legacySettingsKey{}, true)
+	}
+	return ctx
+}
 
 type record struct {
 	Key   exchange.Key
@@ -229,6 +240,14 @@ func captureMeasured(ctx context.Context, secret []byte) (groups, map[string]int
 		return nil, nil, metrics, err
 	}
 	started = time.Now()
+	// Filter before computing group digests and pages, including tombstones.
+	if ctx.Value(legacySettingsKey{}) != nil {
+		for k := range state.Records {
+			if k.Entity == "settings" && strings.HasPrefix(k.ID, config.PreferencePrefix) {
+				delete(state.Records, k)
+			}
+		}
+	}
 	g, err := pack(state, meta.Assets, secret)
 	metrics.SerializeMS = time.Since(started).Milliseconds()
 	return g, meta.Assets, metrics, err

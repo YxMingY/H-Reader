@@ -59,6 +59,15 @@ func pendingReferences(state exchange.State, profile string, first, second []str
 			refs[id] = value.Version
 		}
 	}
+	for _, id := range slices.Concat(first, second) {
+		if key, found := strings.CutPrefix(id, config.PreferencePrefix); found {
+			scope, _, model, ok := config.ParsePreferenceKey(key)
+			localID := config.PreferencePrefix + scope + "/" + profile + "/" + model
+			if r, exists := state.Records[exchange.Key{Entity: "settings", ID: localID}]; ok && exists {
+				refs[localID] = r.Version
+			}
+		}
+	}
 	for _, id := range []string{"api:inline", "api:sidebar"} {
 		if !slices.Contains(first, id) && !slices.Contains(second, id) {
 			continue

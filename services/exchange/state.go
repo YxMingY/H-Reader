@@ -244,6 +244,9 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, files map[string][]byte) (Sta
 		}
 		put("api:inline", api.Inline)
 		put("api:sidebar", api.Sidebar)
+		for key, selection := range api.Preferences {
+			put(config.PreferencePrefix+key, selection)
+		}
 	}
 	if data, ok := files[database.PromptFile]; ok {
 		var prompts config.PromptSettings

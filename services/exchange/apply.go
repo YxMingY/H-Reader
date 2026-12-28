@@ -280,8 +280,34 @@ func SettingsFiles(p Plan, local, other map[string][]byte, preferences bool) (ma
 	}
 	if apiChanged {
 		api := config.APISettings{Version: 2, Profiles: []config.APIProfile{}}
+		// Legacy sync snapshots omit model preferences. Only explicit deletes remove them.
+		if data := local["data/providers.json"]; len(data) > 0 {
+			var previous config.APISettings
+			if err := json.Unmarshal(data, &previous); err != nil {
+				return nil, err
+			}
+			api.Preferences = previous.Preferences
+		}
 		for k, r := range p.Result.Records {
-			if k.Entity != "settings" || r.Data == "" {
+			if k.Entity != "settings" {
+				continue
+			}
+			if key, found := strings.CutPrefix(k.ID, config.PreferencePrefix); found {
+				if r.deleted() {
+					delete(api.Preferences, key)
+					continue
+				}
+				var sel config.APISelection
+				if err := json.Unmarshal([]byte(r.Data), &sel); err != nil {
+					return nil, err
+				}
+				if api.Preferences == nil {
+					api.Preferences = make(map[string]config.APISelection)
+				}
+				api.Preferences[key] = sel
+				continue
+			}
+			if r.Data == "" {
 				continue
 			}
 			var err error

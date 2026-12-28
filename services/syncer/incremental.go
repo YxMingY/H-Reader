@@ -113,7 +113,8 @@ func selectIncremental(ctx context.Context, local, peer string, version database
 	case err != nil:
 		return incrementalReply{}, err
 	}
-	names, known := planGroups(selected.Changes, version.Config != selected.Baseline.LocalConfig)
+	backfill := selected.NeedsModelPreferences && ctx.Value(legacySettingsKey{}) == nil
+	names, known := planGroups(selected.Changes, backfill || version.Config != selected.Baseline.LocalConfig)
 	// The previous receipt carries the deferred book across restarts, even
 	// when every log entry in that batch has already been scanned.
 	if book := selected.Baseline.DeferredReading; book != "" && book != version.Reading && !slices.Contains(names, "book:"+book) {

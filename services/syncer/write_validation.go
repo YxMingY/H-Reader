@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"hreader/llmkit"
 	"hreader/services/config"
 	"hreader/services/database"
 	"hreader/services/exchange"
@@ -182,6 +183,11 @@ func validWriteSetting(state exchange.State, id, data string) bool {
 	case id == "api:inline" || id == "api:sidebar":
 		var selection config.APISelection
 		return data == "" || json.Unmarshal([]byte(data), &selection) == nil
+	case strings.HasPrefix(id, config.PreferencePrefix):
+		_, profile, model, ok := config.ParsePreferenceKey(strings.TrimPrefix(id, config.PreferencePrefix))
+		var sel config.APISelection
+		return ok && (data == "" || json.Unmarshal([]byte(data), &sel) == nil && sel.ProfileID == profile && sel.Model == model &&
+			sel.InputLimit >= 0 && sel.OutputLimit >= 0 && llmkit.ValidReasoningLevel(sel.ReasoningLevel))
 	case config.IsPromptID(id):
 		var text string
 		return data == "" || json.Unmarshal([]byte(data), &text) == nil && strings.TrimSpace(text) != ""

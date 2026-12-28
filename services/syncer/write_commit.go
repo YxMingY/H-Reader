@@ -317,6 +317,9 @@ func (s *Service) confirmLocal(ctx context.Context, ch *network.Channel, r datab
 		policy.Pending = d.Pending
 		automatic = d.Offer.Automatic != ""
 		settings, err = configurationValues(d.Providers)
+		if err == nil && ch.WriteVersion() >= network.ModelPreferencesWriteVersion {
+			settings[database.ModelPreferencesTag] = "1"
+		}
 		if err != nil {
 			return errWriteCredential
 		}

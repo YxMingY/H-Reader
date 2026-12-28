@@ -240,6 +240,7 @@ func New() *Service {
 }
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
+	ctx = withSettingsProtocol(ctx, network.ChannelFromContext(ctx))
 	switch method {
 	case "defaultSync.state":
 		return s.serveDefaultSync(ctx, network.ChannelFromContext(ctx), data)
@@ -406,6 +407,7 @@ func (s *Service) Preview(ctx context.Context, ch *network.Channel) (Preview, er
 }
 
 func (s *Service) preview(ctx context.Context, ch *network.Channel, automatic, onlyIncremental bool) (Preview, error) {
+	ctx = withSettingsProtocol(ctx, ch)
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

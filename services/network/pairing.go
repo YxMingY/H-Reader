@@ -371,7 +371,8 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 var mismatch = errors.New("地址对应的设备身份已变化，已拒绝连接")
 
 const previewProtocolMax = 3
-const syncWriteProtocolMax = 2
+const ModelPreferencesWriteVersion = 3
+const syncWriteProtocolMax = ModelPreferencesWriteVersion
 
 func negotiatedWrite(a, b hello) int {
 	if negotiatedPreview(a, b) < 3 {

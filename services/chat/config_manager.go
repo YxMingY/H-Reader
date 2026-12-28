@@ -216,16 +216,22 @@ func (c *ChatService) SaveAPISelections(selections APISelections) (APISettingsVi
 		if settings.Preferences == nil {
 			settings.Preferences = make(map[string]config.APISelection)
 		}
-		remember := func(id string, s config.APISelection) {
-			if s.Model != "" {
-				settings.Preferences[id+"/"+s.ProfileID+"/"+s.Model] = s
+		remember := func(scope string, old, next config.APISelection) {
+			if old == next {
+				return
+			}
+			// A stale active selection must not overwrite a preference synced from another device.
+			key := scope + "/" + old.ProfileID + "/" + old.Model
+			if _, known := settings.Preferences[key]; !known && old.Model != "" && (old.InputLimit != 0 || old.OutputLimit != 0 || old.ReasoningLevel != "") {
+				settings.Preferences[key] = old
+			}
+			if next.Model != "" {
+				settings.Preferences[scope+"/"+next.ProfileID+"/"+next.Model] = next
 			}
 		}
-		remember("sidebar", settings.Sidebar)
-		remember("inline", settings.Inline)
+		remember("sidebar", settings.Sidebar, selections.Sidebar)
+		remember("inline", settings.Inline, selections.Inline)
 		settings.Sidebar, settings.Inline = selections.Sidebar, selections.Inline
-		remember("sidebar", settings.Sidebar)
-		remember("inline", settings.Inline)
 		return nil
 	})
 	if err != nil {

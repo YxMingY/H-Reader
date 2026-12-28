@@ -50,6 +50,7 @@ type fixtureStatus struct {
 }
 
 type fixtureRequest struct {
+	Selections        chat.APISelections
 	Action, ID, Token string
 	Port              int
 	Local, Peer       fixtureClocks
@@ -59,6 +60,7 @@ type fixtureRequest struct {
 }
 
 type fixtureResponse struct {
+	ModelPreferences  map[string]config.APISelection
 	Viewport          string
 	Error             string
 	Status            fixtureStatus
@@ -514,7 +516,16 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			}
 		}
 		return err
+	case "model-preferences":
+		res.ModelPreferences = chats.GetAPISettings().Preferences
+		return nil
+	case "save-selection":
+		_, err := chats.SaveAPISelections(req.Selections)
+		return err
 	case "start-runtime":
+		if os.Getenv("HREADER_SYNC_QA_RUNTIME") != "1" {
+			return errors.New("runtime requires an isolated fixture home")
+		}
 		return chat.InitializeAfterStorage(chats)
 	case "ask-runtime":
 		session, err := chats.CreateSession("library", "", "Synthetic sync runtime")
@@ -2490,5 +2501,112 @@ func TestViewportSyncSamePageAndLegacyReplacement(t *testing.T) {
 				t.Fatalf("round %d: page %d viewport %s want %s", i, got.Notes, got.Viewport, raw)
 			}
 		}
+	}
+}
+
+func readFixtureAPI(t *testing.T, device fixtureDevice) config.APISettings {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(device.root, "data", "providers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var api config.APISettings
+	if err := json.Unmarshal(raw, &api); err != nil {
+		t.Fatal(err)
+	}
+	return api
+}
+
+func syncFixtureAPI(t *testing.T, d fixtureDevice, id string) {
+	t.Helper()
+	p := d.ask(t, fixtureRequest{Action: "preview", ID: id}).Preview
+	d.ask(t, fixtureRequest{Action: "confirm", ID: id, Token: p.Confirmation})
+}
+
+func TestModelPreferencesPairedDevices(t *testing.T) {
+	ar, br := makePreviewFixtureProfiles(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	t.Cleanup(cancel)
+	a := startPreviewFixture(t, ctx, ar, "HREADER_SYNC_QA_RUNTIME=1")
+	b := startPreviewFixture(t, ctx, br, "HREADER_SYNC_QA_RUNTIME=1")
+	pa, pb := connectWriteFixtures(t, ctx, a, b)
+	a.ask(t, fixtureRequest{Action: "profile-api", Token: "qa-only"})
+	syncFixtureAPI(t, a, pa)
+	for _, d := range []fixtureDevice{a, b} {
+		d.ask(t, fixtureRequest{Action: "start-runtime"})
+	}
+	one := config.APISelection{ProfileID: "qa", Model: "model1", InputLimit: 32000, OutputLimit: 2048, ReasoningLevel: "high"}
+	two := config.APISelection{ProfileID: "qa", Model: "model2", InputLimit: 16000, OutputLimit: 1024, ReasoningLevel: "low"}
+	inline := config.APISelection{ProfileID: "qa", Model: "model1", InputLimit: 12000, OutputLimit: 512, ReasoningLevel: "medium"}
+	a.ask(t, fixtureRequest{Action: "save-selection", Selections: chat.APISelections{Sidebar: one, Inline: inline}})
+	b.ask(t, fixtureRequest{Action: "save-selection", Selections: chat.APISelections{Sidebar: two, Inline: readFixtureAPI(t, b).Inline}})
+	syncFixtureAPI(t, a, pa)
+	check := func(activeA, activeB config.APISelection) {
+		t.Helper()
+		want := map[string]config.APISelection{"sidebar/qa/model1": one, "sidebar/qa/model2": two, "inline/qa/model1": inline}
+		for _, d := range []fixtureDevice{a, b} {
+			api := readFixtureAPI(t, d)
+			live := d.ask(t, fixtureRequest{Action: "model-preferences"}).ModelPreferences
+			if !maps.Equal(live, want) {
+				t.Fatalf("runtime preferences=%+v, want %+v", live, want)
+			}
+			if !maps.Equal(api.Preferences, want) || api.Inline != inline {
+				t.Fatalf("preferences=%+v inline=%+v, want %+v", api.Preferences, api.Inline, want)
+			}
+		}
+		if readFixtureAPI(t, a).Sidebar != activeA || readFixtureAPI(t, b).Sidebar != activeB {
+			t.Fatal("unexpected active selections")
+		}
+	}
+	check(one, two)
+	two.OutputLimit = 3072
+	two.ReasoningLevel = "off"
+	b.ask(t, fixtureRequest{Action: "save-selection", Selections: chat.APISelections{Sidebar: two, Inline: inline}})
+	syncFixtureAPI(t, b, pb)
+	check(two, two)
+	// Only B changed the active model settings, so A followed. Switch back on A.
+	saved := readFixtureAPI(t, a).Preferences["sidebar/qa/model1"]
+	a.ask(t, fixtureRequest{Action: "save-selection", Selections: chat.APISelections{Sidebar: saved, Inline: inline}})
+	syncFixtureAPI(t, a, pa)
+	check(one, one)
+}
+
+func TestModelPreferencesLegacyUpgrade(t *testing.T) {
+	old := os.Getenv("HREADER_PREFERENCES_OLD_SYNC_TEST")
+	if old == "" {
+		t.Skip("requires previous syncer test binary")
+	}
+	ar, br := makePreviewFixtureProfiles(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	t.Cleanup(cancel)
+	a := startPreviewFixture(t, ctx, ar, "HREADER_SYNC_QA_RUNTIME=1")
+	b := startBudgetPeer(t, ctx, br, old)
+	pa, pb := connectWriteFixtures(t, ctx, a, b)
+	a.ask(t, fixtureRequest{Action: "profile-api", Token: "qa-only"})
+	a.ask(t, fixtureRequest{Action: "start-runtime"})
+	one := config.APISelection{ProfileID: "qa", Model: "model1", InputLimit: 32000, OutputLimit: 2048, ReasoningLevel: "high"}
+	a.ask(t, fixtureRequest{Action: "save-selection", Selections: chat.APISelections{Sidebar: one, Inline: readFixtureAPI(t, a).Inline}})
+	syncFixtureAPI(t, a, pa)
+	if api := readFixtureAPI(t, b); api.Sidebar != one || len(api.Preferences) != 0 {
+		t.Fatalf("legacy selection=%+v preferences=%+v", api.Sidebar, api.Preferences)
+	}
+	b.ask(t, fixtureRequest{Action: "api-edit", Signal: "model"})
+	syncFixtureAPI(t, b, pb)
+	if api := readFixtureAPI(t, a); api.Sidebar.Model != "model2" || api.Preferences["sidebar/qa/model1"] != one {
+		t.Fatalf("legacy write selection=%+v preferences=%+v", api.Sidebar, api.Preferences)
+	}
+	// Upgrade only the old peer, retaining its identity and the shared baseline.
+	b.stop()
+	b = startPreviewFixture(t, ctx, br)
+	for !b.ask(t, fixtureRequest{Action: "status"}).Status.Online[pb] || !a.ask(t, fixtureRequest{Action: "status"}).Status.Online[pa] {
+		select {
+		case <-ctx.Done():
+			t.Fatal("upgraded peer did not reconnect")
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	syncFixtureAPI(t, a, pa)
+	if api := readFixtureAPI(t, b); api.Preferences["sidebar/qa/model1"] != one {
+		t.Fatalf("missing preference after upgrade: %+v", api.Preferences)
 	}
 }
