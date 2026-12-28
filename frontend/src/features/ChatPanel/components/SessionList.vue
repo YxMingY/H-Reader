@@ -61,7 +61,7 @@
           </div>
         </div>
         <!-- 操作菜单按钮 -->
-        <div class="chat-session-actions" @click.stop>
+        <div v-if="!readOnly" class="chat-session-actions" @click.stop>
           <button
             class="chat-session-menu-btn"
             type="button"
@@ -86,7 +86,7 @@
             <button
               class="chat-menu-item chat-menu-item-danger"
               type="button"
-              @click="deleteSession(session.session_id, $event)"
+              v-if="!remote" @click="deleteSession(session.session_id, $event)"
             >
               删除会话
             </button>
@@ -121,6 +121,7 @@ import { confirmDelete } from '../../../composables/useToast';
 // ========================================
 
 const props = defineProps({
+  remote: Boolean, readOnly: Boolean,
   describeTree: Function,
   /** 会话列表数据 */
   sessions: {

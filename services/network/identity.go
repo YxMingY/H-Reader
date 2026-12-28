@@ -17,6 +17,7 @@ import (
 )
 
 type Peer struct {
+	Chats                 string `json:",omitempty"`
 	Excluded              string `json:",omitempty"` // Comma-separated library UUIDs. Keep Peer comparable.
 	Name, Address, Public string
 	Generation            string `json:",omitempty"`

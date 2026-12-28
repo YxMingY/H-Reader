@@ -52,3 +52,34 @@ func TestLegacyLibraryDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryChatGrants(t *testing.T) {
+	handler := func(ctx context.Context, _ []byte, _ string, _ json.RawMessage) (any, error) {
+		return ChannelFromContext(ctx).ChatMode("qa"), nil
+	}
+	a, b := instance(t, "", handler), instance(t, "", handler)
+	left, right := dialTestPair(t, a, b, b.port)
+	check := func(ch *Channel, want string) {
+		t.Helper()
+		var got string
+		if err := ch.Call(t.Context(), "library.chat", struct{}{}, &got); err != nil || got != want {
+			t.Fatalf("want %q got %q err %v", want, got, err)
+		}
+	}
+	check(left, "")
+	for _, mode := range []string{"read", "write", "", "write"} {
+		if err := b.ShareChats(a.id, "qa", mode); err != nil {
+			t.Fatal(err)
+		}
+		check(left, mode)
+		check(right, "")
+	}
+	if err := b.ShareLibrary(a.id, "qa", false); err != nil {
+		t.Fatal(err)
+	}
+	check(left, "")
+	if err := b.ShareLibrary(a.id, "qa", true); err != nil {
+		t.Fatal(err)
+	}
+	check(left, "")
+}

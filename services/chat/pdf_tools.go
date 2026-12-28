@@ -35,6 +35,10 @@ type PDFAnchor struct {
 }
 
 type PDFSource struct {
+	ShelfID   string `json:"shelfId,omitempty"`
+	BookID    string `json:"bookId,omitempty"`
+	BookTitle string `json:"bookTitle,omitempty"`
+
 	SourceType string `json:"sourceType,omitempty"`
 	ID         string `json:"id,omitempty"`
 	DocumentID string `json:"documentId,omitempty"`
@@ -56,6 +60,7 @@ type PDFScreenshotRegion struct {
 }
 
 type PDFQuestion struct {
+	shelf        *shelfRequest
 	ParentID     string                `json:"parentId,omitempty"`
 	ReplaceID    string                `json:"replaceId,omitempty"`
 	Kind         string                `json:"kind,omitempty"`
@@ -89,6 +94,12 @@ type PDFOutline struct {
 	Entries []PDFOutlineEntry `json:"entries"`
 }
 type PDFToolResult struct {
+	Fingerprint string `json:"fingerprint,omitempty"`
+	PageCount   int    `json:"pageCount,omitempty"`
+	NextPage    int    `json:"nextPage,omitempty"`
+	NextOffset  int    `json:"nextOffset,omitempty"`
+	Notice      string `json:"notice,omitempty"`
+
 	Outline     *PDFOutline `json:"outline,omitempty"`
 	UnreadPages []int       `json:"unreadPages,omitempty"`
 	RequestID   string      `json:"requestId"`
@@ -100,6 +111,7 @@ type PDFToolResult struct {
 }
 
 type pdfPendingCall struct {
+	shelf      *shelfRequest
 	documentID string
 	result     chan PDFToolResult
 }
@@ -263,6 +275,12 @@ func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 		}
 		_ = json.Unmarshal(progress.Arguments, &args)
 		switch progress.ToolName {
+		case "list_books":
+			return "正在浏览书架"
+		case "search_books":
+			return "正在查找书目"
+		case "search_library":
+			return "正在检索多本书的正文"
 		case "get_pdf_outline":
 			return "正在获取 PDF 目录"
 		case "read_pdf_pages":

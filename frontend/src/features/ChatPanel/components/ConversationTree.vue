@@ -40,11 +40,11 @@
               </span>
               <span class="label">{{ row.node.question }}</span>
             </button>
-            <button type="button" class="action" title="从此处分支" aria-label="从此处分支"
+            <button v-if="!readOnly" type="button" class="action" title="从此处分支" aria-label="从此处分支"
               @click="select('branch', row.node.id)">
               <span class="tree-icon" aria-hidden="true"></span>
             </button>
-            <button v-if="row.node.parentId || tree.roots.length > 1" type="button" class="action remove"
+            <button v-if="!remote && (row.node.parentId || tree.roots.length > 1)" type="button" class="action remove"
               title="删除分支" aria-label="删除分支" @click="remove(row.node, $event)">×</button>
           </div>
         </div>
@@ -58,6 +58,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { confirmDelete } from '../../../composables/useToast.js';
 
 const props = defineProps({
+  remote: Boolean, readOnly: Boolean,
   messages: { type: Array, required: true },
   activeId: { type: String, default: '' },
   currentId: { type: String, default: '' },

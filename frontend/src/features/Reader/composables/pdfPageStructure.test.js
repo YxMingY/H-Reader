@@ -426,3 +426,16 @@ test('batch reads preserve order, bound output, mark empty pages and reject inva
   const empty = await readerFor([]).run('read_pdf_pages', { pages: [1] });
   assert.equal(empty.sources[0].text, '');
 });
+
+test('shelf search resumes inside one page and reports unread pages on timeout', async () => {
+  const { reader } = readerFor([line('test '.repeat(7), 50, 650)]);
+  const search = (offset, deadline = Date.now() + 5000) => reader.executeTool({
+    name: 'search_pdf', args: { query: 'test', offset }, deadline, documentId: 'document',
+  }, '/test.pdf');
+  const first = await search(0);
+  assert.equal(first.sources.length, 6);
+  assert.equal(first.nextPage, 1);
+  assert.equal(first.nextOffset, 6);
+  assert.equal((await search(first.nextOffset)).sources.length, 1);
+  assert.equal((await search(3, 1)).nextOffset, 3);
+});

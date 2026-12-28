@@ -4,10 +4,13 @@ import (
 	"sync"
 
 	"hreader/llmkit"
+	"hreader/services/book"
 	"hreader/services/config"
 )
 
 type ChatService struct {
+	Remote    *RemoteBridge
+	Books     *book.BookService
 	mu        sync.Mutex
 	config    *config.Config
 	newClient func(llmkit.Config) (*llmkit.Client, error)

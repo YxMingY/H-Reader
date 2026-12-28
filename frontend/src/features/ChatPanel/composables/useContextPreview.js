@@ -42,7 +42,9 @@ export function useContextPreview(input, requestPreview) {
         if (!current) return;
         const imageRegions = pdfScreenshotRegions(draft.attachments || [], draft.documentId);
         const tree = { parentId: draft.parentId, replaceId: draft.replaceId, readingPage: draft.readingPage };
-        const pdf = draft.documentId && (draft.tools || draft.anchors?.length || imageRegions.length || draft.readingPage) ? {
+        const pdf = draft.scopeType === 'library' && draft.tools ? {
+          ...tree, tools: true, vision: draft.vision,
+        } : draft.documentId && (draft.tools || draft.anchors?.length || imageRegions.length || draft.readingPage) ? {
           ...tree,
           bookPath: draft.bookPath, documentId: draft.documentId,
           pageCount: Number(draft.reader.totalPages) || 0,

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hreader/llmkit"
+
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 
-	release, err := scope.session(sessionID).BeginActivity()
+	release, err := scope.beginActivity(sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -67,6 +68,9 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 	history, err := stored.requestState(&q)
 	if err != nil {
 		return "", err
+	}
+	if scope.ScopeType == chatScopeLibrary {
+		history = filterShelfHistory(history, nil)
 	}
 	conv, err := c.newSessionConversation(history)
 	if err != nil {
@@ -180,7 +184,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		return
 	}
 
-	release, err := scope.session(sessionID).BeginActivity()
+	release, err := scope.beginActivity(sessionID)
 	if err != nil {
 		emit("chat_stream_error", err.Error())
 		return
@@ -197,6 +201,21 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	if err != nil {
 		emit("chat_stream_error", err.Error())
 		return
+	}
+	if scope.ScopeType == chatScopeLibrary {
+		if scope.Peer != "" && q.ReplaceID != "" {
+			emit("chat_stream_error", "请从原回答创建分支")
+			return
+		}
+		if q.shelf != nil {
+			catalog, e := c.catalog(q.shelf.library, q.shelf.folder)
+			if e != nil {
+				emit("chat_stream_error", "无法读取当前书库，请刷新后重试")
+				return
+			}
+			q.shelf.catalog = catalog
+		}
+		history = filterShelfHistory(history, q.shelf)
 	}
 	conv, err := c.newSessionConversation(history)
 	if err != nil {
@@ -252,8 +271,12 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		emit("chat_context", estimated)
 	}, &usage)
 	var sources []PDFSource
-	if pdf {
-		sources, err = c.sendPDFQuestion(ctx, conv, prompts.Sidebar, q, cb, func(progress llmkit.ToolStreamProgress) {
+	if pdf || q.shelf != nil {
+		send := c.sendPDFQuestion
+		if q.shelf != nil {
+			send = c.sendShelfQuestion
+		}
+		sources, err = send(ctx, conv, prompts.Sidebar, q, cb, func(progress llmkit.ToolStreamProgress) {
 			thinking.pause()
 			if progress.DiscardText {
 				full.Reset()
@@ -280,7 +303,14 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		if errors.Is(err, llmkit.ErrEmptyStreamAnswer) || errors.Is(err, llmkit.ErrReasoningLimit) || errors.Is(err, llmkit.ErrOutputLimit) {
 			emit("chat_stream_error", map[string]any{"message": err.Error(), "retryable": true})
 		} else {
-			emit("chat_stream_error", streamErrorMessage(ctx, err))
+			message := streamErrorMessage(ctx, err)
+			if q.shelf != nil {
+				lower := strings.ToLower(message)
+				if strings.Contains(lower, "tool") && (strings.Contains(lower, "support") || strings.Contains(lower, "unknown parameter")) {
+					message = "当前模型无法查阅书库。请关闭查阅后继续普通聊天，或切换支持工具调用的模型。"
+				}
+			}
+			emit("chat_stream_error", message)
 		}
 		return
 	}
@@ -298,7 +328,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	}
 	answer = stored.Messages[len(stored.Messages)-1]
 	answer.ModelTurn = nil
-	autoTitle := shouldGenerateSessionTitle(stored)
+	autoTitle := scope.Peer == "" && shouldGenerateSessionTitle(stored)
 	if autoTitle {
 		stored.Title = extractTitleFromFirstMessage(text)
 	}
@@ -307,7 +337,12 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 		emit("chat_stream_error", streamErrorMessage(ctx, err))
 		return
 	}
-	if err := c.persistSession(scope, stored); err != nil {
+	if scope.Peer != "" {
+		err = c.remoteCall(scope, "append", sessionID, "", stored.Messages[len(stored.Messages)-2:], new(bool))
+	} else {
+		err = c.persistSession(scope, stored)
+	}
+	if err != nil {
 		emit("chat_stream_error", err.Error())
 		return
 	}

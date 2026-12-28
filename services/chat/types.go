@@ -37,6 +37,7 @@ const (
 //   - 快速展示所有会话列表，避免加载完整的消息历史
 //   - 在 UI 中显示会话卡片（标题、时间、预览）
 type ChatSessionSummary struct {
+	LibraryID          string `json:"libraryId,omitempty"`
 	BranchNumber       int    `json:"branchNumber,omitempty"`
 	SessionID          string `json:"session_id"`           // 唯一标识，格式: s_<nanoseconds>
 	ScopeType          string `json:"scope_type"`           // "library" 或 "book"
@@ -110,9 +111,10 @@ type ChatSessionDetail struct {
 // 私有结构体，不直接暴露给前端。
 // 原文件路径仅在进程内使用。
 type chatScopeMeta struct {
-	ScopeType string // "library" 或 "book"
-	BookHash  string // 书籍内容 SHA1 哈希（仅 book 作用域）
-	BookPath  string // 原始书籍文件路径（仅 book 作用域）
+	LibraryID, Peer string
+	ScopeType       string // "library" 或 "book"
+	BookHash        string // 书籍内容 SHA1 哈希（仅 book 作用域）
+	BookPath        string // 原始书籍文件路径（仅 book 作用域）
 }
 
 // annotationSync represents a pin edit or an interrupted V1 operation.
@@ -133,6 +135,7 @@ type editedMessagePins struct {
 //   - LLM 状态（用于恢复对话上下文）
 //   - UI 消息列表（用于前端渲染）
 type storedChatSession struct {
+	LibraryID             string `json:"libraryId,omitempty"`
 	rows                  []json.RawMessage
 	TreeVersion           int                 `json:"treeVersion,omitempty"`
 	StateTip              string              `json:"stateTip,omitempty"`

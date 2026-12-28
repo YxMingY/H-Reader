@@ -397,6 +397,7 @@ func (q *editQueue) overlay(l *ZoteroLibrary) {
 func (a *BookService) ReadZoteroLibrary(dir string) (ZoteroLibrary, error) {
 	a.editor.Lock()
 	defer a.editor.Unlock()
+	a.chatZotero = nil
 	l, err := readBaseZotero(dir)
 	if err != nil || l.LocalAPISetup != "" {
 		return l, err
@@ -418,6 +419,7 @@ func (a *BookService) ReadZoteroLibrary(dir string) (ZoteroLibrary, error) {
 			break
 		}
 	}
+	a.chatZoteroRoot, a.chatZotero = dir, &l
 	return l, nil
 }
 func (e *zoteroEditor) offlineChange(id, root string, changes []ZoteroChange, undo string) (ZoteroResult, error) {

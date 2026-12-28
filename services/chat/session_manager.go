@@ -30,16 +30,31 @@ import (
 func (c *ChatService) ListSessions(scopeType, bookPath string) ([]ChatSessionSummary, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lockedListSessions(scopeType, bookPath)
+}
+func (c *ChatService) lockedListSessions(scopeType, bookPath string) ([]ChatSessionSummary, error) {
 
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
 		return nil, err
 	}
 
+	if scope.Peer != "" {
+		var list []ChatSessionSummary
+		err := c.remoteCall(scope, "list", "", "", nil, &list)
+		return list, err
+	}
 	if err := database.MigrateConversationTrees(scope.BookHash); err != nil {
 		return nil, err
 	}
-	return database.Headers[ChatSessionSummary](scope.BookHash, false)
+	headers, err := database.Headers[ChatSessionSummary](scope.BookHash, false)
+	result := headers[:0]
+	for _, h := range headers {
+		if h.LibraryID == scope.LibraryID {
+			result = append(result, h)
+		}
+	}
+	return result, err
 }
 
 // CreateSession 创建新的会话
@@ -53,12 +68,20 @@ func (c *ChatService) ListSessions(scopeType, bookPath string) ([]ChatSessionSum
 func (c *ChatService) CreateSession(scopeType, bookPath, title string) (ChatSessionSummary, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lockedCreateSession(scopeType, bookPath, title)
+}
+func (c *ChatService) lockedCreateSession(scopeType, bookPath, title string) (ChatSessionSummary, error) {
 
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
 		return ChatSessionSummary{}, err
 	}
 
+	if scope.Peer != "" {
+		var h ChatSessionSummary
+		err := c.remoteCall(scope, "create", "", title, nil, &h)
+		return h, err
+	}
 	now := time.Now().Format(time.RFC3339)
 	sessionID := makeSessionID()
 	name := strings.TrimSpace(title)
@@ -67,10 +90,10 @@ func (c *ChatService) CreateSession(scopeType, bookPath, title string) (ChatSess
 	}
 
 	stored := &storedChatSession{
-		SchemaVersion: chatStoreSchemaVersion,
-		SessionID:     sessionID,
-		ScopeType:     scope.ScopeType,
-		BookHash:      scope.BookHash,
+		SchemaVersion: chatStoreSchemaVersion, LibraryID: scope.LibraryID,
+		SessionID: sessionID,
+		ScopeType: scope.ScopeType,
+		BookHash:  scope.BookHash,
 
 		Title:              name,
 		CreatedAt:          now,
@@ -105,6 +128,9 @@ func (c *ChatService) LoadSession(scopeType, bookPath, sessionID string) (ChatSe
 func (c *ChatService) LoadSessionPath(scopeType, bookPath, sessionID, tipID string) (ChatSessionDetail, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lockedLoadSessionPath(scopeType, bookPath, sessionID, tipID)
+}
+func (c *ChatService) lockedLoadSessionPath(scopeType, bookPath, sessionID, tipID string) (ChatSessionDetail, error) {
 
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
@@ -180,6 +206,9 @@ func (c *ChatService) DeleteEmptySession(scopeType, bookPath, sessionID string) 
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
 	if stored != nil && (len(stored.Messages) > 0 || stored.MessageCount > 0) {
 		return false, nil
 	}
@@ -190,6 +219,14 @@ func (c *ChatService) DeleteEmptySession(scopeType, bookPath, sessionID string) 
 }
 
 func (c *ChatService) deleteStoredSession(scope *chatScopeMeta, sessionID string) error {
+	if scope.Peer != "" {
+		return fmt.Errorf("仅书库所属设备可删除会话")
+	}
+	if scope.ScopeType == chatScopeLibrary {
+		if _, err := c.loadStoredSession(scope, sessionID); err != nil {
+			return err
+		}
+	}
 	return scope.session(sessionID).Delete()
 }
 
@@ -211,12 +248,18 @@ func (c *ChatService) deleteStoredSession(scope *chatScopeMeta, sessionID string
 func (c *ChatService) UpdateSessionTitle(scopeType, bookPath, sessionID, title string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lockedUpdateSessionTitle(scopeType, bookPath, sessionID, title)
+}
+func (c *ChatService) lockedUpdateSessionTitle(scopeType, bookPath, sessionID, title string) error {
 
 	scope, err := c.resolveScope(scopeType, bookPath)
 	if err != nil {
 		return err
 	}
 
+	if scope.Peer != "" {
+		return c.remoteCall(scope, "rename", sessionID, title, nil, new(bool))
+	}
 	release, err := scope.session(sessionID).BeginActivity()
 	if err != nil {
 		return err

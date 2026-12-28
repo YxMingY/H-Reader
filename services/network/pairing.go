@@ -10,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -198,6 +199,20 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		l.rpc.writeVersion = negotiatedWrite(me, other)
 		l.rpc.generation = p.Generation
 		l.rpc.library = version >= 3 && me.Library == 1 && other.Library == 1
+		l.rpc.chatMode = func(library string) string {
+			m.Lock()
+			defer m.Unlock()
+			peer, ok := m.cfg.Peers[id]
+			if ok && m.online[id] == l && peer.Generation == p.Generation && ctx.Err() == nil && peer.sharesLibrary(library) {
+				for _, grant := range strings.Split(peer.Chats, ",") {
+					key, mode, _ := strings.Cut(grant, ":")
+					if key == library {
+						return mode
+					}
+				}
+			}
+			return ""
+		}
 		l.rpc.shares = func(library string) bool {
 			m.Lock()
 			defer m.Unlock()

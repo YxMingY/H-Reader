@@ -552,6 +552,10 @@ const selectBook = (book) => {
 
 const bookGrid = ref(null);
 defineExpose({
+  chatLibrary: computed(() => activeLibrary.value?.id || ''),
+  chatName: computed(() => current.value ? current.value.path : activeLibrary.value?.name),
+  chatMode: computed(() => current.value ? sources.value.find(s => s.id === current.value.id)?.Chats || 'none' : 'local'),
+  chatFolder: activeFolder,
   chooseDir,
   refreshProgress: hashes => bookGrid.value?.refreshProgress(hashes),
 });

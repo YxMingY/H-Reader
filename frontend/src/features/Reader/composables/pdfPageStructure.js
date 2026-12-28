@@ -139,7 +139,7 @@ export function buildPageStructure(items, page, documentId, view) {
   return { page, version: STRUCTURE_VERSION, bounds: pageBounds, blocks };
 }
 
-export function searchStructure(structure, query, limit = 6) {
+export function searchStructure(structure, query, limit = 6, allOccurrences = false) {
   const groups = new Map();
   for (const block of structure.blocks) {
     const key = block.uncertain ? block.blockId : `${block.region}/${block.kind}`;
@@ -158,11 +158,15 @@ export function searchStructure(structure, query, limit = 6) {
       text += clean(block.text);
       return { block, start, end: text.length };
     });
-    const index = text.toLowerCase().indexOf(needle);
-    if (index < 0) continue;
-    for (const span of spans.filter(span => span.start < index + needle.length && span.end > index)) {
-      matches.push({ ...span.block, text: text.slice(Math.max(span.start, index - 100), Math.min(span.end, index + needle.length + 160)) });
-      if (matches.length === limit) return matches;
+    if (!needle) continue;
+    const haystack = text.toLowerCase();
+    for (let index = haystack.indexOf(needle); index >= 0; index = haystack.indexOf(needle, index + needle.length)) {
+      const overlapping = spans.filter(span => span.start < index + needle.length && span.end > index);
+      for (const span of overlapping) {
+        matches.push({ ...span.block, text: text.slice(Math.max(span.start, index - 100), Math.min(span.end, index + needle.length + 160)) });
+        if (matches.length === limit) return matches;
+      }
+      if (!allOccurrences) break;
     }
   }
   return matches;

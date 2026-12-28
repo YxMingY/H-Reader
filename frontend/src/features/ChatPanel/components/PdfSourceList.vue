@@ -8,7 +8,7 @@ const expanded = ref(false);
 watch(() => props.sources, () => { expanded.value = false; });
 const visible = computed(() => (expanded.value ? props.sources : props.sources.slice(0, 4)).map(source => {
   const icon = sourceIcons[source.sourceType];
-  const label = pdfSourceLabel(source);
+  const label = (source.bookTitle ? '《' + source.bookTitle + '》 · ' : '') + pdfSourceLabel(source);
   return { source, icon, label, title: [icon?.name, label, source.id].filter(Boolean).join(' · ') };
 }));
 </script>
@@ -17,7 +17,7 @@ const visible = computed(() => (expanded.value ? props.sources : props.sources.s
   <div class="pdf-message-sources">
     <button v-for="{ source, icon, label, title } in visible" :key="source.id"
       class="pdf-source-link" type="button" :title="title" :aria-label="title"
-      :disabled="!documentId || source.documentId !== documentId" @click="$emit('locate', source)">
+      :disabled="!source.shelfId && (!documentId || source.documentId !== documentId)" @click="$emit('locate', source)">
       <svg v-if="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path :d="icon.path" />
@@ -42,7 +42,7 @@ const visible = computed(() => (expanded.value ? props.sources : props.sources.s
 .pdf-source-link {
   display: inline-flex;
   align-items: center;
-  white-space: nowrap;
+  max-width: 100%; overflow-wrap: anywhere; text-align: left;
   gap: 5px;
   padding: 2px 0;
   border: 0;

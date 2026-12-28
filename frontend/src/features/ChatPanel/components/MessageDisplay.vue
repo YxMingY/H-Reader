@@ -81,7 +81,7 @@
           <div v-if="message.content" class="chat-message-content">{{ message.content }}</div>
         </div>
         <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
-          :document-id="readerRef?.getPdfDocumentId?.()" @locate="readerRef?.showPdfSource($event)" />
+          :document-id="readerRef?.getPdfDocumentId?.()" @locate="$event.shelfId ? openShelfSource?.($event) : readerRef?.showPdfSource($event)" />
 
         <div class="message-actions">
           <button
@@ -118,7 +118,7 @@
             </svg>
           </button>
           <button
-            v-if="message.role === 'user' && isLastRound(index)"
+            v-if="message.role === 'user' && isLastRound(index) && !remote"
             type="button"
             class="action-btn"
             :disabled="continuationDisabled"
@@ -131,7 +131,7 @@
             </svg>
           </button>
           <button
-            v-if="(message.role === 'user' || message.role === 'assistant') && isLastRound(index)"
+            v-if="(message.role === 'user' || message.role === 'assistant') && isLastRound(index) && !remote"
             type="button"
             class="action-btn"
             :disabled="continuationDisabled"
@@ -185,6 +185,8 @@ import { copyCodeBlock, copyText } from '../composables/chatCopy';
 // ========================================
 
 const props = defineProps({
+  remote: Boolean,
+  openShelfSource: Function,
   continuationDisabled: Boolean,
   treeMessages: { type: Array, default: () => [] },
   siblings: { type: Map, default: () => new Map() },

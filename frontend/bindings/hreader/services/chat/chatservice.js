@@ -9,6 +9,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as llmkit$0 from "../../llmkit/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as book$0 from "../book/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -230,6 +233,18 @@ export function LoadSessionPath(scopeType, bookPath, sessionID, tipID) {
 }
 
 /**
+ * A bridge request can read only the document of an outstanding tool call.
+ * @param {string} requestID
+ * @param {string} callID
+ * @returns {$CancellablePromise<string>}
+ */
+export function LoadShelfPDF(requestID, callID) {
+    return $Call.ByID(3880411133, requestID, callID).then(/** @type {($result: any) => any} */(($result) => {
+        return $Create.ByteSlice($result);
+    }));
+}
+
+/**
  * PrepareSessionMessageEdit is the legacy two-step API. New clients pass
  * replaceId on the send itself, so cancellation leaves even the old leaf intact.
  * @param {string} scopeType
@@ -255,6 +270,17 @@ export function PrepareSessionMessageEdit(scopeType, bookPath, sessionID) {
 export function PreviewSessionQuestion(scopeType, bookPath, sessionID, message, imageCount, pdf) {
     return $Call.ByID(3625152075, scopeType, bookPath, sessionID, message, imageCount, pdf).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType9($result);
+    }));
+}
+
+/**
+ * @param {string} library
+ * @param {string} id
+ * @returns {$CancellablePromise<book$0.BookInfo>}
+ */
+export function ResolveShelfSource(library, id) {
+    return $Call.ByID(3360450806, library, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType10($result);
     }));
 }
 
@@ -368,7 +394,7 @@ export function SetInlineUnderlineHidden(bookPath, id, hidden) {
  */
 export function SetSessionContextBudget(scopeType, bookPath, sessionID, budget) {
     return $Call.ByID(965985315, scopeType, bookPath, sessionID, budget).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType10($result);
+        return $$createType11($result);
     }));
 }
 
@@ -382,7 +408,7 @@ export function SetSessionContextBudget(scopeType, bookPath, sessionID, budget) 
  */
 export function SetSessionLimits(scopeType, bookPath, sessionID, input, output) {
     return $Call.ByID(622294575, scopeType, bookPath, sessionID, input, output).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType10($result);
+        return $$createType11($result);
     }));
 }
 
@@ -448,6 +474,16 @@ export function StreamSessionQuestion(scopeType, bookPath, sessionID, message, i
 }
 
 /**
+ * @param {string} library
+ * @param {string} folder
+ * @param {$models.PDFQuestion} q
+ * @returns {$CancellablePromise<void>}
+ */
+export function StreamShelfSessionQuestion(library, folder, q) {
+    return $Call.ByID(3911307491, library, folder, q);
+}
+
+/**
  * StreamTreeQuestion accepts branch metadata without enabling any PDF tools.
  * @param {string} scopeType
  * @param {string} bookPath
@@ -503,4 +539,5 @@ const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = $Create.Array($$createType1);
 const $$createType8 = $models.ChatSessionDetail.createFrom;
 const $$createType9 = llmkit$0.ContextPreview.createFrom;
-const $$createType10 = $models.SessionContext.createFrom;
+const $$createType10 = book$0.BookInfo.createFrom;
+const $$createType11 = $models.SessionContext.createFrom;

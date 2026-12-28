@@ -24,7 +24,7 @@ const block = 512 << 10
 var denied = errors.New("书库未共享或已移除")
 var stale = errors.New("远程文件不可用或已变化，请刷新书库")
 
-type Source struct{ ID, Name, Kind, Proof string }
+type Source struct{ ID, Name, Kind, Proof, Chats string }
 type File struct {
 	ID, Relative, Version string
 	Size                  int64
@@ -143,7 +143,7 @@ func (s *Server) Handle(ctx context.Context, method string, data json.RawMessage
 			continue
 		}
 		if method == "library.list" {
-			src := Source{ID: e.ID, Name: e.Name, Kind: e.Kind}
+			src := Source{ID: e.ID, Name: e.Name, Kind: e.Kind, Chats: c.ChatMode(e.ID)}
 			if e.Kind == "zotero" {
 				src.Proof = book.AccountProof(e.Path, c.KeyDigestSecret())
 			}

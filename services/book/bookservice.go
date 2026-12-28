@@ -23,10 +23,13 @@ type BookInfo struct {
 
 // BookService 书籍服务
 type BookService struct {
-	imports importHistory
-	editor  zoteroEditor
-	cache   shelfCache
-	changes libraryWatcher
+	// Last desktop Zotero listing, guarded by editor. Reading tools never contact Zotero.
+	chatZotero     *ZoteroLibrary
+	chatZoteroRoot string
+	imports        importHistory
+	editor         zoteroEditor
+	cache          shelfCache
+	changes        libraryWatcher
 }
 
 func (a *BookService) ChooseDir() (string, error) {

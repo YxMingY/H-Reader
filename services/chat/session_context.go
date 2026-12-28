@@ -231,6 +231,9 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	if err != nil {
 		return llmkit.ContextPreview{}, err
 	}
+	if scope.ScopeType == chatScopeLibrary && !q.Tools {
+		history = filterShelfHistory(history, nil)
+	}
 	if history != "" {
 		if err := conv.ImportJSON(history); err != nil {
 			return llmkit.ContextPreview{}, err
@@ -255,7 +258,11 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 		pdf = nil
 	}
 	var options *llmkit.ToolStreamOptions
-	if pdf != nil {
+	if scope.ScopeType == chatScopeLibrary && q.Tools {
+		conv.SetSystemPrompt(prompts.Sidebar + "\n\n" + shelfPrompt)
+		prepared := shelfOptions(q, "Shelf snapshot", nil)
+		options = &prepared
+	} else if pdf != nil {
 		if err := pdf.validateSelections(); err != nil {
 			return llmkit.ContextPreview{}, err
 		}

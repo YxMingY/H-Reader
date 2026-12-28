@@ -203,6 +203,16 @@ export function ResumeSync(id) {
 /**
  * @param {string} peer
  * @param {string} id
+ * @param {string} mode
+ * @returns {$CancellablePromise<void>}
+ */
+export function ShareChats(peer, id, mode) {
+    return $Call.ByID(1581999141, peer, id, mode);
+}
+
+/**
+ * @param {string} peer
+ * @param {string} id
  * @param {boolean} enable
  * @returns {$CancellablePromise<void>}
  */

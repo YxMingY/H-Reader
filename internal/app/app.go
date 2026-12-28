@@ -20,6 +20,7 @@ func init() {
 func Run(assets fs.FS) error {
 	chats := &chat.ChatService{}
 	devices := newNetworkService(chats)
+	chats.Books = devices.shelf.Books
 	defer closeDatabaseOnExit()
 	if devices.manager != nil {
 		defer devices.manager.Close()

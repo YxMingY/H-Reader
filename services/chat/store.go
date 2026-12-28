@@ -98,6 +98,14 @@ func extractTitleFromFirstMessage(message string) string {
 // 路径解析
 // ============================================================================
 
+func (s *chatScopeMeta) beginActivity(id string) (func(), error) {
+	// Remote writes are reserved by the owning service when the new round arrives.
+	if s.Peer != "" {
+		return func() {}, nil
+	}
+	return s.session(id).BeginActivity()
+}
+
 func (s *chatScopeMeta) session(id string) database.Session {
 	return database.Session{Book: s.BookHash, ID: id}
 }
@@ -116,9 +124,14 @@ func (s *chatScopeMeta) session(id string) database.Session {
 func (c *ChatService) resolveScope(scopeType, bookPath string) (*chatScopeMeta, error) {
 	normalizedScope := normalizeScopeType(scopeType)
 	if normalizedScope == chatScopeLibrary {
-		return &chatScopeMeta{
-			ScopeType: chatScopeLibrary,
-		}, nil
+		s := &chatScopeMeta{ScopeType: chatScopeLibrary, LibraryID: bookPath}
+		if peer, id, ok := strings.Cut(bookPath, "/"); ok {
+			if peer == "" || id == "" || c.Remote == nil {
+				return nil, fmt.Errorf("远程书库不可用")
+			}
+			s.Peer, s.LibraryID = peer, id
+		}
+		return s, nil
 	}
 
 	if normalizedScope != chatScopeBook {
@@ -157,7 +170,7 @@ func (c *ChatService) resolveScope(scopeType, bookPath string) (*chatScopeMeta, 
 //   - 会话摘要对象
 func summaryFromStoredSession(s *storedChatSession) ChatSessionSummary {
 	return ChatSessionSummary{
-		SessionID:          s.SessionID,
+		SessionID: s.SessionID, LibraryID: s.LibraryID,
 		ScopeType:          s.ScopeType,
 		BookHash:           s.BookHash,
 		BookPath:           s.BookPath,
@@ -174,6 +187,19 @@ func (c *ChatService) loadStoredSession(scope *chatScopeMeta, sessionID string) 
 		return nil, fmt.Errorf("session id is required")
 	}
 
+	if scope.Peer != "" {
+		var d ChatSessionDetail
+		if err := c.remoteCall(scope, "load", sessionID, "", nil, &d); err != nil {
+			return nil, err
+		}
+		for i := range d.TreeMessages {
+			for j := range d.TreeMessages[i].PDFSources {
+				src := &d.TreeMessages[i].PDFSources[j]
+				src.ShelfID = scope.Peer + "/" + scope.LibraryID
+			}
+		}
+		return &storedChatSession{LibraryID: scope.LibraryID, SessionID: sessionID, ScopeType: chatScopeLibrary, TreeVersion: 1, Title: d.Summary.Title, CreatedAt: d.Summary.CreatedAt, UpdatedAt: d.Summary.UpdatedAt, Messages: d.TreeMessages, MessageCount: len(d.TreeMessages)}, nil
+	}
 	var raw json.RawMessage
 	if err := scope.session(sessionID).Load(&raw); err != nil {
 		return nil, err
@@ -196,6 +222,9 @@ func (c *ChatService) loadStoredSession(scope *chatScopeMeta, sessionID string) 
 	doc := sessionRows{storedChatSession: &stored}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
+	}
+	if stored.LibraryID != scope.LibraryID {
+		return nil, fmt.Errorf("会话不属于当前书库")
 	}
 	stored.rows = doc.Messages
 	stored.Messages = make([]ChatMessageRecord, 0, len(doc.Messages))
@@ -232,6 +261,9 @@ func (c *ChatService) loadStoredSession(scope *chatScopeMeta, sessionID string) 
 
 // Persist the session, messages and model state in one transaction.
 func (c *ChatService) persistSession(scope *chatScopeMeta, stored *storedChatSession) error {
+	if scope.Peer != "" {
+		return fmt.Errorf("请在书库所属设备修改此项")
+	}
 	stored.SchemaVersion = chatStoreSchemaVersion
 	tree, err := indexTree(stored.Messages)
 	if err != nil {

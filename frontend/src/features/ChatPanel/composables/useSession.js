@@ -203,7 +203,9 @@ const loadSession = async (sessionId, options = {}) => {
 const createSession = async () => {
   errorMessage.value = '';
   try {
+    const scope = props.bookKey;
     const summary = await ChatService.CreateSession(props.scopeType, scopeBookPath.value, '');
+    if (scope !== props.bookKey) return null;
     newSessionIds.add(summary.session_id);
     upsertSessionSummary(summary);
     return summary;
@@ -243,7 +245,7 @@ const createSessionAndEnter = async () => {
 const backToSessions = async () => {
   if (!canLeaveSession() || loadingMessages.value) return;
   const sessionId = activeSessionId.value;
-  if (newSessionIds.has(sessionId) && !messages.value.length) {
+  if (!props.shelfId?.includes('/') && newSessionIds.has(sessionId) && !messages.value.length) {
     returningToSessions.value = true;
     try {
       const removed = await ChatService.DeleteEmptySession(props.scopeType, scopeBookPath.value, sessionId);

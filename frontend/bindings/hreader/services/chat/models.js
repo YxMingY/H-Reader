@@ -556,6 +556,13 @@ export class ChatSessionSummary {
         if (/** @type {any} */(false)) {
             /**
              * @member
+             * @type {string | undefined}
+             */
+            this["libraryId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
              * @type {number | undefined}
              */
             this["branchNumber"] = undefined;
@@ -1390,6 +1397,27 @@ export class PDFSource {
              * @member
              * @type {string | undefined}
              */
+            this["shelfId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["bookId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["bookTitle"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
             this["sourceType"] = undefined;
         }
         if (/** @type {any} */(false)) {
@@ -1514,18 +1542,18 @@ export class PDFSource {
      * @returns {PDFSource}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType24;
-        const $$createField12_0 = $$createType31;
-        const $$createField13_0 = $$createType31;
+        const $$createField8_0 = $$createType24;
+        const $$createField15_0 = $$createType31;
+        const $$createField16_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
-            $$parsedSource["rects"] = $$createField5_0($$parsedSource["rects"]);
+            $$parsedSource["rects"] = $$createField8_0($$parsedSource["rects"]);
         }
         if ("before" in $$parsedSource) {
-            $$parsedSource["before"] = $$createField12_0($$parsedSource["before"]);
+            $$parsedSource["before"] = $$createField15_0($$parsedSource["before"]);
         }
         if ("after" in $$parsedSource) {
-            $$parsedSource["after"] = $$createField13_0($$parsedSource["after"]);
+            $$parsedSource["after"] = $$createField16_0($$parsedSource["after"]);
         }
         return new PDFSource(/** @type {Partial<PDFSource>} */($$parsedSource));
     }
@@ -1537,6 +1565,41 @@ export class PDFToolResult {
      * @param {Partial<PDFToolResult>} [$$source = {}] - The source object to create the PDFToolResult.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["fingerprint"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["pageCount"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["nextPage"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["nextOffset"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["notice"] = undefined;
+        }
         if (/** @type {any} */(false)) {
             /**
              * @member
@@ -1603,18 +1666,18 @@ export class PDFToolResult {
      * @returns {PDFToolResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType33;
-        const $$createField1_0 = $$createType34;
-        const $$createField5_0 = $$createType16;
+        const $$createField5_0 = $$createType33;
+        const $$createField6_0 = $$createType34;
+        const $$createField10_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("outline" in $$parsedSource) {
-            $$parsedSource["outline"] = $$createField0_0($$parsedSource["outline"]);
+            $$parsedSource["outline"] = $$createField5_0($$parsedSource["outline"]);
         }
         if ("unreadPages" in $$parsedSource) {
-            $$parsedSource["unreadPages"] = $$createField1_0($$parsedSource["unreadPages"]);
+            $$parsedSource["unreadPages"] = $$createField6_0($$parsedSource["unreadPages"]);
         }
         if ("sources" in $$parsedSource) {
-            $$parsedSource["sources"] = $$createField5_0($$parsedSource["sources"]);
+            $$parsedSource["sources"] = $$createField10_0($$parsedSource["sources"]);
         }
         return new PDFToolResult(/** @type {Partial<PDFToolResult>} */($$parsedSource));
     }

@@ -14,6 +14,9 @@ import (
 )
 
 func (s *NetworkService) handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
+	if method == "library.chat" {
+		return s.serveChat(ctx, data)
+	}
 	if strings.HasPrefix(method, "library.") {
 		return s.shelf.Handle(ctx, method, data)
 	}
@@ -58,7 +61,7 @@ func (s *NetworkService) libraryChannel(id string) (*network.Channel, error) {
 	return ch, nil
 }
 
-type remoteSource struct{ ID, Name, Kind, Local string }
+type remoteSource struct{ ID, Name, Kind, Local, Chats string }
 
 func (s *NetworkService) sources(ctx context.Context, ch *network.Channel) ([]remoteSource, error) {
 	var list []remotelibrary.Source
@@ -77,7 +80,7 @@ func (s *NetworkService) sources(ctx context.Context, ch *network.Channel) ([]re
 	}
 	var out []remoteSource
 	for _, x := range list {
-		src := remoteSource{ID: x.ID, Name: x.Name, Kind: x.Kind}
+		src := remoteSource{ID: x.ID, Name: x.Name, Kind: x.Kind, Chats: x.Chats}
 		if x.Kind == "zotero" && x.Proof != "" {
 			src.Local = local[x.Proof]
 		}

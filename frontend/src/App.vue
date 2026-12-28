@@ -164,6 +164,13 @@
         <ChatPanel
           ref="chatPanelRef"
           :scope-type="chatScopeType"
+          :shelf-id="legacyChats ? '' : bookshelfRef?.chatLibrary"
+          :shelf-name="legacyChats ? '旧版共享会话' : bookshelfRef?.chatName"
+          :chat-mode="legacyChats ? 'local' : bookshelfRef?.chatMode"
+          :legacy-chats="legacyChats"
+          @toggle-legacy="legacyChats = !legacyChats"
+          :shelf-folder="bookshelfRef?.chatFolder"
+          :open-shelf-source="openShelfSource"
           :book-path="currentBookPath"
           :book-title="currentBookTitle"
           :book-key="chatScopeKey"
@@ -421,7 +428,15 @@ async function refreshSynchronizedData(records) {
 const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => profile.hasKey));
 
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
-const chatScopeKey = computed(() => (view.value === 'reader' ? currentBookPath.value : 'library'));
+const legacyChats = ref(false);
+let lastChatShelf;
+watchEffect(() => {
+  const key = bookshelfRef.value?.chatLibrary;
+  if (key !== lastChatShelf) legacyChats.value = false;
+  lastChatShelf = key;
+});
+const chatScopeKey = computed(() => view.value === 'reader' ? currentBookPath.value :
+  legacyChats.value ? 'legacy' : [bookshelfRef.value?.chatLibrary, bookshelfRef.value?.chatMode].join(':'));
 
 // 页码输入框可能还在编辑中，聊天只使用当前文档在 Reader 中的实际页码。
 const chatCurrentPage = computed(() => {
@@ -537,6 +552,18 @@ onBeforeUnmount(() => {
  * @param {Object} book - 书籍对象，包含 title 和 path 属性
  */
 let bookRequest = 0;
+let pendingSource;
+async function openShelfSource(source) {
+  const active = () => view.value === 'library' && bookshelfRef.value?.chatLibrary === source.shelfId;
+  if (!active()) return alert('请切回引用所属的书库。');
+  try {
+    const book = await ChatService.ResolveShelfSource(source.shelfId, source.bookId);
+    if (!active() || chatPanelRef.value?.canLeaveSession?.() === false) return;
+    pendingSource = source;
+    await openBook(book);
+    return view.value === 'reader';
+  } catch { alert('引用文件已移动、更新或不可用。'); }
+}
 const openBook = async (book) => {
   if (chatPanelRef.value?.canLeaveSession?.() === false) return;
   const request = ++bookRequest;
@@ -569,6 +596,7 @@ const openBook = async (book) => {
     pdfSource.value = URL.createObjectURL(blob);
   } catch (err) {
     if (request !== bookRequest) return;
+    pendingSource = null;
     alert('无法打开文件：' + err.message);
     goBack();
   }
@@ -591,7 +619,12 @@ const goBack = async () => {
 };
 
 const onPDFLoaded = (pdf) => {
-  console.log(pdf.numPages); 
+  const source = pendingSource;
+  pendingSource = null;
+  if (source) {
+    if (source.documentId === pdf.fingerprints[0]) readerRef.value?.showPdfSource(source);
+    else alert('文档已变更，无法定位原引用。');
+  }
   totalPages.value = pdf.numPages;
 };
 

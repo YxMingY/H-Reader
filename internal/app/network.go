@@ -21,6 +21,7 @@ import (
 )
 
 type NetworkService struct {
+	chats          *chat.ChatService
 	shelf          remotelibrary.Server
 	downloads      remotelibrary.Client
 	manager        *network.Manager
@@ -34,6 +35,10 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 	path, err := storage.Path("network", "identity.json")
 	s := &NetworkService{err: err, sync: syncer.New()}
 	s.shelf.Books = &book.BookService{}
+	s.chats = chats
+	if chats != nil {
+		chats.Remote = &chat.RemoteBridge{Call: s.chatCall, Catalog: s.chatCatalog}
+	}
 	if err == nil {
 		s.sync.OnWrite(func(change syncer.WriteNotice) {
 			for _, record := range change.Records {

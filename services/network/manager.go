@@ -401,6 +401,7 @@ func (m *Manager) ShareLibrary(id, library string, enabled bool) error {
 	}
 	if !enabled {
 		ids = append(ids, library)
+		p.Chats = chatGrants(p.Chats, library, "")
 	}
 	p.Excluded = strings.Join(ids, ",")
 	return m.savePeer(id, p)
@@ -423,4 +424,33 @@ func (p Peer) sharesLibrary(id string) bool {
 		}
 	}
 	return true
+}
+
+func (m *Manager) ShareChats(peer, library, mode string) error {
+	m.Lock()
+	defer m.Unlock()
+	p, ok := m.cfg.Peers[peer]
+	if !ok || !p.sharesLibrary(library) || library == "" || strings.ContainsAny(library, ",:/") || (mode != "read" && mode != "write" && mode != "") {
+		return errors.New("无效的书库会话权限")
+	}
+	p.Chats = chatGrants(p.Chats, library, mode)
+	return m.savePeer(peer, p)
+}
+func chatGrants(value, id, mode string) string {
+	var grants []string
+	for _, entry := range strings.Split(value, ",") {
+		if entry != "" && !strings.HasPrefix(entry, id+":") {
+			grants = append(grants, entry)
+		}
+	}
+	if mode != "" {
+		grants = append(grants, id+":"+mode)
+	}
+	return strings.Join(grants, ",")
+}
+func (c *Channel) ChatMode(id string) string {
+	if !c.Shares(id) || c.chatMode == nil {
+		return ""
+	}
+	return c.chatMode(id)
 }

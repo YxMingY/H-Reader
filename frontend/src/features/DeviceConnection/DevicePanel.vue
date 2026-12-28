@@ -114,11 +114,20 @@ async function remove(id) {
         <template v-if="editing===id">
           <p>共享给此设备的书库 · 对方可阅读和下载 PDF，已下载的副本会保留。</p>
           <p v-if="state.online[id] && !state.libraries?.[id]">对方需升级 H-Reader 才能访问书库。</p>
-          <label v-for="entry in sources" :key="entry.id" style="display:block" :title="entry.path">
+          <div v-for="entry in sources" :key="entry.id">
+          <label style="display:block" :title="entry.path">
             <input type="checkbox" :checked="!peer.Excluded?.split(',').includes(entry.id)"
               @change="run(()=>api.ShareLibrary(id,entry.id,$event.target.checked))">
             {{entry.name}} · {{entry.kind==='zotero'?'Zotero':entry.path}}
           </label>
+          <label v-if="!peer.Excluded?.split(',').includes(entry.id)">AI 会话
+            <select :value="peer.Chats?.split(',').find(x=>x.startsWith(entry.id+':'))?.split(':')[1] || ''"
+              @change="run(()=>api.ShareChats(id,entry.id,$event.target.value))">
+              <option value="">不共享</option><option value="read">只读</option><option value="write">查看与续聊</option>
+            </select>
+          </label>
+          </div>
+          <p>允许续聊后，对方可将历史和资料发送给其所选模型，并可新建会话、追加回答和改标题。</p>
           <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
           <p v-if="defaults?.Peer === 'repair'">配对记录较旧，请重新配对以启用默认同步。</p>
           <p v-if="defaults?.PendingUnknown">暂时无法核对待处理配置，稍后自动重试。</p>

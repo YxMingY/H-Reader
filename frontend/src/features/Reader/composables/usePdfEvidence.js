@@ -238,17 +238,31 @@ export function usePdfEvidence({ pdfDoc, bookPath, pageCanvasRefs, GoToPage, get
         const word = typeof args.query === 'string' && args.query.trim().toLowerCase();
         if (!word || word.length > 200) throw new Error('请输入要查找的词或短语');
         const sources = [];
-        for (let page = 1; page <= doc.numPages && sources.length < 6; page++) {
+        const shelf = !!request.deadline;
+        const start = shelf ? args.startPage ?? 1 : 1;
+        const offset = shelf ? args.offset ?? 0 : 0;
+        const limit = shelf && args.hitLimit ? Math.min(6, args.hitLimit) : 6;
+        if (!validPage(start) || !Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的搜索位置');
+        let hasText = false;
+        for (let page = start; page <= doc.numPages && sources.length < limit; page++) {
+          if (shelf && Date.now() >= request.deadline) return { sources, nextPage: page, nextOffset: page === start ? offset : 0 };
           ensureActive();
           const structure = await pageStructure(doc, page);
+          hasText ||= structure.blocks.length > 0;
+          const skip = page === start ? offset : 0;
+          const remaining = limit - sources.length;
+          const matches = searchStructure(structure, word, skip + remaining + 1, shelf).slice(skip);
+          if (!matches.length) continue;
           const { reading, toDisplay } = await pageReading(doc, page);
-          sources.push(...searchStructure(structure, word, 6 - sources.length).map(match => ({
+          sources.push(...matches.slice(0, remaining).map(match => ({
             page, rects: match.rects, text: match.text, sourceType: 'search',
             part: selectionPart(reading, match.rects.map(toDisplay)), layout: reading.layout,
           })));
+          if (shelf && matches.length > remaining) return { sources, nextPage: page, nextOffset: skip + remaining };
+          if (shelf && sources.length === limit && page < doc.numPages) return { sources, nextPage: page + 1 };
         }
         ensureActive();
-        return { sources };
+        return shelf && !hasText ? { sources, notice: 'NO_TEXT' } : { sources };
       }
       case 'read_pdf_page': // Legacy calls in saved conversations.
       case 'read_pdf_half': {

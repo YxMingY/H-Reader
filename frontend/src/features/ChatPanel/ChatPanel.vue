@@ -16,7 +16,7 @@
           <input v-if="editingSessionId === activeSessionId" :ref="el => setTitleInput(activeSessionId, el)" v-model="titleDraft"
             class="chat-session-heading-input" aria-label="会话名称"
             @blur="finishEditing(activeSessionId)" @keydown="handleTitleKey($event, activeSessionId)" />
-          <button v-else type="button" class="chat-session-heading"
+          <button v-else :disabled="readOnly" type="button" class="chat-session-heading"
             :title="`编辑会话名称：${activeTitle}${activeSuffix}`" @click="editHeadingTitle">
             <span>{{ activeTitle }}</span>
             <span v-if="activeSuffix" class="branch-label">{{ activeSuffix }}</span>
@@ -31,6 +31,8 @@
 
       <!-- 操作按钮组：根据当前状态显示不同按钮 -->
       <div class="chat-header-actions">
+        <button v-if="!activeSessionId && scopeType === 'library' && !remoteChat && (shelfId || legacyChats)"
+          type="button" class="chat-header-btn" @click="$emit('toggle-legacy')">{{ legacyChats ? '当前书库' : '旧会话' }}</button>
         <!-- 在会话详情页时显示"返回会话列表"按钮 -->
         <button
           v-if="activeSessionId"
@@ -43,10 +45,10 @@
         >
           返回
         </button>
-        <button v-else class="chat-header-btn primary" type="button" @click="createSessionAndEnter" @mousedown="clearErrorBeforeAction">
+        <button v-else-if="!readOnly" class="chat-header-btn primary" type="button" @click="createSessionAndEnter" @mousedown="clearErrorBeforeAction">
           新会话
         </button>
-        <ConversationTree v-if="activeSessionId && treeMessages.length" :key="activeSessionId"
+        <ConversationTree :remote="remoteChat" :read-only="readOnly" v-if="activeSessionId && treeMessages.length" :key="activeSessionId"
           :messages="treeMessages" :active-id="activeId" :current-id="currentId"
           @jump="jump" @branch="stage" @remove="remove" />
       </div>
@@ -57,8 +59,10 @@
       <span>原会话已被另一台设备删除，草稿已保留。</span>
       <button type="button" :disabled="sending" @click="recoverSyncDraft">恢复到新会话</button>
     </div>
+    <p v-if="remoteChat && chatMode === 'none'" class="chat-subtitle">当前设备未获会话授权或书库已离线</p>
     <SessionList
-      v-if="!activeSessionId"
+      v-else-if="!activeSessionId"
+      :remote="remoteChat" :read-only="readOnly"
       :sessions="sessions"
       :describe-tree="describeTree"
       :active-session-id="activeSessionId"
@@ -71,7 +75,7 @@
 
     <!-- 会话详情视图：当有活跃会话时显示 -->
     <div v-else class="chat-body" @keydown.esc="!$event.isComposing && cancelBranch()">
-      <ChatInlineAsk :key="'inline-' + activeSessionId" :container="viewport"
+      <ChatInlineAsk v-if="!readOnly" :key="'inline-' + activeSessionId" :container="viewport"
         :messages="messages" :tree-messages="treeMessages" :open-id="openId"
         :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
         @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" />
@@ -83,12 +87,12 @@
         :loading-messages="loadingMessages"
         :interrupted="interrupted?.session === activeSessionId ? interrupted.content : ''"
         :streaming-message-index="streamSessionId === activeSessionId ? streamAssistantIndex : -1"
-        :reader-ref="readerRef"
+        :reader-ref="readerRef" :open-shelf-source="followShelfSource"
         :session-id="activeSessionId"
         :is-last-round="isLastRound"
         :handle-delete-round="handleDeleteRound"
         :handle-edit-message="handleMessageEdit"
-        :continuation-disabled="panelBusy || !!staging"
+        :remote="remoteChat" :continuation-disabled="readOnly || panelBusy || !!staging"
         :siblings="siblings"
         @branch="stage"
         @jump="jump"
@@ -111,8 +115,10 @@
         @change-budget="updateContextBudget"
       >
         <PdfReadingMode v-if="scopeType === 'book' && readerRef" />
+        <ShelfReadingMode v-else-if="scopeType === 'library' && shelfId && !readOnly" :allowed="shelfAllowed" @change="shelfAllowed = $event" />
       </ChatContextStatus>
-      <InputArea
+      <p v-if="readOnly" class="chat-subtitle">只读会话 · 续聊需书库所属设备授权</p>
+      <InputArea v-else
         ref="inputAreaRef"
         :draft="draft" :has-selection="!!pdfDraftAnchors.length"
         @update:draft="draft = $event"
@@ -145,6 +151,9 @@
           <div v-if="!currentContext && scopeType === 'book' && readerRef" class="pdf-chat-options">
             <PdfReadingMode />
           </div>
+          <div v-if="!currentContext && scopeType === 'library' && shelfId && !readOnly" class="pdf-chat-options">
+            <ShelfReadingMode :allowed="shelfAllowed" @change="shelfAllowed = $event" />
+          </div>
         </template>
       </InputArea>
     </div>
@@ -162,7 +171,7 @@
  * - 主组件负责状态管理和组件协调
  * 
  * 作用域系统：
- * - library: 书架级会话，所有书籍共享同一个会话空间
+ * - library: 书架级会话，每个书库拥有独立会话空间
  * - book: 书籍级会话，每本书有独立的会话空间
  * - 使用 bookKey（文件哈希）而非 bookPath 标识书籍，避免路径变化导致会话丢失
  */
@@ -177,6 +186,8 @@ import ConversationTree from './components/ConversationTree.vue';
 import ChatContextStatus from './components/ChatContextStatus.vue';
 import PdfSelectionList from './components/PdfSelectionList.vue';
 import { usePdfSelections } from './composables/usePdfSelections.js';
+import ShelfReadingMode from '../../components/ShelfReadingMode.vue';
+import { preferences } from '../../preferences.js';
 import PdfReadingMode from '../../components/PdfReadingMode.vue';
 import { pdfToolsEnabled, pdfVisionEnabled } from '../../composables/usePdfReadingMode.js';
 import { useContextPreview } from './composables/useContextPreview.js';
@@ -187,7 +198,17 @@ import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTi
 // Props 定义
 // ========================================
 
+const shelfAllowed = computed({
+  get: () => !!props.shelfId && preferences.getItem('shelfAI/' + props.shelfId) !== 'false',
+  set: value => preferences.setItem('shelfAI/' + props.shelfId, String(value)),
+});
 const props = defineProps({
+  shelfId: String,
+  shelfName: String,
+  legacyChats: Boolean,
+  chatMode: String,
+  shelfFolder: String,
+  openShelfSource: Function,
   apiSettings: { type: Object, required: true },
   savingApiSettings: Boolean,
   currentPage: { type: Number, default: 0 },
@@ -247,18 +268,21 @@ const scopeTitle = computed(() =>
 const scopeSubtitle = computed(() => 
   props.scopeType === 'book' 
     ? `当前书籍：${scopeTitle.value}` 
-    : '当前作用域：书架'
+    : props.shelfName || '书架'
 );
 
 /** 作用域书籍路径：仅在书籍级作用域时有值 */
 const scopeBookPath = computed(() => 
-  props.scopeType === 'book' ? props.bookPath : ''
+  props.scopeType === 'book' ? props.bookPath : props.shelfId || ''
 );
 
 /** 
  * 作用域唯一键：用于 watch 检测作用域切换
  * 格式："library:library" 或 "book:<bookKey>"
  */
+const remoteChat = computed(() => props.scopeType === 'library' && props.shelfId?.includes('/'));
+const readOnly = computed(() => remoteChat.value && props.chatMode !== 'write');
+defineEmits(['toggle-legacy']);
 const scopeKey = computed(() => 
   `${props.scopeType}:${props.bookKey || scopeBookPath.value || 'library'}`
 );
@@ -380,6 +404,28 @@ const stopTitleUpdates = Events.On('chat_session_title_changed', ({ data }) => {
   if (session?.title === data.fallback) session.title = data.title;
 });
 onBeforeUnmount(stopTitleUpdates);
+const stopShelfUpdates = Events.On('library:chat-updated', ({ data }) => {
+  if (props.scopeType === 'library' && data === props.shelfId) {
+    void refreshSynchronizedChats(null).catch(console.error);
+  }
+});
+onBeforeUnmount(stopShelfUpdates);
+let checkingRemote = false;
+const checkRemote = setInterval(async () => {
+  if (!remoteChat.value || props.chatMode === 'none' || checkingRemote || panelBusy.value ||
+      loadingSessions.value || loadingMessages.value || draft.value || attachments.value.length || staging.value) return;
+  checkingRemote = true;
+  try {
+    const before = activeSession.value;
+    await refreshSynchronizedChats([]);
+    if (before && activeSession.value?.session_id === before.session_id &&
+        activeSession.value?.message_count !== before.message_count && !panelBusy.value) {
+      await loadSessionKeepingScroll(before.session_id, { background: true, resolveTip: syncedTip });
+    }
+  } catch (err) { console.warn('远程会话刷新失败', err); }
+  finally { checkingRemote = false; }
+}, 15000);
+onBeforeUnmount(() => clearInterval(checkRemote));
 
 const findSession = id => sessions.value.find(item => item.session_id === id);
 const sessionTitle = id => findSession(id)?.title || '新会话';
@@ -416,7 +462,7 @@ const {
   onStreamChunk,
   onStreamDone,
   onStreamError,
-} = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled);
+} = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, shelfAllowed);
 
 
 const changingContextBudget = ref(false);
@@ -587,7 +633,7 @@ const contextPreview = useContextPreview(() => ({
   readingPage: props.scopeType === 'book' ? props.currentPage : 0,
   imageCount: previewAttachments.value.length, attachments: previewAttachments.value, anchors: pdfDraftAnchors.value,
   reader: props.readerRef, documentId: props.readerRef?.getPdfDocumentId?.(),
-  tools: props.scopeType === 'book' && !!props.readerRef && pdfToolsEnabled.value,
+  tools: pdfToolsEnabled.value && (props.scopeType === 'book' ? !!props.readerRef : shelfAllowed.value),
   vision: pdfVisionEnabled.value, sending: sending.value,
   context: currentContext.value, messageCount: messages.value.length,
   modelSelection: props.apiSettings.selections.sidebar,
@@ -646,17 +692,51 @@ async function updateContextBudget({ input, output }) {
  * - 使用 immediate: true 确保组件挂载时立即执行初始化
  * - 监听 scopeKey 而非单个 prop，避免多次触发
  */
+const remoteDrafts = new Map();
+const previousSessions = new Map();
+let returnToShelf;
+async function followShelfSource(source) {
+  if (!canLeaveSession()) return;
+  const saved = { session: activeSessionId.value, tip: activeId.value, shelf: props.shelfId };
+  returnToShelf = saved;
+  if (!await props.openShelfSource(source) && returnToShelf === saved) returnToShelf = null;
+}
+
 watch(
   () => scopeKey.value,
-  async () => {
+  async (next, previous) => {
+    if (previous?.startsWith('library:') && activeSessionId.value && next.startsWith('library:')) {
+      previousSessions.set(previous, { session: activeSessionId.value, tip: activeId.value });
+    }
+    if (previous?.startsWith('library:') && previous.includes('/') && activeSessionId.value) {
+      const key = previous.slice(8, previous.lastIndexOf(':'));
+      if (draft.value || attachments.value.length) remoteDrafts.set(key, {
+        session: activeSessionId.value, text: draft.value, files: [...attachments.value], tip: activeId.value,
+      });
+    }
+    sessions.value = [];
     // 清理旧作用域的状态
     activeSessionId.value = '';
     messages.value = [];
     treeMessages.value = [];
     clearInput();
     
-    // 加载新作用域的会话列表
+    if (remoteChat.value && props.chatMode === 'none') return;
+    const last = previousSessions.get(next);
+    previousSessions.delete(next);
+    const saved = props.scopeType === 'library' ? returnToShelf || (last && { ...last, shelf: props.shelfId }) : null;
+    if (saved) returnToShelf = null;
     await refreshSessions();
+    if (scopeKey.value !== next) return;
+    const pending = remoteChat.value && !readOnly.value && remoteDrafts.get(props.shelfId);
+    if (pending && !activeSessionId.value && await loadSession(pending.session, { tipId: pending.tip })) {
+      draft.value = pending.text;
+      attachments.value = pending.files;
+      remoteDrafts.delete(props.shelfId);
+    }
+    if (saved && props.scopeType === 'library' && saved.shelf === props.shelfId && !activeSessionId.value) {
+      if (sessions.value.some(item => item.session_id === saved.session)) await loadSession(saved.session, { resolveTip: () => saved.tip });
+    }
   },
   { immediate: true }
 );

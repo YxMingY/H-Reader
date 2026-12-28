@@ -48,6 +48,7 @@ type TransferStats struct {
 type Channel struct {
 	library           bool
 	shares            func(string) bool
+	chatMode          func(string) string
 	ctx               context.Context
 	conn              *websocket.Conn
 	secret            []byte

@@ -35,9 +35,10 @@ import { ref, watch, onBeforeUnmount } from 'vue';
 import { Events } from '@wailsio/runtime';
 import { applyStreamChunks, createStreamEventBuffer, newStreamRequestID } from './streamChunks.js';
 import { ChatService } from '../../../../bindings/hreader/services/chat';
+import { listenForShelfTools } from '../../../composables/useShelfTools.js';
 import { listenForPdfTools } from '../../Reader/composables/pdfToolEvents.js';
 
-export function useChatStream(activeSessionId, sending, messages, errorMessage, loadSession, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled) {
+export function useChatStream(activeSessionId, sending, messages, errorMessage, loadSession, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, shelfAllowed) {
   // ========================================
   // 响应式状态
   // ========================================
@@ -138,6 +139,8 @@ const sendMessage = async ({
   const originalText = content ?? draft.value;
   let text = originalText.trim();
   const scopeType = props.scopeType;
+  const library = scopeType === 'library' ? props.shelfId || '' : '';
+  if (library.includes('/') && props.chatMode !== 'write') return;
   const inline = kind === 'inline';
   const readingPage = scopeType === 'book' && Number.isInteger(props.currentPage) && props.currentPage > 0
     ? props.currentPage : undefined;
@@ -147,7 +150,9 @@ const sendMessage = async ({
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
   const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
-  const vision = useTools && pdfVisionEnabled.value;
+  const shelf = scopeType === 'library' && shelfAllowed?.value && pdfToolsEnabled.value && props.shelfId;
+  const folder = props.shelfFolder || '';
+  const vision = Boolean((useTools || shelf) && pdfVisionEnabled.value);
   const outgoingAttachments = includeAttachments && !inline ? [...attachments.value] : [];
 
   
@@ -166,7 +171,7 @@ const sendMessage = async ({
     retryableAnswer.value = false;
   }
   sending.value = true;
-  const attempt = { inline, text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
+  const attempt = { shelf, vision, inline, text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
   pendingSend = attempt;
 
   try {
@@ -244,7 +249,13 @@ const sendMessage = async ({
     const request = {
       ...tree, bookPath, sessionId, requestId: requestID, message: text, images: pendingImages,
     };
-    if (anchors.length || imageRegions.length || useTools || (documentId && readingPage && !reuseContext)) {
+    if (shelf) {
+      pdfToolController = new AbortController();
+      eventUnsubscribers.push(listenForShelfTools(requestID, pdfToolController.signal));
+      attempt.started = ChatService.StreamShelfSessionQuestion(shelf, folder, {
+        ...request, maxCalls: pdfToolLimit.value, tools: true, vision,
+      });
+    } else if (anchors.length || imageRegions.length || useTools || (documentId && readingPage && !reuseContext)) {
       pdfToolController = new AbortController();
       eventUnsubscribers.push(listenForPdfTools({
         requestID, documentId, bookPath, execute: reader.executePdfTool, signal: pdfToolController.signal,
@@ -255,7 +266,7 @@ const sendMessage = async ({
         maxCalls: pdfToolLimit.value, tools: useTools, vision,
       });
     } else {
-      attempt.started = ChatService.StreamTreeQuestion(scopeType, bookPath, request);
+      attempt.started = ChatService.StreamTreeQuestion(scopeType, library || bookPath, request);
     }
     await attempt.started;
   } catch (err) {
@@ -427,8 +438,17 @@ function abandonStream() {
   }
 }
 
-watch(() => [props.bookPath, props.scopeType, props.readerRef], () => {
-  if (pendingSend) abandonStream();
+watch(() => [props.bookPath, props.scopeType, props.readerRef, props.bookKey], () => {
+  if (pendingSend) {
+    if (pendingSend.scopeType === 'library') restoreFailedSend();
+    abandonStream();
+  }
+}, { flush: 'sync' });
+
+watch(() => [props.shelfId, shelfAllowed?.value, pdfToolsEnabled.value, pdfVisionEnabled.value, activeSessionId.value], () => {
+  if (pendingSend?.shelf && (pendingSend.shelf !== props.shelfId || !shelfAllowed.value ||
+    !pdfToolsEnabled.value || (pendingSend.vision && !pdfVisionEnabled.value) ||
+    (streamSessionId.value && streamSessionId.value !== activeSessionId.value))) abandonStream();
 }, { flush: 'sync' });
 
 onBeforeUnmount(abandonStream);
