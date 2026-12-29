@@ -8,6 +8,7 @@ import (
 	"hreader/services/config"
 	"hreader/services/dictionary"
 	"hreader/services/syncer"
+	"hreader/services/update"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -18,6 +19,12 @@ func init() {
 }
 
 func Run(assets fs.FS) error {
+	if _, err := update.Current(); err != nil {
+		return err
+	}
+	if helper, err := update.RunHelper(); helper {
+		return err
+	}
 	chats := &chat.ChatService{}
 	devices := newNetworkService(chats)
 	chats.Books = devices.shelf.Books
@@ -34,6 +41,9 @@ func Run(assets fs.FS) error {
 	notes := &book.NoteService{}
 	imports := &ImportService{chats: chats}
 	defer imports.Cancel()
+	exports := &ExportService{}
+	updates := newUpdateService(imports, exports)
+	defer update.Shutdown(updates)
 
 	wailApp := application.New(application.Options{
 		Name: "hreader",
@@ -47,6 +57,7 @@ func Run(assets fs.FS) error {
 		Description: "A H File Reader",
 		Services: []application.Service{
 			application.NewService(devices),
+			application.NewService(updates),
 			application.NewService(&config.PreferenceService{}),
 			application.NewService(&config.PromptService{}),
 			application.NewService(devices.shelf.Books),
@@ -55,7 +66,7 @@ func Run(assets fs.FS) error {
 			application.NewService(&book.HighlightService{}),
 			application.NewService(chats),
 			application.NewService(migration),
-			application.NewService(&ExportService{}),
+			application.NewService(exports),
 			application.NewService(imports),
 			application.NewService(&dictionary.DictionaryService{}),
 		},

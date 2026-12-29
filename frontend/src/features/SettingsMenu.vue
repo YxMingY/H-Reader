@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div v-if="open" class="settings-layer" @click.self="close">
-      <div class="settings-panel" role="dialog" aria-modal="true" aria-label="设置">
+      <div class="settings-panel" :inert="update.phase === 'restarting'" role="dialog" aria-modal="true" aria-label="设置">
         <div class="settings-header">
           <h3 class="settings-title">设置</h3>
           <button class="settings-close" type="button" :disabled="saving || prompts.saving.value || closing" @click="close" aria-label="关闭设置">×</button>
@@ -13,6 +13,7 @@
           <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'prompts'" @click="section = 'prompts'">提示词</button>
           <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'data'" @click="section = 'data'">数据管理</button>
           <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'devices'" @click="section = 'devices'">设备连接</button>
+          <button type="button" :disabled="importBusy || saving || prompts.saving.value || closing" :aria-pressed="section === 'updates'" @click="section = 'updates'">关于与更新</button>
         </nav>
 
         <section v-if="section === 'general'" class="settings-section">
@@ -89,6 +90,80 @@
           </template>
         </section>
 
+        <template v-else-if="section === 'updates'">
+          <section class="settings-section">
+            <div class="update-row">
+              <strong>H-Reader</strong>
+              <span v-if="update.info" class="settings-hint">
+                {{ update.info.version === 'dev' ? '开发版' : '版本 ' + update.info.version + ' · 构建 ' + update.info.build }}
+              </span>
+            </div>
+            <p class="settings-hint">项目主页
+              <button class="project-link" @click="visit('https://github.com/YxMingY/H-Reader')">GitHub ↗</button>
+              <button class="project-link" @click="visit('https://gitee.com/xming-kaede/hreader')">Gitee ↗</button>
+            </p>
+          </section>
+          <section class="settings-section" :aria-busy="update.busy">
+            <h4>软件更新</h4>
+            <label class="update-auto"><input type="checkbox" v-model="update.auto" /> 启动时自动检查更新</label>
+            <div class="update-options">
+              <label>更新通道
+                <select class="settings-select" v-model="update.channel" :disabled="update.busy || update.phase === 'mac-ready'">
+                  <option value="stable">正式版</option><option value="beta">测试版（含正式版）</option>
+                </select>
+              </label>
+              <label>更新来源
+                <select class="settings-select" v-model="update.source" :disabled="update.busy || update.phase === 'mac-ready'">
+                  <option value="auto">自动选择</option><option value="github">GitHub</option><option value="gitee">Gitee</option>
+                </select>
+              </label>
+            </div>
+            <div class="update-row">
+              <span class="settings-hint">{{ update.last ? '上次检查：' + new Date(update.last).toLocaleString('zh-CN') : '尚未完成检查' }}</span>
+              <button class="settings-button" :class="update.result ? 'secondary' : 'primary'"
+                :disabled="!update.info || !!update.info.disabled || update.busy || update.phase === 'mac-ready'" @click="updates.check()">
+                {{ update.busy && !update.result ? '正在检查…' : '检查更新' }}
+              </button>
+            </div>
+            <p v-if="update.error" class="settings-error" role="alert">
+              {{ update.error }}
+              <button v-if="(update.info?.canInstall || update.info?.sparkle) && update.result" class="project-link" @click="visit(update.result.download)">手动下载 ↗</button>
+            </p>
+            <p v-else-if="update.info?.disabled || update.status" class="settings-hint" role="status">{{ update.info?.disabled || update.status }}</p>
+          </section>
+          <section v-if="update.result" class="settings-section" aria-live="polite">
+            <h4>发现新版本 {{ update.result.version }}</h4>
+            <p v-if="update.result.notes" class="update-notes">{{ update.result.notes }}</p>
+            <p class="settings-hint">{{ update.result.source === 'github' ? 'GitHub' : 'Gitee' }} · {{ (update.result.size / 1048576).toFixed(1) }} MB</p>
+            <p v-if="update.info.installHint" class="settings-hint">{{ update.info.installHint }}</p>
+            <p v-if="update.phase === 'mac-active'" role="status" class="settings-hint">请在 macOS 更新窗口中继续。</p>
+            <div v-else-if="update.phase === 'mac-ready'" class="settings-actions">
+              <button class="settings-button primary" @click="updates.macUpdate(prepareUpdate)">继续安装并重启</button>
+            </div>
+            <template v-else-if="['downloading', 'cancelling'].includes(update.phase)">
+              <progress class="update-progress" aria-label="下载进度" :value="update.received" :max="update.result.size" />
+              <div class="update-row">
+                <span role="status">正在下载 {{ Math.floor(update.received / update.result.size * 100) }}% · {{ (update.received / 1048576).toFixed(1) }} MB / {{ (update.result.size / 1048576).toFixed(1) }} MB</span>
+                <button class="settings-button secondary" :disabled="update.phase === 'cancelling'" @click="updates.cancel()">取消下载</button>
+              </div>
+            </template>
+            <template v-else-if="['ready', 'restarting'].includes(update.phase)">
+              <h4 role="status">{{ update.busy ? '正在准备重启…' : '更新已准备就绪' }}</h4>
+              <p class="settings-hint">重启后覆盖安装，保留阅读数据和设置。Windows 可能要求管理员授权。退出应用后需重新下载。</p>
+              <div class="settings-actions update-actions">
+                <button class="settings-button secondary" :disabled="update.busy" @click="close">稍后安装</button>
+                <button class="settings-button primary" :disabled="update.busy" @click="updates.restart(prepareUpdate)">重启并更新</button>
+              </div>
+            </template>
+            <div v-else class="settings-actions update-actions">
+              <button class="project-link" @click="updates.skip()">跳过此版本</button>
+              <button class="settings-button secondary" @click="visit(update.result.page)">查看发行说明</button>
+              <button v-if="update.info.canInstall" class="settings-button primary" @click="updates.download()">立即更新</button>
+              <button v-else-if="update.info.sparkle" class="settings-button primary" @click="updates.macUpdate(prepareUpdate)">立即更新</button>
+              <button v-else class="settings-button primary" @click="visit(update.result.download)">前往下载 ↗</button>
+            </div>
+          </section>
+        </template>
         <DevicePanel v-else-if="section === 'devices'" />
         <section v-else-if="section === 'data'" class="settings-section">
           <h4>导出备份</h4>
@@ -272,10 +347,13 @@ import { ChatService } from '../../bindings/hreader/services/chat';
 import { promptEntries, useSystemPrompts } from './useSystemPrompts.js';
 import { confirm } from '../composables/useToast.js';
 
+import { Browser } from '@wailsio/runtime';
 const props = defineProps({
+  updates: { type: Object, required: true },
   open: Boolean,
   currentPdf: String,
   beforeImport: Function,
+  beforeUpdate: Function,
   afterImport: Function,
   settings: { type: Object, required: true },
   loading: Boolean,
@@ -344,6 +422,11 @@ async function clearCovers() {
     window.dispatchEvent(new Event('covers-cleared'));
     coverSize.value = '0 MB';
   } catch { coverSize.value = '清理失败'; }
+}
+const update = props.updates.state;
+async function visit(url) {
+  try { await Browser.OpenURL(url); }
+  catch { update.error = '无法打开浏览器，请检查系统默认浏览器设置。'; }
 }
 const section = ref('general');
 const prompts = useSystemPrompts(() => ChatService.GetDefaultSystemPrompts());
@@ -536,8 +619,18 @@ function dismissEditor() {
   modelName.value = '';
 }
 
+async function prepareUpdate() {
+  if (exporting.value || importBusy.value || props.saving || prompts.saving.value) {
+    throw new Error('请等待导入、导出或保存完成后再更新。');
+  }
+  if (prompts.dirty.value || editing.value || selectionChanged.value) {
+    throw new Error('请先处理未保存的提示词或 AI 配置。');
+  }
+  await props.beforeUpdate();
+}
+
 async function canClose() {
-  if (props.saving || importBusy.value || prompts.saving.value || closing.value) return false;
+  if (update.phase === 'restarting' || props.saving || importBusy.value || prompts.saving.value || closing.value) return false;
   if (!prompts.dirty.value) return true;
   closing.value = true;
   try {
@@ -1100,4 +1193,40 @@ const answerSizes = [
 }
 
 
+
+.update-row, .update-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.update-row { justify-content: space-between; }
+.update-auto input { margin: 0; accent-color: var(--reader-accent); }
+.update-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+  margin: 16px 0;
+  font-size: 13px;
+}
+.update-options select { margin-top: 6px; }
+.project-link {
+  background: none;
+  border: 0;
+  padding: 4px 6px;
+  font-size: 13px;
+  color: var(--reader-accent);
+  cursor: pointer;
+}
+.project-link:hover { text-decoration: underline; }
+.update-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.update-progress { width: 100%; height: 8px; margin: 8px 0 12px; accent-color: var(--reader-accent); }
+.update-actions { flex-wrap: wrap; }
+.update-actions .project-link { margin-right: auto; }
 </style>

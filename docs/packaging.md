@@ -31,6 +31,10 @@
 
 推荐结构为：版本简介与预发布说明 → 分类更新内容 → 重要 PR → 特别感谢（如有）→ 完整变更 → 下载与验证。完整变更链接应明确标注目标平台；两站可共用已核对的 GitHub 比较链接。
 
+## 更新包签名
+
+需要支持应用内更新的版本，在构建前按[更新发布指南](auto-update.md)配置两套公钥。保留 macOS 的 app.zip，并在两个平台打包完成后执行 `./scripts/package-release.sh "$tag" updates all`。普通打包无需私钥。
+
 ## 用脚本打包
 
 ```sh
@@ -143,6 +147,17 @@ wails3 task windows:package ARCH=amd64 CGO_ENABLED=0
 生成的 `bin/hreader-amd64-installer.exe` 可以重命名为带版本号的 `Setup.exe`。在 Windows 上运行它会打开安装向导。缺少 WebView2 Runtime 时，引导程序会联网安装。 [NSIS 配置](../build/windows/nsis/project.nsi) · [Microsoft WebView2 分发文档](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
 安装器外壳可能显示为 `PE32` 和 `Intel 80386`。判断安装进去的是不是 x64 程序，要检查里面使用的 `bin/hreader.exe`。完整验证还包括在 Windows 上安装、启动和卸载。
+
+#### 覆盖升级与目录识别
+
+先退出 H-Reader，再直接运行新版安装包。安装向导会预填旧目录，仍可手动修改。命令行显式指定的 `/D=` 优先。安装器按顺序检查 64 位卸载项中的 `InstallLocation`、旧版的 `DisplayIcon` 和带双引号的 `UninstallString`。仅复用包含 `hreader.exe` 的盘符绝对路径，跳过盘符根目录。没有匹配项时使用原来的 Program Files 默认目录。安装完成后将实际目录写入 `InstallLocation`。
+
+在隔离的 Windows x64 测试机上验证，使用独立的应用专用目录。现有卸载程序会递归删除安装目录，切勿选择包含其他文件的共享目录。
+
+1. 首次安装时确认默认目录，用旧版安装包安装到含中文和空格的目录，如 `C:\QA\阅读 测试\HReader`。
+2. 打开新版安装向导，确认预填旧目录。取消后，在测试机的 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\xMing KaedeHReader` 下临时移除 `DisplayIcon`，再次打开向导，确认仍可通过卸载命令找回目录。
+3. 完成覆盖安装，核对 `InstallLocation`、快捷方式目标和启动后的版本。再次运行安装包，确认仍指向同一目录。
+4. 退出应用，临时重命名测试目录，确认向导回到默认路径。取消安装并恢复目录，再验证卸载。
 
 <details>
 <summary>已有 EXE，怎样只重做安装器？</summary>

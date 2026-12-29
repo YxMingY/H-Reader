@@ -36,8 +36,11 @@ Unicode true
 
 # The version information for this two must consist of 4 parts
 ; Numeric version resources require four components.
-VIProductVersion "1.5.1.0"
-VIFileVersion    "1.5.1.0"
+!ifndef HREADER_FILE_VERSION
+    !define HREADER_FILE_VERSION "1.5.1.0"
+!endif
+VIProductVersion "${HREADER_FILE_VERSION}"
+VIFileVersion    "${HREADER_FILE_VERSION}"
 
 VIAddVersionKey "CompanyName"     "${INFO_COMPANYNAME}"
 VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} Installer"
@@ -73,16 +76,110 @@ ManifestDPIAware true
 
 Name "${INFO_PRODUCTNAME}"
 OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
-InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}" # Default installing folder ($PROGRAMFILES is Program Files folder).
-ShowInstDetails show # This will always show the installation details.
+ShowInstDetails show
+
+!if "${WAILS_INSTALL_SCOPE}" == "user"
+    !define INSTALL_ROOT HKCU
+!else
+    !define INSTALL_ROOT HKLM
+!endif
+
+# Only reuse absolute drive paths containing the installed application.
+Function TryInstallDir
+    StrCpy $1 $0 2 1
+    StrCmp $1 ":\" 0 done
+    StrLen $1 $0
+    IntCmp $1 3 done done
+    IfFileExists "$0\${PRODUCT_EXECUTABLE}" 0 done
+    StrCpy $INSTDIR "$0"
+done:
+FunctionEnd
 
 Function .onInit
-   !insertmacro wails.checkArchitecture
+    !insertmacro wails.checkArchitecture
+    # Preserve an explicit /D= override. Set the default only after detection.
+    StrCmp $INSTDIR "" 0 finished
+    SetRegView 64
+    ReadRegStr $0 ${INSTALL_ROOT} "${UNINST_KEY}" "InstallLocation"
+    Call TryInstallDir
+    StrCmp $INSTDIR "" 0 finished
+
+    # Older Wails installers wrote a bare icon path and a quoted uninstall path.
+    ReadRegStr $2 ${INSTALL_ROOT} "${UNINST_KEY}" "DisplayIcon"
+    ${GetParent} "$2" $0
+    StrCmp $2 "$0\${PRODUCT_EXECUTABLE}" 0 tryUninstaller
+    Call TryInstallDir
+    StrCmp $INSTDIR "" 0 finished
+
+tryUninstaller:
+    ReadRegStr $2 ${INSTALL_ROOT} "${UNINST_KEY}" "UninstallString"
+    StrCpy $3 $2 -1 1
+    ${GetParent} "$3" $0
+    StrCmp $2 '$\"$0\uninstall.exe$\"' 0 fallback
+    Call TryInstallDir
+    StrCmp $INSTDIR "" 0 finished
+
+fallback:
+    StrCpy $INSTDIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+finished:
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
 
+    ; The helper never supplies an installation path. Only update the
+    ; registered machine installation, keeping shortcuts and uninstaller.
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/HREADERUPDATE" $R1
+    IfErrors normalInstall
+    IfSilent 0 updateFailed
+    SetRegView 64
+    ReadRegStr $R0 ${INSTALL_ROOT} "${UNINST_KEY}" "InstallLocation"
+    StrCmp $R0 "" updateFailed
+    StrCmp $R0 $INSTDIR 0 updateFailed
+    IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 updateFailed
+    SetOutPath "$INSTDIR"
+    ClearErrors
+    GetTempFileName $R2 "$INSTDIR"
+    IfErrors updateFailed
+    Delete "$R2"
+    CreateDirectory "$R2"
+    IfErrors updateFailed
+    SetOutPath "$R2"
+    IfErrors updateFailed
+    SetOverwrite try
+    !insertmacro wails.files
+    SetOverwrite on
+    IfErrors updateCleanup
+    IfFileExists "$R2\${PRODUCT_EXECUTABLE}" 0 updateCleanup
+    SetOutPath "$INSTDIR"
+    ; Keep the current exe in place until the replacement is fully extracted.
+    System::Call 'kernel32::CopyFileW(w "$INSTDIR\${PRODUCT_EXECUTABLE}", w "$R2\previous.exe", i 1) i .r0'
+    StrCmp $0 0 updateCleanup
+    System::Call 'kernel32::MoveFileExW(w "$R2\${PRODUCT_EXECUTABLE}", w "$INSTDIR\${PRODUCT_EXECUTABLE}", i 9) i .r0'
+    StrCmp $0 0 updateCleanup
+    ClearErrors
+    WriteRegStr ${INSTALL_ROOT} "${UNINST_KEY}" "DisplayVersion" "${INFO_PRODUCTVERSION}"
+    IfErrors rollback
+    Delete "$R2\previous.exe"
+    RMDir "$R2"
+    SetErrorLevel 0
+    Goto installed
+
+rollback:
+    System::Call 'kernel32::MoveFileExW(w "$R2\previous.exe", w "$INSTDIR\${PRODUCT_EXECUTABLE}", i 9) i .r0'
+    StrCmp $0 0 updateFailed
+updateCleanup:
+    SetOutPath "$INSTDIR"
+    Delete "$R2\previous.exe"
+    Delete "$R2\${PRODUCT_EXECUTABLE}"
+    RMDir "$R2"
+updateFailed:
+    SetErrorLevel 1
+    Abort
+
+normalInstall:
     !insertmacro wails.webview2runtime
 
     SetOutPath $INSTDIR
@@ -96,6 +193,8 @@ Section
     !insertmacro wails.associateCustomProtocols
     
     !insertmacro wails.writeUninstaller
+    WriteRegStr ${INSTALL_ROOT} "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+installed:
 SectionEnd
 
 Section "uninstall" 

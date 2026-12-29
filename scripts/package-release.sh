@@ -8,6 +8,7 @@ Usage: scripts/package-release.sh TAG PLATFORM ARCH [--format FORMAT]
   macos   arm64 | amd64 | universal   dmg, app.zip
   windows amd64                      exe, setup.exe
   linux   amd64                      deb, appimage
+  updates all                        sign packaged Windows x64 and macOS arm64 updates
 
 Omit --format to build both formats. Artifacts and SHA256SUMS.txt are
 written to bin/releases/TAG/PLATFORM/ARCH/ relative to the repository.
@@ -30,6 +31,7 @@ fi
 case "$platform/$arch" in
   macos/arm64|macos/amd64|macos/universal) formats='dmg app.zip' ;;
   windows/amd64) formats='exe setup.exe' ;;
+  updates/all) formats='' ;;
   linux/amd64) formats='deb appimage' ;;
   *) fail "Unsupported platform/architecture: $platform/$arch" ;;
 esac
@@ -51,6 +53,33 @@ fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 commit=$(git -C "$repo" rev-parse --quiet --verify "refs/tags/$tag^{commit}") ||
   fail "Git tag not found: $tag"
+cd "$repo"
+release_args=()
+mac_tags=production
+embed_sparkle=0
+ldflags='-w -s'
+if [[ $platform != linux && $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:].-]+)?$ ]] &&
+   git cat-file -e "$commit:services/update/update.go" 2>/dev/null; then
+  version=${tag#v}
+  build=${HREADER_BUILD:-$(git rev-list --count "$commit")}
+  keydir=${HREADER_KEY_DIR:-$HOME/.config/hreader-release}
+  [[ $keydir == /* ]] || fail 'HREADER_KEY_DIR must be absolute'
+  pub='' sparkle=''
+  if [[ -f "$keydir/public.key" ]]; then pub=$(cat "$keydir/public.key"); fi
+  if [[ -f "$keydir/sparkle.pub" ]]; then sparkle=$(cat "$keydir/sparkle.pub"); fi
+  release_args=("$version" "$build" "$commit" "$pub" "$sparkle")
+  go run ./scripts/release check . "${release_args[@]}"
+  ldflags+=" -X hreader/services/update.Version=$version -X hreader/services/update.Build=$build"
+  ldflags+=" -X hreader/services/update.PublicKey=$pub"
+fi
+if [[ $platform == updates ]]; then
+  [[ ${#release_args[@]} == 5 && -n $pub && -n $sparkle ]] ||
+    fail 'Signing requires an update-enabled vX.Y.Z tag and both public keys'
+  [[ -n ${HREADER_BUILD:-} || $(git rev-parse --is-shallow-repository) == false ]] ||
+    fail 'Set HREADER_BUILD explicitly for a shallow clone'
+  require sign_update
+  exec go run ./scripts/release publish "$repo/bin/releases/$tag" "${release_args[@]}"
+fi
 host=$(uname -s)
 case "$platform" in
   macos)
@@ -114,12 +143,31 @@ mkdir -p "$work/src/bin"
 git -C "$repo" archive "$commit" | tar -xf - -C "$work/src"
 cd "$work/src"
 printf 'Building %s (%s) for %s/%s\n' "$tag" "${commit:0:12}" "$platform" "$arch"
+if [[ ${#release_args[@]} == 5 ]]; then
+  numeric=${version%%-*}
+  if [[ $platform == macos ]]; then
+    plist=build/darwin/Info.plist
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $numeric" \
+      -c "Set :CFBundleVersion $build" -c "Set :CFBundleGetInfoString H-Reader $version" "$plist"
+    if [[ -n $sparkle ]]; then
+      if [[ $arch == arm64 && -n $pub && -f scripts/prepare-sparkle.sh ]]; then
+        bash scripts/prepare-sparkle.sh
+        mac_tags=production,sparkle
+        embed_sparkle=1
+        ldflags+=" -extldflags=-Wl,-rpath,@executable_path/../Frameworks"
+      fi
+      /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $sparkle" "$plist"
+    fi
+  elif [[ $platform == windows ]]; then
+    (cd "$repo" && go run ./scripts/release windows "$work/src/build/windows/info.json" "${release_args[@]}")
+  fi
+fi
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
 
 build_macos_binary() {
   CGO_ENABLED=1 GOOS=darwin GOARCH="$1" MACOSX_DEPLOYMENT_TARGET=12.0 \
-    go build -tags production -trimpath -buildvcs=false -ldflags='-w -s' -o "$2" .
+    go build -tags "$mac_tags" -trimpath -buildvcs=false -ldflags="$ldflags" -o "$2" .
 }
 
 package_macos() {
@@ -134,7 +182,7 @@ package_macos() {
     if [[ $arch == amd64 ]]; then label=x86_64; fi
     [[ $(lipo -archs bin/hreader) == "$label" ]] || fail 'Unexpected macOS binary architecture'
   fi
-  wails3 task darwin:create:app:bundle
+  wails3 task darwin:create:app:bundle SPARKLE="$embed_sparkle"
   stage="$work/dmg"
   app="$stage/H-Reader.app"
   prefix="$staging/H-Reader-$tag-macOS-$label"
@@ -159,13 +207,16 @@ package_windows() {
   wails3 generate syso -arch amd64 -icon build/windows/icon.ico \
     -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out wails_windows_amd64.syso
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -trimpath \
-    -buildvcs=false -ldflags='-w -s -H windowsgui' -o bin/hreader.exe .
+    -buildvcs=false -ldflags="$ldflags -H windowsgui" -o bin/hreader.exe .
   file bin/hreader.exe | grep -q 'PE32+.*x86-64' || fail 'Unexpected Windows binary architecture'
   if wants exe; then cp bin/hreader.exe "$prefix.exe"; fi
   if wants setup.exe; then
     local binary="$PWD/bin/hreader.exe"
     wails3 generate webview2bootstrapper -dir "$PWD/build/windows/nsis"
-    (cd build/windows/nsis && makensis "-DARG_WAILS_AMD64_BINARY=$binary" project.nsi)
+    if [[ ${#release_args[@]} == 5 ]]; then
+      set -- "-DINFO_PRODUCTVERSION=$version" "-DHREADER_FILE_VERSION=$numeric.$build"
+    fi
+    (cd build/windows/nsis && makensis "$@" "-DARG_WAILS_AMD64_BINARY=$binary" project.nsi)
     file bin/hreader-amd64-installer.exe | grep -qi 'Nullsoft Installer' ||
       fail 'Expected an NSIS installer'
     cp bin/hreader-amd64-installer.exe "$prefix-Setup.exe"
@@ -248,6 +299,9 @@ package_linux() {
 
 "package_$platform"
 (cd "$staging" && sha256 H-Reader-* > SHA256SUMS.txt && sha256 -c SHA256SUMS.txt)
+if [[ ${#release_args[@]} == 5 ]]; then
+  (cd "$repo" && go run ./scripts/release record "$staging" "${release_args[@]}")
+fi
 mv "$staging" "$output"
 staging=
 printf 'Artifacts: %s\n' "$output"

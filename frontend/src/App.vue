@@ -16,11 +16,12 @@
         <div class="toolbar global-toolbar">
           <div class="settings-anchor">
             <SettingsButton
+              :has-update="!!updates.state.result"
               :sync-feedback="syncFeedback"
               @feedback-end="syncFeedback = false"
               @click="toggleSettings"
             />
-            <SettingsMenu ref="settingsMenuRef" :current-pdf="currentBookPath"
+            <SettingsMenu :updates="updates" ref="settingsMenuRef" :current-pdf="currentBookPath"
               v-model:open="settingsOpen"
               :settings="apiSettings"
               :loading="settingsLoading"
@@ -28,6 +29,7 @@
               :error="settingsError"
               :save-profile="saveApiProfile"
               :before-import="beforeImport"
+              :before-update="beforeUpdate"
               :after-import="afterImport"
               @save-selections="saveApiSelections"
             />
@@ -213,6 +215,8 @@ import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
 import { readingTheme } from './composables/useReadingTheme.js';
 import './readingTheme.css';
+import * as updateService from '../bindings/hreader/services/update/service.js';
+import { createUpdates } from './composables/useAppUpdate.js';
 import SettingsMenu from './features/SettingsMenu.vue';
 import ToastConfirm from './components/ToastConfirm.vue';
 import ToastNotice from './components/ToastNotice.vue';
@@ -280,6 +284,7 @@ const bookshelfRef = ref(null);
 const readerRef = ref(null);
 const chatPanelRef = ref(null);
 const pageInputRef = ref(null);
+const updates = createUpdates();
 const toastRef = ref(null);
 const settingsMenuRef = ref(null);
 const imagePreviewRef = ref(null);
@@ -383,6 +388,11 @@ const workspaceStyle = computed(() => ({
   '--chat-panel-width': `${chatPanelWidth.value}px`,
 }));
 
+async function beforeUpdate() {
+  if (chatPanelRef.value?.canLeaveSession?.() === false) throw new Error('请等待聊天完成后再更新。');
+  if (readerRef.value) await readerRef.value.prepareImport();
+}
+
 async function beforeImport() {
   if (chatPanelRef.value?.canLeaveSession?.() === false) throw new Error('请等待聊天完成后再导入。');
   if (readerRef.value) await readerRef.value.prepareImport();
@@ -471,6 +481,7 @@ onMounted(() => {
   window.addEventListener('focus', resumeSyncRefresh);
   document.addEventListener('visibilitychange', resumeSyncRefresh);
   resumeSyncRefresh();
+  void updates.start(updateService);
   void loadApiSettings();
   if (toastRef.value) setToastInstance(toastRef.value);
   if (imagePreviewRef.value) setPreviewInstance(imagePreviewRef.value);
