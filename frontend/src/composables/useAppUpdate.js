@@ -2,7 +2,6 @@ import { reactive, watch } from 'vue';
 import { preferences } from '../preferences.js';
 import { showNotice } from './useNotice.js';
 
-const day = 24 * 60 * 60 * 1000;
 const prefix = 'hreader.update.';
 
 function failureMessage(error) {
@@ -23,9 +22,10 @@ export function createUpdates(store = preferences, notify = showNotice) {
     last: Number(get('last')) || 0, busy: false, error: '', result: null, status: '',
   });
   let api;
+  let startup;
   let initialized = false;
   let activeDownload;
-  watch(() => state.auto, value => save('auto', value));
+  watch(() => state.auto, value => save('auto', value), { flush: 'sync' });
   for (const key of ['channel', 'source']) {
     watch(() => state[key], value => {
       if (initialized) save(key, value);
@@ -35,14 +35,17 @@ export function createUpdates(store = preferences, notify = showNotice) {
     }, { flush: 'sync' });
   }
 
-  async function start(service) {
+  function start(service) {
+    return startup ??= initialize(service);
+  }
+
+  async function initialize(service) {
     api = service;
     try {
       state.info = await api.Info();
       state.channel = get('channel') || (state.info.channel === 'beta' ? 'beta' : 'stable');
       initialized = true;
-      const elapsed = Date.now() - (Number(get('attempt')) || 0);
-      if (state.auto && (elapsed < 0 || elapsed >= day)) await check(true);
+      if (state.auto) await check(true);
     } catch {
       state.error = '无法读取当前版本。';
     }
@@ -54,7 +57,6 @@ export function createUpdates(store = preferences, notify = showNotice) {
     state.busy = true;
     state.error = state.status = '';
     state.result = null;
-    save('attempt', Date.now());
     try {
       const next = await api.Check(state.source, state.channel);
       state.last = Date.now();
@@ -66,7 +68,7 @@ export function createUpdates(store = preferences, notify = showNotice) {
         if (background) notify('发现 H-Reader ' + next.version + '，可在设置中查看更新。', { once: 'update.' + next.build });
       }
     } catch (error) {
-      if (!background) state.error = failureMessage(error);
+      state.error = failureMessage(error);
     } finally {
       state.busy = false;
     }

@@ -17,48 +17,98 @@ function setup() {
   return { api, create, values, calls, notices };
 }
 
-test('启动检查限频，跳过版本只影响自动提醒', async () => {
-  const { api, create, values, calls, notices } = setup();
+test('每次启动检查一次，旧限频记录和手动检查不影响下一次启动', async () => {
+  const { api, create, values, calls } = setup();
+  const legacy = String(Date.now() - 1000);
+  values.set('hreader.update.attempt', legacy);
   const first = create();
   await first.start(api);
-  assert.deepEqual(calls, [['auto', 'beta']]);
-  first.skip();
   await create().start(api);
-  assert.equal(calls.length, 1);
-  values.delete('hreader.update.attempt');
+  assert.deepEqual(calls, [['auto', 'beta'], ['auto', 'beta']]);
+  first.state.channel = 'stable';
+  first.state.source = 'gitee';
+  assert.equal(first.state.result, null);
+  await first.check();
+  await create().start(api);
+  assert.deepEqual(calls.slice(2), [['gitee', 'stable'], ['gitee', 'stable']]);
+  assert.equal(values.get('hreader.update.attempt'), legacy);
+});
+
+test('同一实例并发和重复启动共用一次初始化与检查', async () => {
+  const { api, create, calls } = setup();
+  let infoCalls = 0;
+  api.Info = async () => { infoCalls++; return { channel: 'stable' }; };
+  const updates = create();
+  const pending = updates.start(api);
+  assert.equal(updates.start(api), pending);
+  await pending;
+  await updates.start(api);
+  assert.equal(infoCalls, 1);
+  assert.deepEqual(calls, [['auto', 'stable']]);
+});
+
+test('跳过版本仅屏蔽自动提醒，手动检查仍可查看', async () => {
+  const { api, create, calls, notices } = setup();
+  const first = create();
+  await first.start(api);
+  first.skip();
   const next = create();
   await next.start(api);
+  assert.equal(calls.length, 2);
   assert.equal(next.state.result, null);
   assert.equal(notices.length, 1);
   await next.check();
   assert.equal(next.state.result.build, 301);
-  next.state.channel = 'stable';
-  next.state.source = 'gitee';
-  assert.equal(next.state.result, null);
+});
+
+test('启动失败只显示设置错误，保留成功时间，重启立即重试', async () => {
+  const { api, create, values, notices } = setup();
+  values.set('hreader.update.last', '123');
+  let attempts = 0;
+  api.Check = async () => {
+    if (++attempts <= 2) throw new Error(JSON.stringify({ message: '检查网络', kind: 'RuntimeError' }));
+    return { build: 0 };
+  };
+  const first = create();
+  await first.start(api);
+  assert.equal(first.state.error, '检查网络');
+  assert.equal(first.state.busy, false);
+  assert.equal(first.state.last, 123);
+  assert.deepEqual(notices, []);
+  const next = create();
+  await next.start(api);
+  assert.equal(attempts, 2);
+  assert.equal(next.state.error, '检查网络');
   await next.check();
-  assert.deepEqual(calls.at(-1), ['gitee', 'stable']);
+  assert.equal(next.state.error, '');
+  assert.ok(next.state.last > 123);
+  assert.equal(values.has('hreader.update.attempt'), false);
 });
 
-test('后台错误静默，手动检查显示 Wails 消息', async () => {
-  const { api, create } = setup();
-  api.Check = async () => { throw new Error(JSON.stringify({ message: '检查网络', kind: 'RuntimeError' })); };
-  const updates = create();
-  await updates.start(api);
-  assert.equal(updates.state.error, '');
-  await updates.check();
-  assert.equal(updates.state.error, '检查网络');
-  assert.equal(updates.state.busy, false);
-});
-
-test('关闭自动检查或缺少公钥时不自动联网', async () => {
-  const { api, create, calls, values } = setup();
-  values.set('hreader.update.auto', 'false');
+test('开关立即持久化，关闭后可手动检查，重新开启后下次启动生效', async () => {
+  const { api, create, calls } = setup();
+  const first = create();
+  await first.start(api);
+  first.state.auto = false;
+  const next = create();
+  await next.start(api);
+  assert.equal(calls.length, 1);
+  await next.check();
+  next.state.auto = true;
+  assert.equal(calls.length, 2);
   await create().start(api);
-  values.clear();
-  api.Info = async () => ({ disabled: '未配置公钥' });
-  const updates = create();
-  await updates.start(api);
-  await updates.check();
+  assert.equal(calls.length, 3);
+});
+
+test('不支持的平台和缺少公钥的版本不联网', async () => {
+  const { api, create, calls } = setup();
+  for (const disabled of ['未配置公钥', '此平台暂不支持检查更新']) {
+    api.Info = async () => ({ disabled });
+    const updates = create();
+    await updates.start(api);
+    await updates.check();
+    assert.equal(updates.state.info.disabled, disabled);
+  }
   assert.equal(calls.length, 0);
 });
 
