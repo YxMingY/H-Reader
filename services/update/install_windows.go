@@ -160,13 +160,19 @@ func runHelper() error {
 	}
 	parent, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
+		logSystemFailure("parent.open", err)
 		return helperError
 	}
 	defer windows.CloseHandle(parent)
 	buf := make([]uint16, 32768)
 	n := uint32(len(buf))
 	exe, _ := registration()
-	if windows.QueryFullProcessImageName(parent, 0, &buf[0], &n) != nil || !strings.EqualFold(windows.UTF16ToString(buf), exe) {
+	if err := windows.QueryFullProcessImageName(parent, 0, &buf[0], &n); err != nil {
+		logSystemFailure("parent.image", err)
+		return notInstalled
+	}
+	if !strings.EqualFold(windows.UTF16ToString(buf), exe) {
+		logUpdateFailure("parent.path_mismatch", 0)
 		return notInstalled
 	}
 	var t ticket
@@ -188,11 +194,13 @@ func runHelper() error {
 	setup := filepath.Join(dir, "Setup.exe")
 	h, err := windows.CreateFile(windows.StringToUTF16Ptr(setup), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
+		logSystemFailure("setup.open", err)
 		return helperError
 	}
 	f := os.NewFile(uintptr(h), setup)
 	defer f.Close()
 	if a.Verify(f) != nil {
+		logUpdateFailure("setup.verify", 0)
 		return corrupt
 	}
 	if _, err = os.Stdout.Write([]byte{1}); err != nil {
@@ -204,12 +212,18 @@ func runHelper() error {
 	}
 	wait, err := windows.WaitForSingleObject(parent, 60000)
 	if err != nil || wait != windows.WAIT_OBJECT_0 {
+		if err != nil {
+			logSystemFailure("parent.wait", err)
+		} else {
+			logUpdateFailure("parent.wait_status", wait)
+		}
 		warn("原程序未退出，已取消安装。")
 		return helperError
 	}
 	expected := strings.TrimSuffix(strings.TrimPrefix(a.Name, "H-Reader-v"), "-Windows-x64-Setup.exe")
 	current, _ := registration()
 	if !strings.EqualFold(exe, current) {
+		logUpdateFailure("install.path_before", 0)
 		return notInstalled
 	}
 	err = elevate(setup)
@@ -217,8 +231,12 @@ func runHelper() error {
 	os.Remove(setup)
 	current, version := registration()
 	if !strings.EqualFold(current, exe) {
+		logUpdateFailure("install.path_after", 0)
 		warn("安装位置已变化，请手动启动 H-Reader。")
 		return notInstalled
+	}
+	if err == nil && version != expected {
+		logUpdateFailure("install.version_mismatch", 0)
 	}
 	if err != nil || version != expected {
 		if errors.Is(err, windows.ERROR_CANCELLED) {
@@ -231,6 +249,7 @@ func runHelper() error {
 	restart.Dir = filepath.Dir(exe)
 	restart.Env = append(os.Environ(), "HREADER_FINISHED_UPDATE="+filepath.Base(dir))
 	if err = restart.Start(); err != nil {
+		logSystemFailure("restart.start", err)
 		warn("无法启动 H-Reader，请手动重新安装。")
 		return err
 	}
@@ -258,10 +277,19 @@ type shellExecuteInfo struct {
 func elevate(path string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
-		return err
+	var launchErr error
+	err := withCOM(func() error {
+		return windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
+	}, windows.CoUninitialize, func() {
+		launchErr = runElevatedSetup(path)
+	})
+	if err != nil {
+		return logSystemFailure("CoInitializeEx", err)
 	}
-	defer windows.CoUninitialize()
+	return launchErr
+}
+
+func runElevatedSetup(path string) error {
 	info := shellExecuteInfo{
 		mask: 0x40 | 0x100 | 0x400, // NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
 		verb: windows.StringToUTF16Ptr("runas"), file: windows.StringToUTF16Ptr(path),
@@ -271,18 +299,29 @@ func elevate(path string) error {
 	proc := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 	ok, _, err := proc.Call(uintptr(unsafe.Pointer(&info)))
 	if ok == 0 {
-		return err
+		return logSystemFailure("ShellExecuteExW", err)
 	}
 	if info.process == 0 {
+		logUpdateFailure("ShellExecuteExW.no_process", 0)
 		return helperError
 	}
 	defer windows.CloseHandle(info.process)
 	status, err := windows.WaitForSingleObject(info.process, windows.INFINITE)
-	if err != nil || status != windows.WAIT_OBJECT_0 {
+	if err != nil {
+		logSystemFailure("setup.wait", err)
+		return helperError
+	}
+	if status != windows.WAIT_OBJECT_0 {
+		logUpdateFailure("setup.wait_status", status)
 		return helperError
 	}
 	var code uint32
-	if windows.GetExitCodeProcess(info.process, &code) != nil || code != 0 {
+	if err := windows.GetExitCodeProcess(info.process, &code); err != nil {
+		logSystemFailure("GetExitCodeProcess", err)
+		return helperError
+	}
+	if code != 0 {
+		logUpdateFailure("nsis.exit", code)
 		return helperError
 	}
 	return nil
