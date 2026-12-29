@@ -82,6 +82,7 @@
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
         ref="messageDisplayRef"
+        :following="!userScrolledAway"
         :tree-messages="treeMessages"
         :messages="messages"
         :loading-messages="loadingMessages"
@@ -97,7 +98,8 @@
         @branch="stage"
         @jump="jump"
         @scroll="onMessagesScroll"
-        @wheel.passive="handleWheel"
+        @locate="setReadingPosition"
+        @wheel="handleWheel"
         @continue-answer="continueAnswer"
       />
     
@@ -298,6 +300,8 @@ const {
   handleWheel,
   captureScrollPosition,
   restoreScrollPosition,
+  setReadingPosition,
+  observeSize,
   scrollToBottom: smartScrollToBottom,
   forceScrollToBottom: smartForceScrollToBottom,
   resetScrollState,
@@ -469,6 +473,10 @@ const changingContextBudget = ref(false);
 const switchingModel = ref(false);
 
 const viewport = computed(() => messageDisplayRef.value?.messageViewportRef || null);
+watch([viewport, () => messageDisplayRef.value?.messageContentRef], ([container, content], _, onCleanup) => {
+  const disconnect = observeSize(container, content);
+  if (disconnect) onCleanup(disconnect);
+}, { flush: 'post' });
 const busy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value ||
   switchingModel.value || props.savingApiSettings || loadingMessages.value);
 const {
@@ -480,9 +488,8 @@ const {
   busy, loadSession, errorMessage, viewport, scrollToBottom,
   focus: () => inputAreaRef.value?.focusAtEnd(),
   restorePosition: async top => {
-    const el = viewport.value;
-    userScrolledAway.value = !!el && top < el.scrollHeight - el.clientHeight - 2;
-    await restoreScrollPosition(el, top);
+    await nextTick();
+    if (viewport.value) setReadingPosition(viewport.value, top);
   },
   scrollToMessage: index => messageDisplayRef.value?.scrollToMessage(index),
   async deleteBranch(session, nodeId) {

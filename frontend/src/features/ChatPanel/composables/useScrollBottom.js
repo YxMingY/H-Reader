@@ -5,9 +5,16 @@ const BOTTOM_TOLERANCE = 2;
 export function useScrollBottom() {
   const userScrolledAway = ref(false);
   let lastScrollTop;
+  let pendingFrame;
+  let observedViewport;
 
   const maxScrollTop = (container) => Math.max(0, container.scrollHeight - container.clientHeight);
   const captureScrollPosition = (container) => Math.max(0, container?.scrollTop || 0);
+
+  const pauseFollowing = () => {
+    userScrolledAway.value = true;
+    pendingFrame = undefined;
+  };
 
   // Clamp the previous position when content shrinks, so the browser's
   // adjustment to the new maximum doesn't count as a manual upward scroll.
@@ -17,7 +24,7 @@ export function useScrollBottom() {
     const previous = lastScrollTop == null ? position : Math.min(maximum, lastScrollTop);
     lastScrollTop = position;
     if (position < previous) {
-      userScrolledAway.value = true;
+      pauseFollowing();
     } else if (position > previous && maximum - position <= BOTTOM_TOLERANCE) {
       userScrolledAway.value = false;
     }
@@ -29,9 +36,12 @@ export function useScrollBottom() {
     // Wheel input arrives before the scroll event. Pause before a queued
     // update can move the viewport, even for a subpixel trackpad gesture.
     const container = event.currentTarget;
-    if (event.deltaY < 0 && !event.ctrlKey && captureScrollPosition(container) > 0) {
-      userScrolledAway.value = true;
+    if (event.deltaY >= 0 || event.ctrlKey || captureScrollPosition(container) <= 0) return;
+    // Scrolling inside an expanded reasoning block can leave the chat still.
+    for (let el = event.target; el && el !== container; el = el.parentElement) {
+      if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
     }
+    pauseFollowing();
   };
 
   const setScrollPosition = (container, position) => {
@@ -39,32 +49,66 @@ export function useScrollBottom() {
     lastScrollTop = captureScrollPosition(container);
   };
 
+  const setReadingPosition = (container, position) => {
+    pendingFrame = undefined;
+    setScrollPosition(container, Math.min(maxScrollTop(container), position));
+    userScrolledAway.value = maxScrollTop(container) - lastScrollTop > BOTTOM_TOLERANCE;
+  };
+
   const restoreScrollPosition = async (container, position) => {
     if (!container) return;
     await nextTick();
+    pendingFrame = undefined;
     setScrollPosition(container, Math.min(maxScrollTop(container), position));
   };
 
-  const scrollToBottom = async (container) => {
-    if (!container || userScrolledAway.value) return;
-    // Check again on every scheduled write, including a scroll whose event
-    // hasn't arrived yet.
-    const follow = () => {
-      if (userScrolledAway.value) return false;
-      recordScrollPosition(container);
-      if (userScrolledAway.value) return false;
-      setScrollPosition(container, container.scrollHeight);
-      return true;
-    };
+  const follow = (container) => {
+    if (userScrolledAway.value) return;
+    // A scrollbar drag can change scrollTop before its scroll event arrives.
+    recordScrollPosition(container);
+    if (userScrolledAway.value) return;
+    const bottom = maxScrollTop(container);
+    if (lastScrollTop < bottom) setScrollPosition(container, bottom);
+  };
 
+  const scrollToBottom = async (container) => {
+    if (!container || userScrolledAway.value || pendingFrame) return;
+    const frame = {};
+    pendingFrame = frame;
     await nextTick();
-    if (!follow()) return;
+    if (pendingFrame !== frame) return;
+    follow(container);
+    if (pendingFrame !== frame) return;
+    const finish = () => {
+      if (pendingFrame !== frame) return;
+      pendingFrame = undefined;
+      follow(container);
+    };
     requestAnimationFrame(() => {
-      if (follow()) requestAnimationFrame(follow);
+      if (pendingFrame !== frame) return;
+      if (observedViewport === container) return finish();
+      // The inline popup uses the same composable without a size observer.
+      follow(container);
+      if (pendingFrame === frame) requestAnimationFrame(finish);
     });
   };
 
+  const observeSize = (container, content) => {
+    if (!container || !content || typeof ResizeObserver === 'undefined') return;
+    observedViewport = container;
+    // Diagrams, fonts and images can settle long after the last stream chunk.
+    const observer = new ResizeObserver(() => follow(container));
+    observer.observe(container);
+    observer.observe(content);
+    return () => {
+      observer.disconnect();
+      observedViewport = undefined;
+      pendingFrame = undefined;
+    };
+  };
+
   const resetScrollState = () => {
+    pendingFrame = undefined;
     lastScrollTop = undefined;
     userScrolledAway.value = false;
   };
@@ -80,6 +124,8 @@ export function useScrollBottom() {
     handleWheel,
     captureScrollPosition,
     restoreScrollPosition,
+    setReadingPosition,
+    observeSize,
     scrollToBottom,
     forceScrollToBottom,
     resetScrollState,

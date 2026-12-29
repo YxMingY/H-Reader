@@ -8,7 +8,9 @@
     - 提供滚动容器，支持自动滚动到底部
     - 处理加载状态和空状态
   -->
-  <div ref="messageViewportRef" class="chat-messages" @scroll="handleScroll">
+  <div ref="messageViewportRef" class="chat-messages" :class="{ following }"
+    @scroll="handleScroll" @wheel.passive="emit('wheel', $event)">
+    <div ref="messageContentRef" class="chat-message-list">
     <!-- 加载状态 -->
     <div v-if="loadingMessages" class="chat-empty">正在加载对话...</div>
     <!-- 空状态 -->
@@ -16,7 +18,7 @@
       当前会话还没有消息，输入内容开始对话
     </div>
     <!-- 消息列表 -->
-    <div v-else class="chat-message-list">
+    <template v-else>
       <template v-for="(message, index) in messages" :key="`${sessionId}-${index}-${message.role}`">
       <BranchSwitcher
         v-if="message.role === 'user' && message.nodeId && message.kind !== 'inline' && siblings.get(message.parentId || '')?.length > 1"
@@ -146,10 +148,11 @@
         </div>
       </div>
       </template>
-    </div>
+    </template>
     <div v-if="interrupted" class="chat-message assistant">
       <div class="chat-answer-status">回答中断，以下内容未保存</div>
       <MarkdownAnswer class="chat-message-content markdown-body" :content="interrupted" @click="copyCodeBlock" />
+    </div>
     </div>
   </div>
 </template>
@@ -185,6 +188,7 @@ import { copyCodeBlock, copyText } from '../composables/chatCopy';
 // ========================================
 
 const props = defineProps({
+  following: Boolean,
   remote: Boolean,
   openShelfSource: Function,
   continuationDisabled: Boolean,
@@ -244,7 +248,7 @@ const displayedStatus = useStreamStatus(() => ({
 
 const emit = defineEmits([
   /** 滚动事件，向父组件传递 */
-  'scroll',
+  'scroll', 'wheel', 'locate',
   'jump', 'branch',
   'continue-answer'
 ]);
@@ -258,6 +262,7 @@ const emit = defineEmits([
  * 用于父组件控制滚动位置（scrollToBottom）
  */
 const messageViewportRef = ref(null);
+const messageContentRef = ref(null);
 
 const threads = computed(() => inlineThreads(indexTurns(props.treeMessages)));
 /**
@@ -396,11 +401,7 @@ const scrollToMessage = (messageIndex) => {
     const inset = Math.max(0, (viewport.clientHeight - target.height) / 2);
     const scrollTop = viewport.scrollTop + target.top - viewportTop - inset;
     
-    // 直接滚动（不使用平滑效果）
-    viewport.scrollTo({
-      top: scrollTop,
-      behavior: 'auto'
-    });
+    emit('locate', viewport, scrollTop);
     
     console.log('已滚动到消息索引:', messageIndex, '滚动位置:', scrollTop);
     
@@ -419,6 +420,7 @@ const scrollToMessage = (messageIndex) => {
 defineExpose({
   /** 消息滚动容器 DOM 引用 */
   messageViewportRef,
+  messageContentRef,
   /** 滚动到指定消息（通过索引） */
   scrollToMessage
 });
@@ -442,6 +444,12 @@ defineExpose({
   padding-right: 4px;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* While following, keep browser scroll anchoring from moving the viewport
+   independently of the bottom position when Markdown is replaced. */
+.chat-messages.following {
+  overflow-anchor: none;
 }
 
 .chat-message-list {
@@ -744,6 +752,7 @@ defineExpose({
 }
 
 .chat-empty {
+  align-self: stretch;
   min-height: 180px;
   display: flex;
   align-items: center;
