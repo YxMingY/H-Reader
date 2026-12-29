@@ -260,6 +260,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 	var options *llmkit.ToolStreamOptions
 	if scope.ScopeType == chatScopeLibrary && q.Tools {
 		conv.SetSystemPrompt(prompts.Sidebar + "\n\n" + shelfPrompt)
+		q.shelf = &shelfRequest{library: scope.LibraryID}
 		prepared := shelfOptions(q, "Shelf snapshot", nil)
 		options = &prepared
 	} else if pdf != nil {

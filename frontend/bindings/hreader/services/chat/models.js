@@ -1397,6 +1397,13 @@ export class PDFSource {
              * @member
              * @type {string | undefined}
              */
+            this["shelfName"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
             this["shelfId"] = undefined;
         }
         if (/** @type {any} */(false)) {
@@ -1542,18 +1549,18 @@ export class PDFSource {
      * @returns {PDFSource}
      */
     static createFrom($$source = {}) {
-        const $$createField8_0 = $$createType24;
-        const $$createField15_0 = $$createType31;
+        const $$createField9_0 = $$createType24;
         const $$createField16_0 = $$createType31;
+        const $$createField17_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
-            $$parsedSource["rects"] = $$createField8_0($$parsedSource["rects"]);
+            $$parsedSource["rects"] = $$createField9_0($$parsedSource["rects"]);
         }
         if ("before" in $$parsedSource) {
-            $$parsedSource["before"] = $$createField15_0($$parsedSource["before"]);
+            $$parsedSource["before"] = $$createField16_0($$parsedSource["before"]);
         }
         if ("after" in $$parsedSource) {
-            $$parsedSource["after"] = $$createField16_0($$parsedSource["after"]);
+            $$parsedSource["after"] = $$createField17_0($$parsedSource["after"]);
         }
         return new PDFSource(/** @type {Partial<PDFSource>} */($$parsedSource));
     }

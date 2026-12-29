@@ -35,6 +35,7 @@ type PDFAnchor struct {
 }
 
 type PDFSource struct {
+	ShelfName string `json:"shelfName,omitempty"`
 	ShelfID   string `json:"shelfId,omitempty"`
 	BookID    string `json:"bookId,omitempty"`
 	BookTitle string `json:"bookTitle,omitempty"`
@@ -275,6 +276,8 @@ func pdfToolActivity(progress llmkit.ToolStreamProgress) string {
 		}
 		_ = json.Unmarshal(progress.Arguments, &args)
 		switch progress.ToolName {
+		case "list_libraries":
+			return "正在查找书库"
 		case "list_books":
 			return "正在浏览书架"
 		case "search_books":

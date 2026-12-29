@@ -8,7 +8,8 @@ const expanded = ref(false);
 watch(() => props.sources, () => { expanded.value = false; });
 const visible = computed(() => (expanded.value ? props.sources : props.sources.slice(0, 4)).map(source => {
   const icon = sourceIcons[source.sourceType];
-  const label = (source.bookTitle ? '《' + source.bookTitle + '》 · ' : '') + pdfSourceLabel(source);
+  const label = (source.shelfName ? source.shelfName + ' · ' : '') +
+    (source.bookTitle ? '《' + source.bookTitle + '》 · ' : '') + pdfSourceLabel(source);
   return { source, icon, label, title: [icon?.name, label, source.id].filter(Boolean).join(' · ') };
 }));
 </script>

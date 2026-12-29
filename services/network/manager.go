@@ -454,3 +454,16 @@ func (c *Channel) ChatMode(id string) string {
 	}
 	return c.chatMode(id)
 }
+
+// LibraryPeers returns a copy so discovery never holds the manager lock during RPC.
+func (m *Manager) LibraryPeers() map[string]string {
+	m.Lock()
+	defer m.Unlock()
+	peers := map[string]string{}
+	for id, link := range m.online {
+		if link.rpc.SupportsLibraries() {
+			peers[id] = m.cfg.Peers[id].Name
+		}
+	}
+	return peers
+}

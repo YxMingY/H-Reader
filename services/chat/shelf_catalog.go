@@ -40,7 +40,9 @@ func parseShelf(name string, raw []byte) (shelfQuery, error) {
 		return q, invalid
 	}
 	allowed := []string{"scope", "offset", "limit"}
-	if name == "list_books" {
+	if name == "list_libraries" {
+		allowed = []string{"query", "offset", "limit"}
+	} else if name == "list_books" {
 		allowed = append(allowed, "view", "depth")
 		q.View = "folders"
 		q.Depth = 2
@@ -61,7 +63,12 @@ func parseShelf(name string, raw []byte) (shelfQuery, error) {
 		return q, invalid
 	}
 	q.Query = book.FoldShelf(strings.TrimSpace(q.Query))
-	if name == "list_books" {
+	if name == "list_libraries" {
+		if len([]rune(q.Query)) > 200 {
+			return q, invalid
+		}
+		return q, nil
+	} else if name == "list_books" {
 		if !slices.Contains([]string{"folders", "books", "tree"}, q.View) || q.Depth < 1 || q.Depth > 20 || q.View == "books" && fields["depth"] != nil {
 			return q, invalid
 		}
@@ -198,7 +205,14 @@ func shelfList(c *book.Catalog, q shelfQuery, books []*book.ShelfItem) string {
 			}
 		}
 		if q.Scope == nil {
-			walk("", 0)
+			if c.Kind == "global" {
+				for _, root := range children[""] {
+					rows = append(rows, row{"书库", fmt.Sprintf("[%s] %s (%d)", root.ID, cleanShelf(root.Name, 180), root.Count)})
+					walk(root.ID, 0)
+				}
+			} else {
+				walk("", 0)
+			}
 		} else {
 			roots := map[string]bool{}
 			for _, id := range q.Scope {

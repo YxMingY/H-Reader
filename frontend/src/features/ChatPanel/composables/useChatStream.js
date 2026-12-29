@@ -35,6 +35,7 @@ import { ref, watch, onBeforeUnmount } from 'vue';
 import { Events } from '@wailsio/runtime';
 import { applyStreamChunks, createStreamEventBuffer, newStreamRequestID } from './streamChunks.js';
 import { ChatService } from '../../../../bindings/hreader/services/chat';
+import { preferences } from '../../../preferences.js';
 import { listenForShelfTools } from '../../../composables/useShelfTools.js';
 import { listenForPdfTools } from '../../Reader/composables/pdfToolEvents.js';
 
@@ -150,8 +151,8 @@ const sendMessage = async ({
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
   const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
-  const shelf = scopeType === 'library' && shelfAllowed?.value && pdfToolsEnabled.value && props.shelfId;
-  const folder = props.shelfFolder || '';
+  const shelf = scopeType === 'library' && shelfAllowed?.value && pdfToolsEnabled.value && (props.globalChats || !!props.shelfId);
+  const folder = props.globalChats ? '' : props.shelfFolder || '';
   const vision = Boolean((useTools || shelf) && pdfVisionEnabled.value);
   const outgoingAttachments = includeAttachments && !inline ? [...attachments.value] : [];
 
@@ -171,7 +172,7 @@ const sendMessage = async ({
     retryableAnswer.value = false;
   }
   sending.value = true;
-  const attempt = { shelf, vision, inline, text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
+  const attempt = { shelf, library, vision, inline, text: originalText, reuseContext, images: outgoingAttachments, anchors, scopeType, bookPath, reader };
   pendingSend = attempt;
 
   try {
@@ -250,9 +251,11 @@ const sendMessage = async ({
       ...tree, bookPath, sessionId, requestId: requestID, message: text, images: pendingImages,
     };
     if (shelf) {
+      await preferences.whenSaved();
+      if (pendingSend !== attempt) return;
       pdfToolController = new AbortController();
       eventUnsubscribers.push(listenForShelfTools(requestID, pdfToolController.signal));
-      attempt.started = ChatService.StreamShelfSessionQuestion(shelf, folder, {
+      attempt.started = ChatService.StreamShelfSessionQuestion(library, folder, {
         ...request, maxCalls: pdfToolLimit.value, tools: true, vision,
       });
     } else if (anchors.length || imageRegions.length || useTools || (documentId && readingPage && !reuseContext)) {
@@ -446,7 +449,7 @@ watch(() => [props.bookPath, props.scopeType, props.readerRef, props.bookKey], (
 }, { flush: 'sync' });
 
 watch(() => [props.shelfId, shelfAllowed?.value, pdfToolsEnabled.value, pdfVisionEnabled.value, activeSessionId.value], () => {
-  if (pendingSend?.shelf && (pendingSend.shelf !== props.shelfId || !shelfAllowed.value ||
+  if (pendingSend?.shelf && (pendingSend.library !== props.shelfId || !shelfAllowed.value ||
     !pdfToolsEnabled.value || (pendingSend.vision && !pdfVisionEnabled.value) ||
     (streamSessionId.value && streamSessionId.value !== activeSessionId.value))) abandonStream();
 }, { flush: 'sync' });

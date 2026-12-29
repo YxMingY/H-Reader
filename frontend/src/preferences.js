@@ -31,6 +31,7 @@ export async function initializePreferences(service) {
 }
 
 export const preferences = {
+  whenSaved: () => pending,
   getItem(key) {
     return values.value ? values.value[key] ?? null : localStorage.getItem(key);
   },

@@ -54,3 +54,10 @@ func trackPreferences(prefs map[string]string, publish func() error) error {
 	}
 	return database.TrackSettings("preferences", entries, publish)
 }
+
+// ShelfPreferences reads the same persisted permissions used by the composer.
+func ShelfPreferences() (map[string]string, error) {
+	var prefs map[string]string
+	err := readOptional(&prefs, "config", "preferences.json")
+	return prefs, err
+}

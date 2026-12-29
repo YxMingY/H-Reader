@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hreader/llmkit"
+	"hreader/services/book"
 
 	"strings"
 	"time"
@@ -208,7 +209,13 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 			return
 		}
 		if q.shelf != nil {
-			catalog, e := c.catalog(q.shelf.library, q.shelf.folder)
+			var catalog *book.Catalog
+			var e error
+			if q.shelf.library == "" {
+				catalog, e = c.globalCatalog(parent, q.shelf)
+			} else {
+				catalog, e = c.catalog(parent, q.shelf.library, q.shelf.folder)
+			}
 			if e != nil {
 				emit("chat_stream_error", "无法读取当前书库，请刷新后重试")
 				return

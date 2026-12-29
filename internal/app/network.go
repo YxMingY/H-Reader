@@ -37,7 +37,7 @@ func newNetworkService(chats *chat.ChatService) *NetworkService {
 	s.shelf.Books = &book.BookService{}
 	s.chats = chats
 	if chats != nil {
-		chats.Remote = &chat.RemoteBridge{Call: s.chatCall, Catalog: s.chatCatalog}
+		chats.Remote = &chat.RemoteBridge{Call: s.chatCall, Catalog: s.chatCatalog, Sources: s.chatSources, Allowed: s.chatAllowed}
 	}
 	if err == nil {
 		s.sync.OnWrite(func(change syncer.WriteNotice) {

@@ -166,11 +166,11 @@
         <ChatPanel
           ref="chatPanelRef"
           :scope-type="chatScopeType"
-          :shelf-id="legacyChats ? '' : bookshelfRef?.chatLibrary"
-          :shelf-name="legacyChats ? '旧版共享会话' : bookshelfRef?.chatName"
-          :chat-mode="legacyChats ? 'local' : bookshelfRef?.chatMode"
-          :legacy-chats="legacyChats"
-          @toggle-legacy="legacyChats = !legacyChats"
+          :shelf-id="globalChats ? '' : bookshelfRef?.chatLibrary"
+          :shelf-name="globalChats ? '全局会话' : bookshelfRef?.chatName"
+          :chat-mode="globalChats ? 'local' : bookshelfRef?.chatMode"
+          :global-chats="globalChats"
+          @toggle-global="globalChats = !globalChats"
           :shelf-folder="bookshelfRef?.chatFolder"
           :open-shelf-source="openShelfSource"
           :book-path="currentBookPath"
@@ -438,15 +438,9 @@ async function refreshSynchronizedData(records) {
 const hasAnyApiKey = computed(() => apiSettings.value.profiles.some(profile => profile.hasKey));
 
 const chatScopeType = computed(() => (view.value === 'reader' ? 'book' : 'library'));
-const legacyChats = ref(false);
-let lastChatShelf;
-watchEffect(() => {
-  const key = bookshelfRef.value?.chatLibrary;
-  if (key !== lastChatShelf) legacyChats.value = false;
-  lastChatShelf = key;
-});
+const globalChats = ref(false);
 const chatScopeKey = computed(() => view.value === 'reader' ? currentBookPath.value :
-  legacyChats.value ? 'legacy' : [bookshelfRef.value?.chatLibrary, bookshelfRef.value?.chatMode].join(':'));
+  globalChats.value ? 'global' : [bookshelfRef.value?.chatLibrary, bookshelfRef.value?.chatMode].join(':'));
 
 // 页码输入框可能还在编辑中，聊天只使用当前文档在 Reader 中的实际页码。
 const chatCurrentPage = computed(() => {
@@ -565,7 +559,9 @@ onBeforeUnmount(() => {
 let bookRequest = 0;
 let pendingSource;
 async function openShelfSource(source) {
-  const active = () => view.value === 'library' && bookshelfRef.value?.chatLibrary === source.shelfId;
+  const scope = chatScopeKey.value;
+  const active = () => view.value === 'library' && scope === chatScopeKey.value &&
+    (globalChats.value || bookshelfRef.value?.chatLibrary === source.shelfId);
   if (!active()) return alert('请切回引用所属的书库。');
   try {
     const book = await ChatService.ResolveShelfSource(source.shelfId, source.bookId);

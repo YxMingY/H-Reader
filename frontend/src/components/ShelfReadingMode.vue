@@ -1,7 +1,7 @@
 <script setup>
 import ComposerPicker from './ComposerPicker.vue';
 import { pdfReadingMode } from '../composables/usePdfReadingMode.js';
-defineProps({ allowed: Boolean });
+defineProps({ allowed: Boolean, globalChats: Boolean });
 defineEmits(['change']);
 </script>
 
@@ -9,8 +9,8 @@ defineEmits(['change']);
   <ComposerPicker hover title="书架 AI 权限"
     :label="'查阅书架：' + (!allowed || pdfReadingMode === 'disabled' ? '关闭' : pdfReadingMode === 'images' ? '图文' : '文字')">
     <div class="permissions">
-      <label><input type="checkbox" :checked="allowed" @change="$emit('change', $event.target.checked)" />允许查阅当前书库</label>
-      <p>开启后，AI 可将本库书目和正文片段发送给所选模型。图文模式还可发送页面截图。</p>
+      <label><input type="checkbox" :checked="allowed" @change="$emit('change', $event.target.checked)" />{{ globalChats ? '允许查阅所有可访问书库' : '允许查阅当前书库' }}</label>
+      <p>开启后，AI 可将{{ globalChats ? '获准书库（含在线共享库）的' : '本库' }}书目和正文片段发送给所选模型。图文模式还可发送页面截图。</p>
       <span>PDF 阅读权限（与书内共用）</span>
       <div class="choices">
         <button v-for="(label, mode) in { disabled: '关闭', allowed: '文字', images: '图文' }" :key="mode"

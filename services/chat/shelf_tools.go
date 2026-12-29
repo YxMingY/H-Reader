@@ -20,6 +20,7 @@ import (
 var shelfPrompt string
 
 type shelfRequest struct {
+	global          *globalShelf
 	library, folder string
 	catalog         *book.Catalog
 	vision          bool
@@ -27,7 +28,7 @@ type shelfRequest struct {
 }
 
 func (c *ChatService) StreamShelfSessionQuestion(library, folder string, q PDFQuestion) error {
-	if library == "" || c.Books == nil || !q.Tools {
+	if library == "" && folder != "" || c.Books == nil || !q.Tools {
 		return errors.New("请先选择并允许查阅当前书库")
 	}
 	q.BookPath = ""
@@ -43,13 +44,13 @@ func (c *ChatService) LoadShelfPDF(requestID, callID string) ([]byte, error) {
 	if v, ok := c.pdfCalls.Load([2]string{requestID, callID}); ok {
 		p := v.(*pdfPendingCall)
 		if p.shelf != nil {
-			return p.shelf.catalog.Read(p.documentID)
+			return p.shelf.read(p.documentID)
 		}
 	}
 	return nil, errors.New("DENIED")
 }
 func (c *ChatService) ResolveShelfSource(library, id string) (book.BookInfo, error) {
-	cat, err := c.catalog(library, "")
+	cat, err := c.catalog(context.Background(), library, "")
 	if err == nil && cat.Books[id] != nil {
 		if cat.Fetch != nil {
 			info := cat.Books[id].Info
@@ -153,7 +154,7 @@ func shelfRegistry(execute func(context.Context, string, json.RawMessage) (llmki
 		register(t)
 	}
 	for _, name := range []string{"list_books", "search_books", "search_library"} {
-		props := map[string]any{"scope": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 1, "maxItems": 100, "description": "Union of book, folder or collection IDs including descendants. Omit for whole library."}, "offset": map[string]any{"type": "integer", "minimum": 0}}
+		props := map[string]any{"scope": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 1, "maxItems": 100, "description": "Union of returned library, book, folder or collection IDs including descendants. Omit for entire permitted scope."}, "offset": map[string]any{"type": "integer", "minimum": 0}}
 		required := []string{}
 		maxLimit := 100
 		desc := "Browse shelf. Default folders; books lists unique titles; tree includes memberships. depth applies to folders/tree only."
@@ -181,6 +182,16 @@ func shelfRegistry(execute func(context.Context, string, json.RawMessage) (llmki
 func shelfOptions(q PDFQuestion, marker string, run func(context.Context, string, json.RawMessage) (llmkit.ToolResult, error)) llmkit.ToolStreamOptions {
 	opts := pdfStreamOptions(q, marker)
 	opts.Registry = shelfRegistry(run)
+	if q.shelf != nil && q.shelf.library == "" {
+		opts.Registry["list_libraries"] = llmkit.Tool{
+			Name: "list_libraries", Description: "List accessible libraries and their IDs. Optional name or device substring.",
+			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}}`),
+			Run: func(ctx context.Context, raw json.RawMessage) (llmkit.ToolResult, error) {
+				return run(ctx, "list_libraries", raw)
+			},
+		}
+		opts.Allowed = append(opts.Allowed, "list_libraries")
+	}
 	opts.Allowed = append(opts.Allowed, "list_books", "search_books", "search_library")
 	return opts
 }
@@ -241,8 +252,7 @@ func (t *shelfTurn) read(ctx context.Context, id, name string, args json.RawMess
 func (t *shelfTurn) evidence(ctx context.Context, b *book.ShelfItem, name string, r PDFToolResult) llmkit.ToolResult {
 	text, saved := newPDFLocations(r.Fingerprint).toolSources(ctx, name, r, len(t.sources))
 	for i := range saved {
-		saved[i].BookID = b.ID
-		saved[i].ShelfID = t.q.shelf.library
+		saved[i].ShelfID, saved[i].ShelfName, saved[i].BookID = t.q.shelf.source(b.ID)
 		saved[i].BookTitle = b.Info.Title
 		saved[i].Text = cleanShelf(r.Sources[i].Text, 240)
 	}
@@ -258,7 +268,18 @@ func (t *shelfTurn) evidence(ctx context.Context, b *book.ShelfItem, name string
 func (t *shelfTurn) execute(ctx context.Context, name string, raw json.RawMessage) (llmkit.ToolResult, error) {
 	cat := t.q.shelf.catalog
 	var empty llmkit.ToolResult
-	if name == "list_books" || name == "search_books" || name == "search_library" {
+	if len(raw) > 4096 {
+		return empty, errors.New("INVALID_ARGUMENT")
+	}
+	if name == "list_books" || name == "search_books" || name == "search_library" || name == "list_libraries" {
+		g := t.q.shelf.global
+		if g != nil {
+			for _, key := range g.remoteKeys {
+				if !t.authorized(ctx, key) {
+					return empty, errors.New("LIBRARY_CHANGED")
+				}
+			}
+		}
 		q, err := parseShelf(name, raw)
 		if err != nil {
 			return empty, err
@@ -273,14 +294,26 @@ func (t *shelfTurn) execute(ctx context.Context, name string, raw json.RawMessag
 			}
 			t.restarted[key] = true
 		}
+		var notice string
+		if g != nil && g.failed > 0 {
+			notice = fmt.Sprintf("有 %d 个书库或设备无法访问，检索范围不完整。\n", g.failed)
+		}
+		if name == "list_libraries" {
+			if g == nil {
+				return empty, errors.New("DENIED")
+			}
+			return llmkit.ToolResult{Text: notice + g.list(q)}, nil
+		}
 		books, err := q.selectBooks(cat)
 		if err != nil {
 			return empty, err
 		}
 		if name == "search_library" {
-			return t.search(ctx, q, books)
+			result, err := t.search(ctx, q, books)
+			result.Text = notice + result.Text
+			return result, err
 		}
-		return llmkit.ToolResult{Text: shelfList(cat, q, books)}, nil
+		return llmkit.ToolResult{Text: notice + shelfList(cat, q, books)}, nil
 	}
 	var args struct{ BookID string }
 	if json.Unmarshal(raw, &args) != nil || cat.Books[args.BookID] == nil {
@@ -294,7 +327,7 @@ func (t *shelfTurn) execute(ctx context.Context, name string, raw json.RawMessag
 	if name == "search_pdf" || name == "read_pdf_pages" {
 		timeout = 20 * time.Second
 	}
-	r, err := t.fetch(ctx, b.ID, name, raw, time.Now().Add(timeout))
+	r, err := t.fetchChecked(ctx, b.ID, name, raw, time.Now().Add(timeout))
 	if err != nil {
 		return empty, err
 	}
@@ -304,7 +337,7 @@ func (t *shelfTurn) execute(ctx context.Context, name string, raw json.RawMessag
 	} else {
 		result = t.evidence(ctx, b, name, r)
 	}
-	result.Text = fmt.Sprintf("[%s] %s (%d pages)\n%s", b.ID, cleanShelf(b.Info.Title, 200), r.PageCount, result.Text)
+	result.Text = t.q.shelf.label(b.ID) + fmt.Sprintf("[%s] %s (%d pages)\n%s", b.ID, cleanShelf(b.Info.Title, 200), r.PageCount, result.Text)
 	return result, err
 }
 
@@ -326,7 +359,7 @@ func (t *shelfTurn) search(ctx context.Context, q shelfQuery, books []*book.Shel
 		}
 		limit := min(3, q.Limit-hits)
 		raw, _ := json.Marshal(map[string]any{"query": q.Query, "hitLimit": limit})
-		r, err := t.fetch(ctx, b.ID, "search_pdf", raw, deadline)
+		r, err := t.fetchChecked(ctx, b.ID, "search_pdf", raw, deadline)
 		if err != nil {
 			failed++
 			fmt.Fprintf(&out, "%s %s\n", b.ID, err)
@@ -335,6 +368,7 @@ func (t *shelfTurn) search(ctx context.Context, q shelfQuery, books []*book.Shel
 		if len(r.Sources) == 0 && r.NextPage == 0 && r.Notice == "" {
 			continue
 		}
+		out.WriteString(t.q.shelf.label(b.ID))
 		fmt.Fprintf(&out, "[%s] %s\n", b.ID, cleanShelf(b.Info.Title, 120))
 		if len(r.Sources) > 0 {
 			matched++
@@ -351,8 +385,7 @@ func (t *shelfTurn) search(ctx context.Context, q shelfQuery, books []*book.Shel
 			src.DocumentID = r.Fingerprint
 			src.SourceType = "search"
 			src.BookTitle = b.Info.Title
-			src.ShelfID = t.q.shelf.library
-			src.BookID = b.ID
+			src.ShelfID, src.ShelfName, src.BookID = t.q.shelf.source(b.ID)
 			t.sources = append(t.sources, src)
 			hits++
 			fmt.Fprintf(&out, "[%s] p.%d %s\n", src.ID, src.Page, src.Text)

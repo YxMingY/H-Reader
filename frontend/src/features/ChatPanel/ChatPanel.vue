@@ -18,7 +18,7 @@
             @blur="finishEditing(activeSessionId)" @keydown="handleTitleKey($event, activeSessionId)" />
           <button v-else :disabled="readOnly" type="button" class="chat-session-heading"
             :title="`编辑会话名称：${activeTitle}${activeSuffix}`" @click="editHeadingTitle">
-            <span>{{ activeTitle }}</span>
+            <span>{{ scopeType === 'library' && globalChats ? '全局 · ' : '' }}{{ activeTitle }}</span>
             <span v-if="activeSuffix" class="branch-label">{{ activeSuffix }}</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -31,8 +31,8 @@
 
       <!-- 操作按钮组：根据当前状态显示不同按钮 -->
       <div class="chat-header-actions">
-        <button v-if="!activeSessionId && scopeType === 'library' && !remoteChat && (shelfId || legacyChats)"
-          type="button" class="chat-header-btn" @click="$emit('toggle-legacy')">{{ legacyChats ? '当前书库' : '旧会话' }}</button>
+        <button v-if="!activeSessionId && scopeType === 'library'"
+          type="button" class="chat-header-btn" @click="$emit('toggle-global')">{{ globalChats ? '当前书库' : '全局会话' }}</button>
         <!-- 在会话详情页时显示"返回会话列表"按钮 -->
         <button
           v-if="activeSessionId"
@@ -117,7 +117,7 @@
         @change-budget="updateContextBudget"
       >
         <PdfReadingMode v-if="scopeType === 'book' && readerRef" />
-        <ShelfReadingMode v-else-if="scopeType === 'library' && shelfId && !readOnly" :allowed="shelfAllowed" @change="shelfAllowed = $event" />
+        <ShelfReadingMode v-else-if="scopeType === 'library' && (shelfId || globalChats) && !readOnly" :global-chats="globalChats" :allowed="shelfAllowed" @change="shelfAllowed = $event" />
       </ChatContextStatus>
       <p v-if="readOnly" class="chat-subtitle">只读会话 · 续聊需书库所属设备授权</p>
       <InputArea v-else
@@ -153,8 +153,8 @@
           <div v-if="!currentContext && scopeType === 'book' && readerRef" class="pdf-chat-options">
             <PdfReadingMode />
           </div>
-          <div v-if="!currentContext && scopeType === 'library' && shelfId && !readOnly" class="pdf-chat-options">
-            <ShelfReadingMode :allowed="shelfAllowed" @change="shelfAllowed = $event" />
+          <div v-if="!currentContext && scopeType === 'library' && (shelfId || globalChats) && !readOnly" class="pdf-chat-options">
+            <ShelfReadingMode :global-chats="globalChats" :allowed="shelfAllowed" @change="shelfAllowed = $event" />
           </div>
         </template>
       </InputArea>
@@ -201,13 +201,15 @@ import { branchSuffix, useSessionTitleEditing } from './composables/useSessionTi
 // ========================================
 
 const shelfAllowed = computed({
-  get: () => !!props.shelfId && preferences.getItem('shelfAI/' + props.shelfId) !== 'false',
-  set: value => preferences.setItem('shelfAI/' + props.shelfId, String(value)),
+  get: () => props.globalChats
+    ? preferences.getItem('shelfAI/global') === 'true'
+    : !!props.shelfId && preferences.getItem('shelfAI/' + props.shelfId) !== 'false',
+  set: value => preferences.setItem(props.globalChats ? 'shelfAI/global' : 'shelfAI/' + props.shelfId, String(value)),
 });
 const props = defineProps({
   shelfId: String,
   shelfName: String,
-  legacyChats: Boolean,
+  globalChats: Boolean,
   chatMode: String,
   shelfFolder: String,
   openShelfSource: Function,
@@ -284,7 +286,7 @@ const scopeBookPath = computed(() =>
  */
 const remoteChat = computed(() => props.scopeType === 'library' && props.shelfId?.includes('/'));
 const readOnly = computed(() => remoteChat.value && props.chatMode !== 'write');
-defineEmits(['toggle-legacy']);
+defineEmits(['toggle-global']);
 const scopeKey = computed(() => 
   `${props.scopeType}:${props.bookKey || scopeBookPath.value || 'library'}`
 );

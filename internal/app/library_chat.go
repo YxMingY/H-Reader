@@ -9,6 +9,7 @@ import (
 	"hreader/services/chat"
 	"hreader/services/network"
 	"hreader/services/remotelibrary"
+	"strings"
 	"time"
 )
 
@@ -63,8 +64,8 @@ func (s *NetworkService) chatCall(ctx context.Context, peer string, r chat.Remot
 	}
 	return ch.Call(ctx, "library.chat", r, out)
 }
-func (s *NetworkService) chatCatalog(peer, library, folder string) (*book.Catalog, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (s *NetworkService) chatCatalog(parent context.Context, peer, library, folder string) (*book.Catalog, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	ch, err := s.libraryChannel(peer)
 	if err != nil {
@@ -75,7 +76,7 @@ func (s *NetworkService) chatCatalog(peer, library, folder string) (*book.Catalo
 		return nil, err
 	}
 	for _, src := range sources {
-		if src.ID != library || src.Chats == "" {
+		if src.ID != library || (src.Chats != "read" && src.Chats != "write") {
 			continue
 		}
 		var listing remotelibrary.Catalog
@@ -95,11 +96,66 @@ func (s *NetworkService) chatCatalog(peer, library, folder string) (*book.Catalo
 			return nil, chatDenied
 		}
 		cat.Fetch = func(id string) (string, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 			defer cancel()
-			return s.RemotePDF(ctx, peer, library, id, "", "")
+			if !s.chatAllowed(ctx, peer, library) {
+				return "", chatDenied
+			}
+			path, err := s.RemotePDF(ctx, peer, library, id, "", "")
+			if err == nil && !s.chatAllowed(ctx, peer, library) {
+				return "", chatDenied
+			}
+			return path, err
 		}
 		return cat, nil
 	}
 	return nil, chatDenied
+}
+
+func (s *NetworkService) chatSources(ctx context.Context) ([]chat.LibrarySource, int) {
+	if s.err != nil || s.manager == nil {
+		return nil, 0
+	}
+	var sources []chat.LibrarySource
+	failed := 0
+	for peer, device := range s.manager.LibraryPeers() {
+		ch, err := s.libraryChannel(peer)
+		if err != nil {
+			failed++
+			continue
+		}
+		var list []remotelibrary.Source
+		call, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = ch.Call(call, "library.list", remotelibrary.Request{}, &list)
+		cancel()
+		if err != nil {
+			failed++
+			continue
+		}
+		for _, src := range list {
+			if (src.Chats == "read" || src.Chats == "write") && src.ID != "" && !strings.Contains(src.ID, "/") {
+				sources = append(sources, chat.LibrarySource{Key: peer + "/" + src.ID, Name: src.Name, Device: device})
+			}
+		}
+	}
+	return sources, failed
+}
+
+func (s *NetworkService) chatAllowed(ctx context.Context, peer, library string) bool {
+	ch, err := s.libraryChannel(peer)
+	if err != nil {
+		return false
+	}
+	call, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var list []remotelibrary.Source
+	if ch.Call(call, "library.list", remotelibrary.Request{}, &list) != nil {
+		return false
+	}
+	for _, src := range list {
+		if src.ID == library && (src.Chats == "read" || src.Chats == "write") {
+			return true
+		}
+	}
+	return false
 }

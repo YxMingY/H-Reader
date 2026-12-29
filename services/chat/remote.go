@@ -11,20 +11,22 @@ import (
 )
 
 type RemoteBridge struct {
+	Sources func(context.Context) ([]LibrarySource, int)
+	Allowed func(context.Context, string, string) bool
 	Call    func(context.Context, string, RemoteRequest, any) error
-	Catalog func(peer, library, folder string) (*book.Catalog, error)
+	Catalog func(ctx context.Context, peer, library, folder string) (*book.Catalog, error)
 }
 type RemoteRequest struct {
 	Library, Action, Session, Title string
 	Round                           []ChatMessageRecord
 }
 
-func (c *ChatService) catalog(key, folder string) (*book.Catalog, error) {
+func (c *ChatService) catalog(ctx context.Context, key, folder string) (*book.Catalog, error) {
 	if peer, id, ok := strings.Cut(key, "/"); ok {
-		if c.Remote == nil {
+		if c.Remote == nil || c.Remote.Catalog == nil {
 			return nil, errors.New("远程书库不可用")
 		}
-		return c.Remote.Catalog(peer, id, folder)
+		return c.Remote.Catalog(ctx, peer, id, folder)
 	}
 	return book.Snapshot(c.Books, key, folder)
 }
