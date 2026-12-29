@@ -8,8 +8,11 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 type source struct{ name, list, home string }
@@ -129,7 +132,7 @@ func check(current Release, key, platform, origin, channel string) (Result, erro
 	if channel != "stable" && channel != "beta" {
 		return Result{}, invalid
 	}
-	last := unavailable
+	var failures []string
 	for _, src := range sources {
 		if origin != "auto" && origin != src.name {
 			continue
@@ -140,9 +143,19 @@ func check(current Release, key, platform, origin, channel string) (Result, erro
 		if err == nil || err == invalid {
 			return result, err
 		}
-		last = err
+		if origin != "auto" {
+			return Result{}, err
+		}
+		label := "GitHub"
+		if src.name == "gitee" {
+			label = "Gitee"
+		}
+		failures = append(failures, label+"："+err.Error())
 	}
-	return Result{}, last
+	if len(failures) == 0 {
+		return Result{}, unavailable
+	}
+	return Result{}, errors.New(strings.Join(failures, " "))
 }
 
 func (s source) latest(ctx context.Context, current Release, key, platform string, beta bool) (Result, error) {
@@ -150,15 +163,19 @@ func (s source) latest(ctx context.Context, current Release, key, platform strin
 	if err != nil {
 		return Result{}, err
 	}
-	var releases []struct {
+	type entry struct {
 		Tag   string `json:"tag_name"`
 		Draft bool   `json:"draft"`
 	}
+	var releases []entry
 	if json.Unmarshal(data, &releases) != nil {
 		return Result{}, unavailable
 	}
 	// Only use tags for discovery. Fetch the most recent entry per channel
 	// from the configured repository, never URLs supplied by the listing.
+	slices.SortStableFunc(releases, func(a, b entry) int {
+		return semver.Compare(b.Tag, a.Tag)
+	})
 	seen := map[string]bool{}
 	var best Result
 	found := false
