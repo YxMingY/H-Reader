@@ -50,6 +50,17 @@ test('wait for the outer SVG to close and report incomplete replies', () => {
   assert.equal(parse(source + '\n</svg>').diagrams[0].state, 'ready');
 });
 
+test('preserve drawings when more SVGs or Markdown arrive on the same line', () => {
+  const first = '<svg viewBox="0 0 10 10"><rect/></svg>';
+  const second = '<svg width="5" height="5"><circle/>';
+  const partial = parse(first + ' ' + second);
+  assert.deepEqual(partial.diagrams.map(item => item.state), ['ready', 'loading']);
+  const finished = parse(first + ' ' + second + '</svg> **说明**\n普通文本', false);
+  assert.deepEqual(finished.diagrams.map(item => item.source), [first, second + '</svg>']);
+  assert.match(finished.html, /<strong>说明<\/strong>/);
+  assert.match(finished.html, /普通文本/);
+});
+
 test('keep SVG examples in code and ordinary Markdown as text', () => {
   const text = '`<svg/>`\n\n```xml\n<svg/>\n```\n\n    <svg/>\n\n<svg/> 是一个标签';
   assert.deepEqual(parse(text).diagrams, []);

@@ -25,15 +25,37 @@ export function registerSvgBlocks(md) {
     if (!/^<svg(?=[\s/>]|$)/.test(state.src.slice(offset, state.eMarks[start]))) return false;
     if (silent) return true;
 
-    const source = state.getLines(start, limit, state.blkIndent, false);
-    const end = svgEnd(source);
-    const content = end === null ? source : source.slice(0, end);
-    if (end !== null && source.slice(end).split('\n', 1)[0].trim()) return false;
-    state.line = start + content.split('\n').length;
-    const token = state.push('svg_block', '', 0);
-    token.map = [start, state.line];
-    token.content = content;
-    token.meta = { closed: end !== null };
+    const block = state.getLines(start, limit, state.blkIndent, false);
+    let source = block;
+    let line = start;
+    let tail;
+    do {
+      const end = svgEnd(source);
+      const content = end === null ? source : source.slice(0, end);
+      const rest = end === null ? '' : source.slice(end);
+      tail = rest.split('\n', 1)[0].trim();
+      // Keep a drawing mounted when prose arrives on its closing line. Inline
+      // examples such as "<svg/> is a tag" stay ordinary Markdown.
+      if (tail && !/^<svg\b[^>]*\s(?:viewBox|width|height)\s*=/i.test(content)) {
+        if (source === block) return false;
+        tail = source.split('\n', 1)[0].trim();
+        break;
+      }
+      state.line = line + content.split('\n').length;
+      const token = state.push('svg_block', '', 0);
+      token.map = [line, state.line];
+      token.content = content;
+      token.meta = { closed: end !== null };
+      line = state.line - 1;
+      source = rest.trimStart();
+    } while (/^<svg(?=[\s/>]|$)/.test(tail));
+    if (tail) {
+      state.push('paragraph_open', 'p', 1);
+      const inline = state.push('inline', '', 0);
+      inline.content = tail;
+      inline.children = [];
+      state.push('paragraph_close', 'p', -1);
+    }
     return true;
   }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
   md.renderer.rules.svg_block = (tokens, index, options, env) => {
