@@ -20,6 +20,8 @@ const { outputFiles } = await build({
       // Match Vite's ?raw import for the sandboxed Mermaid bundle.
       builder.onLoad({ filter: /mermaid\.min\.js$/ }, ({ path }) => ({ contents: readFileSync(path), loader: 'text' }));
       builder.onLoad({ filter: /ReasoningBlock\.vue$/ }, () => ({ contents: "export default 'reasoning-block'" }));
+      builder.onLoad({ filter: /SelectionActionIcon\.vue$/ }, () => ({ contents: "export default 'action-icon'" }));
+      builder.onLoad({ filter: /useToast\.js$/ }, () => ({ contents: 'export const confirmDelete = text => window.confirmDelete(text)' }));
       builder.onLoad({ filter: /MarkdownAnswer\.vue$/ }, ({ path }) => ({
         contents: parse(readFileSync(path, 'utf8')).descriptor.script.content
           .replace("import DiagramBlock from './DiagramBlock.vue';", "const DiagramBlock = 'diagram-block';")
@@ -58,6 +60,7 @@ function mount(t, initial = {}) {
     container, messages: rootMessages, treeMessages: rootMessages, ...initial,
     onAsk: request => calls.push(request), onOpen: id => calls.push(['open', id]),
     onPromote: id => calls.push(['promote', id]), onClose: () => calls.push('close'),
+    onDelete: id => calls.push(['delete', id]),
   });
   const globals = {
     window: { getSelection: () => null, innerWidth: 800, innerHeight: 700, addEventListener() {}, removeEventListener() {} },
@@ -111,13 +114,64 @@ function mount(t, initial = {}) {
     byType('form').props.onSubmit({ preventDefault() {} });
     await nextTick();
   }
-  function clickQuote(...ids) {
+  function quoteEvent(type, ids) {
     const mark = { dataset: { askRoots: JSON.stringify(ids) }, nodeType: 1,
       closest: selector => selector.includes('inline-quote') ? mark : source };
-    events.get('click')({ target: mark, type: 'click', preventDefault() {}, stopPropagation() {} });
+    let prevented = false;
+    events.get(type)({ target: mark, type, clientX: 200, clientY: 300,
+      preventDefault() { prevented = true; }, stopPropagation() {} });
+    return prevented;
   }
-  return { byType, byText, source, props, calls, select, ask, find, clickQuote };
+  const clickQuote = (...ids) => quoteEvent('click', ids);
+  const rightClick = (...ids) => quoteEvent('contextmenu', ids);
+  return { byType, byText, source, props, calls, select, ask, find, clickQuote, rightClick };
 }
+
+test('right click offers only the trash icon and deletes the whole thread after confirmation', async t => {
+  const view = mount(t, { treeMessages: [
+    ...rootMessages, ...turn('a', 'root', '第一问', '回答'), ...turn('b', 'a', '追问', '回答'),
+  ] });
+  await nextTick();
+  const remove = async () => {
+    assert.ok(view.rightClick('a'));
+    await nextTick();
+    const button = view.find(node => node.props['aria-label'] === '删除原地问');
+    assert.equal(button.children[0].props.name, 'trash');
+    assert.equal(button.text, '');
+    await button.props.onClick();
+    await nextTick();
+    assert.equal(view.byType('button'), undefined);
+  };
+  window.confirmDelete = () => false;
+  await remove();
+  assert.deepEqual(view.calls, []);
+  window.confirmDelete = text => {
+    assert.match(text, /第一问.*追问和分支/);
+    return true;
+  };
+  await remove();
+  assert.deepEqual(view.calls, [['delete', 'a']]);
+});
+
+test('overlapping marks require choosing a root and busy chats block deletion', async t => {
+  const view = mount(t, { treeMessages: [
+    ...rootMessages, ...turn('a', 'root', '第一问', '回答'), ...turn('b', 'root', '另一问', '回答'),
+  ] });
+  await nextTick();
+  view.rightClick('a', 'b');
+  await nextTick();
+  view.byType('button').props.onClick();
+  await nextTick();
+  assert.ok(view.byText('另一问'));
+  window.confirmDelete = () => true;
+  await view.byType('select').props.onChange({ target: { value: 'b' } });
+  assert.deepEqual(view.calls, [['delete', 'b']]);
+  view.props.sending = true;
+  await nextTick();
+  view.rightClick('a');
+  await nextTick();
+  assert.equal(view.byType('button'), undefined);
+});
 
 test('only a selection inside one answer offers copy and inline ask', async t => {
   const view = mount(t);

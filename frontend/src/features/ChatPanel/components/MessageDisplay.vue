@@ -587,14 +587,15 @@ defineExpose({
 .chat-message-content.markdown-body :deep(.inline-quote) {
   color: inherit;
   cursor: pointer;
-  text-decoration: underline dashed color-mix(in srgb, var(--reader-accent) 64%, transparent);
-  text-decoration-thickness: 1px;
+  background: color-mix(in srgb, var(--reader-accent) 12%, transparent);
+  text-decoration: underline dashed var(--reader-accent);
+  text-decoration-thickness: 1.5px;
   text-underline-offset: .22em;
   text-decoration-skip-ink: none;
   border-radius: 2px;
 }
 .chat-message-content.markdown-body :deep(.inline-quote:is(:hover, :focus-visible, .is-open)) {
-  background: var(--reader-tint);
+  background: color-mix(in srgb, var(--reader-accent) 24%, transparent);
   text-decoration-style: solid;
   text-decoration-color: var(--reader-accent);
 }

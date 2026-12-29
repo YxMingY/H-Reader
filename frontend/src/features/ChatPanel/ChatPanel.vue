@@ -78,7 +78,7 @@
       <ChatInlineAsk v-if="!readOnly" :key="'inline-' + activeSessionId" :container="viewport"
         :messages="messages" :tree-messages="treeMessages" :open-id="openId"
         :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
-        @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" />
+        @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" @delete="remove" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
         ref="messageDisplayRef"

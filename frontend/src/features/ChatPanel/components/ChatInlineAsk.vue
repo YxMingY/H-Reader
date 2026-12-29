@@ -1,6 +1,15 @@
 <template>
   <Teleport to="body">
-    <div v-if="selection" ref="toolbar" class="inline-tools" role="toolbar" aria-label="选中文字"
+    <div v-if="deleteMenu" ref="toolbar" class="inline-tools" role="toolbar" aria-label="原地问操作">
+      <button type="button" aria-label="删除原地问" title="删除原地问" @click="requestDelete">
+        <SelectionActionIcon name="trash" />
+      </button>
+      <select v-if="deleteMenu.choosing" aria-label="选择要删除的原地问" @change="confirmRemoval($event.target.value)">
+        <option disabled selected value="">选择原地问</option>
+        <option v-for="root in deleteMenu.roots" :key="root" :value="root">{{ tree.nodes.get(root)?.content }}</option>
+      </select>
+    </div>
+    <div v-else-if="selection" ref="toolbar" class="inline-tools" role="toolbar" aria-label="选中文字"
       @pointerdown.prevent>
       <button type="button" @click="copySelection">复制</button>
       <button type="button" :disabled="sending" @click="startAsk">原地问</button>
@@ -46,6 +55,8 @@ import { indexTurns } from '../composables/useMessageActions.js';
 import ReasoningBlock from './ReasoningBlock.vue';
 import MarkdownAnswer from './MarkdownAnswer.vue';
 import { copyCodeBlock, copyText } from '../composables/chatCopy.js';
+import SelectionActionIcon from '../../Reader/components/SelectionActionIcon.vue';
+import { confirmDelete } from '../../../composables/useToast.js';
 
 const props = defineProps({
   container: Object,
@@ -58,13 +69,14 @@ const props = defineProps({
   streamText: String,
   streamAnswer: Object,
 });
-const emit = defineEmits(['ask', 'close', 'promote', 'open']);
+const emit = defineEmits(['ask', 'close', 'promote', 'open', 'delete']);
 const partial = ref('');
 const toolbar = ref(null);
 const popup = ref(null);
 const input = ref(null);
 const history = ref(null);
 const selection = shallowRef(null);
+const deleteMenu = ref(null);
 const localAsk = shallowRef(null);
 const pending = ref(null);
 const dismissed = ref(false);
@@ -110,7 +122,7 @@ function rootsFor(mark) {
 }
 
 function activateQuote(event) {
-  if (props.sending || event.isComposing) return;
+  if (event.isComposing) return;
   if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
   if (event.type === 'click' && window.getSelection()?.toString().trim()) return;
   const mark = event.target?.closest?.('.inline-quote[data-ask-roots]');
@@ -122,10 +134,45 @@ function activateQuote(event) {
   if (!choices?.length) return;
   event.preventDefault();
   event.stopPropagation();
+  if (props.sending) return;
+  if (event.type === 'contextmenu') {
+    if (props.staging) return;
+    selection.value = null;
+    deleteMenu.value = {
+      source: answer.dataset.nodeId,
+      roots: [...new Set(choices.map(t => t.root))],
+      point: { left: event.clientX, top: event.clientY, bottom: event.clientY, width: 0 },
+      choosing: false,
+    };
+    return;
+  }
+  deleteMenu.value = null;
   related.value = choices;
   activeMark.value = mark;
   openThread(choices.at(-1).id);
 }
+
+function requestDelete() {
+  const menu = deleteMenu.value;
+  if (menu.roots.length === 1) return confirmRemoval(menu.roots[0]);
+  menu.choosing = true;
+  nextTick(() => {
+    position();
+    toolbar.value?.querySelector('select')?.focus();
+  });
+}
+
+async function confirmRemoval(root) {
+  const question = tree.value.nodes.get(root)?.content;
+  deleteMenu.value = null;
+  if (!question) return;
+  const confirmed = await confirmDelete(`原地问（${question}）及其所有追问和分支`, true);
+  if (confirmed && !props.sending && !props.staging && tree.value.nodes.has(root)) emit('delete', root);
+}
+
+watch([threads, targets, () => props.sending, () => props.staging], () => {
+  deleteMenu.value = null;
+});
 
 // v-html may be replaced on sync. Resolve the fresh spans by thread ID;
 // active highlighting must never enter Markdown or the model prompt.
@@ -193,6 +240,7 @@ function answerFor(node) {
 }
 
 function readSelection(event) {
+  if (event.button === 2 || deleteMenu.value) return;
   if (toolbar.value?.contains(event.target)) return;
   selection.value = null;
   const selected = window.getSelection();
@@ -280,8 +328,8 @@ watch(() => props.sending, sending => {
 
 // 选区可以跨越多个 Markdown 行内元素。浮窗以选区末行定位，历史追问回退到来源回答。
 function position() {
-  const panel = popup.value || toolbar.value;
-  const current = context.value || selection.value;
+  const panel = toolbar.value || popup.value;
+  const current = deleteMenu.value || context.value || selection.value;
   if (!panel || !current || !props.container) return;
   const source = targets.value.get(current.source);
   const bounds = props.container.getBoundingClientRect();
@@ -295,9 +343,10 @@ function position() {
   panel.style.maxHeight = bottom - top + 'px';
   const rows = current.range?.getClientRects() || activeMark.value?.getClientRects();
   const rect = rows?.[rows.length - 1];
-  const anchor = rect?.height ? rect : source?.getBoundingClientRect() || bounds;
+  const anchor = current.point || (rect?.height ? rect : source?.getBoundingClientRect() || bounds);
   if (toolbar.value && (anchor.bottom < top || anchor.top > bottom)) {
     selection.value = null;
+    deleteMenu.value = null;
     return;
   }
   const { width, height } = panel.getBoundingClientRect();
@@ -310,7 +359,7 @@ function position() {
   panel.style.top = Math.max(top, Math.min(y, bottom - height)) + 'px';
 }
 
-watch([selection, context, targets], position, { flush: 'post' });
+watch([selection, deleteMenu, context, targets], position, { flush: 'post' });
 watch(context, (current, previous) => {
   if (current && !previous) {
     input.value?.focus({ preventScroll: true });
@@ -328,13 +377,16 @@ watch(displayedTurns, () => {
 });
 
 function onPointerDown(event) {
-  if (!toolbar.value?.contains(event.target)) selection.value = null;
+  if (toolbar.value?.contains(event.target)) return;
+  selection.value = null;
+  deleteMenu.value = null;
 }
 function onKeyDown(event) {
-  if (event.key !== 'Escape' || event.isComposing || !(context.value || selection.value)) return;
+  if (event.key !== 'Escape' || event.isComposing || !(context.value || selection.value || deleteMenu.value)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (context.value) close();
+  if (deleteMenu.value) deleteMenu.value = null;
+  else if (context.value) close();
   else selection.value = null;
 }
 function onKeyUp(event) {
@@ -342,6 +394,7 @@ function onKeyUp(event) {
 }
 
 onMounted(() => {
+  document.addEventListener('contextmenu', activateQuote, true);
   document.addEventListener('click', activateQuote, true);
   document.addEventListener('keydown', activateQuote, true);
   document.addEventListener('pointerdown', onPointerDown, true);
@@ -353,6 +406,7 @@ onMounted(() => {
   position();
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('contextmenu', activateQuote, true);
   document.removeEventListener('click', activateQuote, true);
   document.removeEventListener('keydown', activateQuote, true);
   document.removeEventListener('pointerdown', onPointerDown, true);
@@ -397,6 +451,21 @@ button:disabled {
   border-radius: 10px;
   box-shadow: var(--reader-popover-shadow);
   padding: 4px;
+}
+.inline-tools {
+  align-items: center;
+  z-index: 1001;
+}
+.inline-tools button[aria-label] {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.inline-tools select {
+  width: 200px;
+  min-width: 0;
 }
 .inline-popup {
   width: 360px;
