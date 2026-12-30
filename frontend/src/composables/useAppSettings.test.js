@@ -66,6 +66,11 @@ test('输入框分别保存两处思考强度，切回模型时恢复原有额�
   assert.equal(await saving, true);
   assert.deepEqual(settings.apiSettings.value.selections, { sidebar: { ...sidebar, reasoningLevel: 'high' }, inline });
   await settings.saveReasoningLevel('inline', 'medium');
+  await settings.saveInlineModel({ profileId: 'a', model: 'second' });
+  await settings.saveReasoningLevel('inline', 'low');
+  await settings.saveInlineModel({ profileId: 'a', model: 'first' });
+  assert.equal(settings.apiSettings.value.selections.inline.reasoningLevel, 'medium');
+  assert.equal(settings.apiSettings.value.selections.sidebar.model, 'first');
   await settings.saveSidebarModel({ profileId: 'a', model: 'second' });
   assert.equal(settings.apiSettings.value.selections.sidebar.reasoningLevel, 'off');
   await settings.saveSidebarModel({ profileId: 'a', model: 'first' });

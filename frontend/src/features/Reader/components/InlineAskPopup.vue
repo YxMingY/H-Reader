@@ -6,7 +6,7 @@ import { confirmDelete, confirmEdit } from '../../../composables/useToast.js';
 import { inlineSelectionRegions } from '../composables/pdfSelectionUnderlines.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PdfReadingMode from '../../../components/PdfReadingMode.vue';
-import ReasoningSelect from '../../../components/ReasoningSelect.vue';
+import ModelReasoningPicker from '../../../components/ModelReasoningPicker.vue';
 import { defaultInlineQuestion } from '../composables/useInlineAsk';
 import PdfSourceList from '../../ChatPanel/components/PdfSourceList.vue';
 import { useScrollBottom } from '../../ChatPanel/composables/useScrollBottom.js';
@@ -18,6 +18,8 @@ import { copyCodeBlock, copyText } from '../../ChatPanel/composables/chatCopy';
 const props = defineProps({
   conversation: { type: Object, required: true },
   modelSelection: { type: Object, required: true },
+  modelProfiles: Array,
+  saveInlineModel: Function,
   savingApiSettings: Boolean,
   saveReasoningLevel: { type: Function, required: true },
   documentId: String,
@@ -51,7 +53,7 @@ async function confirmRound(edit, event) {
 const dialog = ref(null);
 const input = ref(null);
 const viewport = ref(null);
-const { handleScroll, handleWheel, scrollToBottom, resetScrollState } = useScrollBottom();
+const { handleScroll, handleWheel, observeSize, scrollToBottom, resetScrollState } = useScrollBottom();
 const { position, placePopup, start, reset, panelEvents } = useFloatingPanel(dialog, 'inline', () => {
   if (!props.pageCanvas) return null;
   const rect = props.pageCanvas.getBoundingClientRect();
@@ -157,7 +159,18 @@ watch([
   await scrollToBottom(viewport.value);
 }, { immediate: true });
 
+const messageContent = ref(null);
+watch([viewport, messageContent], ([container, content], _, onCleanup) => {
+  const disconnect = observeSize(container, content);
+  if (disconnect) onCleanup(disconnect);
+}, { flush: 'post' });
+
 const reasoningError = ref('');
+async function selectModel(selection) {
+  reasoningError.value = '';
+  if (!await props.saveInlineModel(selection)) reasoningError.value = '切换模型失败，请重试。';
+}
+
 async function changeReasoning(level) {
   reasoningError.value = '';
   if (!await props.saveReasoningLevel('inline', level)) {
@@ -228,90 +241,92 @@ function handleKeydown(event) {
           @scroll="handleScroll"
           @wheel.passive="handleWheel"
         >
-          <article
-            v-for="(message, index) in messages"
-            :key="index"
-            :class="message.role === 'assistant' ? 'inline-answer' : 'inline-question'"
-          >
-            <template v-if="message.role === 'assistant'">
-              <ReasoningBlock v-if="message.reasoning" :text="message.reasoning" :elapsed="message.reasoningMs"
-              :active="message.status === '模型正在推理'" />
-              <div v-if="displayedStatus?.index === index && !(message.reasoning && displayedStatus.text.startsWith('模型正在推理'))" class="inline-answer-status" role="status">
-                {{ displayedStatus.text }}
-              </div>
-              <MarkdownAnswer v-if="message.content" class="inline-markdown"
-                :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" :content="message.content" :streaming="message.streaming" />
-              <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
-                :document-id="documentId" @locate="emit('locate', $event)" />
-              <div v-if="message.answerStatus" class="inline-answer-status inline-answer-completion">
-                <span>{{ message.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}</span>
-                <button
-                  v-if="index === conversation.messages.length - 1 && !conversation.pending"
-                  type="button"
-                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste || savingApiSettings"
-                  @click="emit('continue-answer')"
-                >继续回答</button>
-              </div>
-            </template>
-            <template v-else>
-              <div v-if="message.attachments?.length" class="inline-attachments">
-                <button
-                  v-for="(src, index) in message.attachments"
-                  :key="index"
-                  type="button"
-                  class="inline-image-preview"
-                  :aria-label="`预览已发送图片 ${index + 1}`"
-                  @click="openImagePreview(src, `已发送图片 ${index + 1}`, $event)"
-                >
-                  <img :src="src" :alt="`已发送图片 ${index + 1}`" />
-                </button>
-              </div>
-              <div v-if="message.content" class="inline-question-text">{{ message.content }}</div>
-            </template>
-            <div v-if="message.content" class="inline-message-actions">
-              <button
-                v-if="message.role === 'assistant' && !message.streaming"
-                class="inline-save-note"
-                type="button"
-                @click="emit('save-note', message.content)"
-              >记为笔记</button>
-              <button
-                class="chat-copy-btn"
-                type="button"
-                title="复制 Markdown 原文"
-                aria-label="复制 Markdown 原文"
-                @click="copyText(message.content)"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="8" y="8" width="13" height="13" rx="2" />
-                  <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
-                </svg>
-              </button>
-              <template v-if="lastQuestion >= 0 && index >= lastQuestion">
-                <button
-                  v-if="index === lastQuestion"
-                  type="button" class="chat-copy-btn"
-                  title="重新编辑这条消息" aria-label="重新编辑这条消息"
-                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
-                  @click="confirmRound(true, $event)"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m14 6 4 4M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1z" />
-                  </svg>
-                </button>
-                <button
-                  type="button" class="chat-copy-btn"
-                  title="删除本轮对话" aria-label="删除本轮对话"
-                  :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
-                  @click="confirmRound(false, $event)"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m4 0V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-5 4v8m4-8v8" />
-                  </svg>
-                </button>
+          <div ref="messageContent" class="inline-message-content">
+            <article
+              v-for="(message, index) in messages"
+              :key="index"
+              :class="message.role === 'assistant' ? 'inline-answer' : 'inline-question'"
+            >
+              <template v-if="message.role === 'assistant'">
+                <ReasoningBlock v-if="message.reasoning" :text="message.reasoning" :elapsed="message.reasoningMs"
+                :active="message.status === '模型正在推理'" />
+                <div v-if="displayedStatus?.index === index && !(message.reasoning && displayedStatus.text.startsWith('模型正在推理'))" class="inline-answer-status" role="status">
+                  {{ displayedStatus.text }}
+                </div>
+                <MarkdownAnswer v-if="message.content" class="inline-markdown"
+                  :style="{ fontSize: inlineAnswerSize + 'px' }" @click="copyCodeBlock" :content="message.content" :streaming="message.streaming" />
+                <PdfSourceList v-if="message.pdfSources?.length" :sources="message.pdfSources"
+                  :document-id="documentId" @locate="emit('locate', $event)" />
+                <div v-if="message.answerStatus" class="inline-answer-status inline-answer-completion">
+                  <span>{{ message.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}</span>
+                  <button
+                    v-if="index === conversation.messages.length - 1 && !conversation.pending"
+                    type="button"
+                    :disabled="conversation.sending || conversation.loading || conversation.processingPaste || savingApiSettings"
+                    @click="emit('continue-answer')"
+                  >继续回答</button>
+                </div>
               </template>
-            </div>
-          </article>
+              <template v-else>
+                <div v-if="message.attachments?.length" class="inline-attachments">
+                  <button
+                    v-for="(src, index) in message.attachments"
+                    :key="index"
+                    type="button"
+                    class="inline-image-preview"
+                    :aria-label="`预览已发送图片 ${index + 1}`"
+                    @click="openImagePreview(src, `已发送图片 ${index + 1}`, $event)"
+                  >
+                    <img :src="src" :alt="`已发送图片 ${index + 1}`" />
+                  </button>
+                </div>
+                <div v-if="message.content" class="inline-question-text">{{ message.content }}</div>
+              </template>
+              <div v-if="message.content" class="inline-message-actions">
+                <button
+                  v-if="message.role === 'assistant' && !message.streaming"
+                  class="inline-save-note"
+                  type="button"
+                  @click="emit('save-note', message.content)"
+                >记为笔记</button>
+                <button
+                  class="chat-copy-btn"
+                  type="button"
+                  title="复制 Markdown 原文"
+                  aria-label="复制 Markdown 原文"
+                  @click="copyText(message.content)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="8" y="8" width="13" height="13" rx="2" />
+                    <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
+                  </svg>
+                </button>
+                <template v-if="lastQuestion >= 0 && index >= lastQuestion">
+                  <button
+                    v-if="index === lastQuestion"
+                    type="button" class="chat-copy-btn"
+                    title="重新编辑这条消息" aria-label="重新编辑这条消息"
+                    :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                    @click="confirmRound(true, $event)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m14 6 4 4M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button" class="chat-copy-btn"
+                    title="删除本轮对话" aria-label="删除本轮对话"
+                    :disabled="conversation.sending || conversation.loading || conversation.processingPaste"
+                    @click="confirmRound(false, $event)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m4 0V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-5 4v8m4-8v8" />
+                    </svg>
+                  </button>
+                </template>
+              </div>
+            </article>
+          </div>
         </div>
         <div v-if="conversation.error" class="inline-error" role="alert">{{ conversation.error }}</div>
         <div v-if="!conversation.sending && conversation.attachments.length" class="inline-attachments">
@@ -330,8 +345,9 @@ function handleKeydown(event) {
         <div v-if="conversation.pasteFeedback" role="status">{{ conversation.pasteFeedback }}</div>
         <div class="inline-pdf-options">
           <PdfReadingMode :disabled="conversation.sending" />
-          <ReasoningSelect v-if="modelSelection.model" :selection="modelSelection"
-            :disabled="conversation.sending || savingApiSettings" @change="changeReasoning" />
+          <ModelReasoningPicker :model-selection="modelSelection" :model-profiles="modelProfiles"
+            :disabled="conversation.sending" :saving-selection="savingApiSettings"
+            @select-model="selectModel" @change-reasoning="changeReasoning" />
         </div>
         <div v-if="reasoningError" class="inline-error" role="alert">{{ reasoningError }}</div>
         <form @submit.prevent="conversation.sending ? emit('stop') : !savingApiSettings && emit('send')">
@@ -504,9 +520,12 @@ blockquote {
   align-content: start;
 }
 .panel-sized form { margin-top: auto; }
-.inline-messages {
+.inline-message-content {
   display: grid;
   gap: 6px;
+}
+.inline-messages {
+  overflow-anchor: none;
   max-height: min(330px, 47vh);
   overflow: auto;
   overflow-wrap: anywhere;

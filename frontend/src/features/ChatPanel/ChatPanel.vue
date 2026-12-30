@@ -77,7 +77,10 @@
     <div v-else class="chat-body" @keydown.esc="!$event.isComposing && cancelBranch()">
       <ChatInlineAsk v-if="!readOnly" :key="'inline-' + activeSessionId" :container="viewport"
         :messages="messages" :tree-messages="treeMessages" :open-id="openId"
-        :sending="panelBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
+        :model-profiles="apiSettings.profiles" :model-selection="apiSettings.selections.sidebar"
+        :saving-selection="switchingModel || savingApiSettings"
+        @select-model="selectModel" @change-reasoning="changeReasoning"
+        :sending="panelInteractionBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
         @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" @delete="remove" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
@@ -479,8 +482,8 @@ watch([viewport, () => messageDisplayRef.value?.messageContentRef], ([container,
   const disconnect = observeSize(container, content);
   if (disconnect) onCleanup(disconnect);
 }, { flush: 'post' });
-const busy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value ||
-  switchingModel.value || props.savingApiSettings || loadingMessages.value);
+const contextBusy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value || loadingMessages.value);
+const busy = computed(() => contextBusy.value || switchingModel.value || props.savingApiSettings);
 const {
   activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
   jump, scrollToNode, stage, cancelBranch, sent, remove, syncedTip, reconcileSync, isLastRound, handleDeleteRound,
@@ -503,6 +506,7 @@ const {
     }
   },
 });
+const panelInteractionBusy = computed(() => contextBusy.value || changingPath.value);
 const panelBusy = computed(() => busy.value || changingPath.value);
 
 // Navigation is local to this reader. A staged prefix or another device's

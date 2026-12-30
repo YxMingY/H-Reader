@@ -45,6 +45,8 @@ import { useNotes } from './composables/useNotes';
 const props = defineProps({
   insertSelectionIntoChat: { type: Function, required: true },
   inlineSelection: { type: Object, required: true },
+  modelProfiles: Array,
+  saveInlineModel: Function,
   savingApiSettings: Boolean,
   saveReasoningLevel: { type: Function, required: true },
   pdfSource: String,   // PDF 文件路径或 URL
@@ -924,6 +926,8 @@ defineExpose({
       v-if="inlineAsk"
       :key="inlineAsk.key"
       :conversation="inlineAsk"
+      :model-profiles="modelProfiles"
+      :save-inline-model="saveInlineModel"
       :model-selection="inlineSelection"
       :saving-api-settings="savingApiSettings"
       :save-reasoning-level="saveReasoningLevel"

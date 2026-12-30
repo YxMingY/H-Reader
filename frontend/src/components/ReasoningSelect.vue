@@ -13,12 +13,10 @@ watch(level, value => { current.value = value; }, { immediate:true });
 const label = computed(() => reasoningOptions.find(o => o.value === current.value)?.label || '默认');
 const index = computed(() => levels.findIndex(o => o.value === current.value));
 const name = computed(() => props.modelLabel || props.selection.model);
-const track = computed(() => {
-  const pos = i => `calc(${100*i/(levels.length-1)}% + ${13.5-27*i/(levels.length-1)}px)`;
-  const dots = levels.map((_, i) => `radial-gradient(circle at ${pos(i)} 50%, ${i<index.value?'#ffffff80':'#68748280'} 2px, transparent 2.6px)`);
-  return [...dots, `linear-gradient(to right,var(--reader-accent) ${index.value<0?'0%':pos(index.value)},transparent 0)`].join(',');
-});
+const dragging = ref(false);
+const position = i => `${100 * Math.max(0, i) / (levels.length - 1)}%`;
 function open() {
+  dragging.value = false;
   current.value = level.value;
   models.value = !props.selection.model;
   emit('open');
@@ -41,11 +39,20 @@ function save(value) {
       </template>
       <div v-else class="tune">
         <div class="heading">思考强度<strong>{{ label }}</strong></div>
-        <input type="range" :disabled="saving" min="0" :max="levels.length-1" :value="Math.max(0,index)"
-          :class="{ automatic:index<0 }" :style="{ backgroundImage:track }"
-          aria-label="思考强度" :aria-valuetext="label"
-          @input="current=levels[$event.target.valueAsNumber].value"
-          @change="save(current)" @click="index<0 && save(levels[0].value)">
+        <div class="slider" :class="{ dragging, automatic: index < 0 }" :style="{ '--position': position(index) }">
+          <div class="track" aria-hidden="true">
+            <span class="fill"></span>
+            <span v-for="(option, i) in levels" :key="option.value" class="dot"
+              :class="{ passed: i < index }" :style="{ left: position(i) }"></span>
+            <span class="thumb"></span>
+          </div>
+          <input type="range" :disabled="saving" min="0" :max="levels.length-1" :value="Math.max(0,index)"
+            aria-label="思考强度" :aria-valuetext="label"
+            @pointermove="dragging = !!$event.buttons" @pointerup="dragging = false"
+            @pointercancel="dragging = false" @blur="dragging = false"
+            @input="current=levels[$event.target.valueAsNumber].value"
+            @change="save(current)" @click="index<0 && save(levels[0].value)">
+        </div>
         <button v-if="$slots.default" type="button" @click="models=true">{{ name }} <span aria-hidden="true">›</span></button>
         <div v-else>{{ name }}</div>
         <button v-if="index>=0" type="button" @click="save('')">使用默认强度</button>
@@ -62,7 +69,65 @@ button.back.back { justify-content: flex-start; margin-bottom: 4px; }
 .back span, .tune button span { font-size: 18px; }
 .tune strong { color:var(--reader-active); font-weight: 500; }
 
-.tune input { appearance:none; width:100%; margin:10px 0; height:23px; border-radius:24px; background-color:var(--reader-group); cursor:pointer; }
-.tune input::-webkit-slider-thumb { appearance:none; width:27px; height:27px; background:white; border-radius:50%; box-shadow:0 1px 5px #0003,0 0 0 1px #0001; }
-.tune input.automatic::-webkit-slider-thumb { opacity:0; }
+.slider {
+  position: relative;
+  height: 23px;
+  margin: 10px 0;
+  border-radius: 24px;
+  background: var(--reader-group);
+}
+.track {
+  position: absolute;
+  inset: 0 13.5px;
+  pointer-events: none;
+}
+.fill {
+  position: absolute;
+  inset: 0 auto 0 -13.5px;
+  width: calc(13.5px + var(--position));
+  border-radius: 24px 0 0 24px;
+  background: var(--reader-accent);
+  transition: width 180ms ease-out, opacity 120ms ease-out;
+}
+.dot, .thumb {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.dot {
+  width: 4px;
+  height: 4px;
+  background: #68748280;
+  transition: background-color 180ms ease-out;
+}
+.dot.passed { background: #ffffff80; }
+.thumb {
+  left: var(--position);
+  width: 27px;
+  height: 27px;
+  background: white;
+  box-shadow: 0 1px 5px #0003, 0 0 0 1px #0001;
+  transition: left 180ms ease-out, opacity 120ms ease-out;
+}
+.automatic .fill, .automatic .thumb { opacity: 0; }
+.dragging .track > * { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .track > * { transition: none; }
+}
+.tune input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.tune input::-webkit-slider-thumb { appearance: none; width: 27px; height: 27px; opacity: 0; }
+.tune input::-moz-range-thumb { width: 27px; height: 27px; opacity: 0; }
 </style>

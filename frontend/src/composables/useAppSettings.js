@@ -88,11 +88,11 @@ export function useAppSettings({ chatService }) {
     });
   });
 
-  const saveSidebarModel = (sidebar) => save(() => {
+  const saveModel = (route, selection) => save(() => {
     const { selections } = apiSettings.value;
     return chatService.SaveAPISelections({
       ...selections,
-      sidebar: apiSettings.value.preferences?.['sidebar/' + sidebar.profileId + '/' + sidebar.model] || { ...sidebar, reasoningLevel: selections.sidebar.reasoningLevel || '' },
+      [route]: apiSettings.value.preferences?.[`${route}/${selection.profileId}/${selection.model}`] || { ...selection, reasoningLevel: selections[route].reasoningLevel || '' },
     });
   });
 
@@ -113,6 +113,7 @@ export function useAppSettings({ chatService }) {
     saveApiProfile,
     saveApiSelections,
     saveReasoningLevel,
-    saveSidebarModel,
+    saveSidebarModel: selection => saveModel('sidebar', selection),
+    saveInlineModel: selection => saveModel('inline', selection),
   };
 }

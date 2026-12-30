@@ -145,6 +145,8 @@
           :key="currentBookPath"
           :pdf-source="pdfSource"
           :insert-selection-into-chat="insertSelectionIntoChat"
+          :model-profiles="apiSettings.profiles"
+          :save-inline-model="saveInlineModel"
           :inline-selection="apiSettings.selections.inline"
           :saving-api-settings="settingsSaving"
           :save-reasoning-level="saveReasoningLevel"
@@ -307,6 +309,7 @@ const {
   saveApiProfile,
   saveApiSelections,
   saveSidebarModel,
+  saveInlineModel,
   saveReasoningLevel,
 } = useAppSettings({ chatService: ChatService });
 

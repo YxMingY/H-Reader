@@ -19,6 +19,7 @@ const { outputFiles } = await build({
     setup(builder) {
       // Match Vite's ?raw import for the sandboxed Mermaid bundle.
       builder.onLoad({ filter: /mermaid\.min\.js$/ }, ({ path }) => ({ contents: readFileSync(path), loader: 'text' }));
+      builder.onLoad({ filter: /ModelReasoningPicker\.vue$/ }, () => ({ contents: "export default 'model-picker'" }));
       builder.onLoad({ filter: /ReasoningBlock\.vue$/ }, () => ({ contents: "export default 'reasoning-block'" }));
       builder.onLoad({ filter: /SelectionActionIcon\.vue$/ }, () => ({ contents: "export default 'action-icon'" }));
       builder.onLoad({ filter: /useToast\.js$/ }, () => ({ contents: 'export const confirmDelete = text => window.confirmDelete(text)' }));
@@ -65,6 +66,7 @@ function mount(t, initial = {}) {
   const globals = {
     window: { getSelection: () => null, innerWidth: 800, innerHeight: 700, addEventListener() {}, removeEventListener() {} },
     document: { activeElement: null, addEventListener: (type, fn) => events.set(type, fn), removeEventListener: type => events.delete(type) },
+    requestAnimationFrame: callback => callback(),
     Document: class {}, ShadowRoot: class {},
     MutationObserver: class { observe() {} disconnect() {} },
   };

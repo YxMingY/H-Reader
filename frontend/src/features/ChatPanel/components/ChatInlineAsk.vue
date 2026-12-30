@@ -27,22 +27,27 @@
         <option v-for="item in related" :key="item.id" :value="item.id">{{ item.question }}</option>
       </select>
       <blockquote :title="context.quote">{{ context.quote }}</blockquote>
-      <div ref="history" class="inline-history" @click="copyCodeBlock">
-        <template v-for="turn in displayedTurns" :key="turn.id">
-          <div class="inline-question">{{ turn.question }}</div>
-          <ReasoningBlock v-if="turn.record?.reasoning" :text="turn.record.reasoning" :elapsed="turn.record.reasoningMs"
-            :active="turn.record.status === '模型正在推理'" />
-          <MarkdownAnswer v-if="turn.answer" class="markdown-body" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
-        </template>
-        <div v-if="sending && !streamText && !streamAnswer?.reasoning" role="status">{{ streamAnswer?.status || '正在回答…' }}</div>
-        <MarkdownAnswer v-if="failed && partial" class="markdown-body" :content="partial" />
-        <div v-if="error && failed" class="inline-error" role="alert">{{ error }}</div>
+      <div ref="history" class="inline-history" @scroll="handleScroll" @wheel.passive="handleWheel" @click="copyCodeBlock">
+        <div ref="messageContent">
+          <template v-for="turn in displayedTurns" :key="turn.id">
+            <div class="inline-question">{{ turn.question }}</div>
+            <ReasoningBlock v-if="turn.record?.reasoning" :text="turn.record.reasoning" :elapsed="turn.record.reasoningMs"
+              :active="turn.record.status === '模型正在推理'" />
+            <MarkdownAnswer v-if="turn.answer" class="markdown-body" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
+          </template>
+          <div v-if="sending && !streamText && !streamAnswer?.reasoning" role="status">{{ streamAnswer?.status || '正在回答…' }}</div>
+          <MarkdownAnswer v-if="failed && partial" class="markdown-body" :content="partial" />
+          <div v-if="error && failed" class="inline-error" role="alert">{{ error }}</div>
+        </div>
       </div>
+      <ModelReasoningPicker :model-profiles="modelProfiles" :model-selection="modelSelection"
+        :disabled="sending" :saving-selection="savingSelection"
+        @select-model="emit('select-model', $event)" @change-reasoning="emit('change-reasoning', $event)" />
       <form @submit.prevent="submit">
         <textarea ref="input" v-model="draft" rows="2" aria-label="原地问问题"
           :placeholder="context.tip ? '继续追问…' : '想了解什么？'"
           :disabled="sending" @keydown="handleInputKey" />
-        <button type="submit" :disabled="sending || !draft.trim()">发送</button>
+        <button type="submit" :disabled="sending || savingSelection || !draft.trim()">发送</button>
       </form>
     </section>
   </Teleport>
@@ -52,6 +57,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { captureQuote, inlineThreads } from '../composables/inlineQuotes.js';
 import { indexTurns } from '../composables/useMessageActions.js';
+import ModelReasoningPicker from '../../../components/ModelReasoningPicker.vue';
+import { useScrollBottom } from '../composables/useScrollBottom.js';
 import ReasoningBlock from './ReasoningBlock.vue';
 import MarkdownAnswer from './MarkdownAnswer.vue';
 import { copyCodeBlock, copyText } from '../composables/chatCopy.js';
@@ -63,18 +70,27 @@ const props = defineProps({
   messages: { type: Array, default: () => [] },
   treeMessages: { type: Array, default: () => [] },
   openId: String,
+  modelProfiles: Array,
+  modelSelection: Object,
+  savingSelection: Boolean,
   sending: Boolean,
   staging: Boolean,
   error: String,
   streamText: String,
   streamAnswer: Object,
 });
-const emit = defineEmits(['ask', 'close', 'promote', 'open', 'delete']);
+const emit = defineEmits(['select-model', 'change-reasoning', 'ask', 'close', 'promote', 'open', 'delete']);
 const partial = ref('');
 const toolbar = ref(null);
 const popup = ref(null);
 const input = ref(null);
 const history = ref(null);
+const messageContent = ref(null);
+const { handleScroll, handleWheel, observeSize, scrollToBottom, forceScrollToBottom } = useScrollBottom();
+watch([history, messageContent], ([container, content], _, onCleanup) => {
+  const disconnect = observeSize(container, content);
+  if (disconnect) onCleanup(disconnect);
+}, { flush: 'post' });
 const selection = shallowRef(null);
 const deleteMenu = ref(null);
 const localAsk = shallowRef(null);
@@ -291,7 +307,7 @@ function close() {
 
 function submit() {
   const text = draft.value.trim();
-  if (!text || props.sending || pending.value || !context.value) return;
+  if (!text || props.savingSelection || props.sending || pending.value || !context.value) return;
   const { source, tip, quote } = context.value;
   failed.value = false;
   partial.value = '';
@@ -363,17 +379,12 @@ watch([selection, deleteMenu, context, targets], position, { flush: 'post' });
 watch(context, (current, previous) => {
   if (current && !previous) {
     input.value?.focus({ preventScroll: true });
-    if (history.value) history.value.scrollTop = history.value.scrollHeight;
+    forceScrollToBottom(history.value);
   }
 }, { flush: 'post' });
 watch(displayedTurns, () => {
-  const list = history.value;
-  if (!list) return;
-  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-  nextTick(() => {
-    if (atEnd && history.value) history.value.scrollTop = history.value.scrollHeight;
-    position();
-  });
+  scrollToBottom(history.value);
+  nextTick(position);
 });
 
 function onPointerDown(event) {
@@ -509,12 +520,13 @@ blockquote {
   flex-shrink: 0;
 }
 .inline-history {
+  overflow-anchor: none;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
   min-height: 0;
 }
-.inline-history:empty {
+.inline-history:has(> div:empty) {
   display: none;
 }
 .inline-question {

@@ -56,24 +56,9 @@
       <button class="attachment-button" type="button" @click="handlePickImages" aria-label="添加图片" title="添加图片">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
       </button>
-      <ReasoningSelect v-if="modelGroups.length || modelSelection.model" :selection="modelSelection"
-        :model-label="modelSelection.model || '选择模型'"
-        :disabled="sending || (sendDisabled && !savingSelection)" :saving="savingSelection" @open="expandCurrentProfile" @change="emit('change-reasoning',$event)">
-        <template #default>
-          <div v-for="profile in modelGroups" :key="profile.id" class="model-group" role="group" :aria-label="profile.name">
-            <button class="model-group-label" type="button" :aria-expanded="expandedModelGroups.has(profile.id)"
-              @click="toggleModelGroup(profile.id, $event)">
-              {{ profile.name }}
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
-            </button>
-            <template v-if="expandedModelGroups.has(profile.id)">
-              <button v-for="model in profile.models" :key="model" type="button"
-                :aria-pressed="isSelectedModel(profile.id, model)"
-                @click="chooseModel(profile.id, model)">{{ model }}</button>
-            </template>
-          </div>
-        </template>
-      </ReasoningSelect>
+      <ModelReasoningPicker :model-profiles="modelProfiles" :model-selection="modelSelection"
+        :saving-selection="savingSelection" :disabled="sending || (sendDisabled && !savingSelection)"
+        @select-model="emit('select-model', $event)" @change-reasoning="emit('change-reasoning', $event)" />
       <button class="chat-header-btn primary" type="button" @click="sending ? emit('stop-message') : sendMessage()"
         :aria-label="action" :title="action" :disabled="sending ? stopping : sendDisabled || (!draft.trim() && !attachments.length && !hasSelection && !retryableAnswer)">
         <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -101,7 +86,7 @@
 
 import { computed, ref, watchPostEffect } from 'vue';
 
-import ReasoningSelect from '../../../components/ReasoningSelect.vue';
+import ModelReasoningPicker from '../../../components/ModelReasoningPicker.vue';
 import { sidebarSendShortcut } from '../../../composables/useChatShortcut';
 import { previewImage } from '../../../composables/useImagePreview';
 
@@ -210,29 +195,6 @@ const emit = defineEmits([
   'select-model',
   'change-reasoning',
 ]);
-
-const expandedModelGroups = ref(new Set());
-const modelGroups = computed(() => props.modelProfiles.filter(profile => profile.hasKey && profile.models.length));
-
-const isSelectedModel = (profileId, model) =>
-  props.modelSelection.profileId === profileId && props.modelSelection.model === model;
-
-function expandCurrentProfile() {
-  const { profileId, model } = props.modelSelection;
-  const defaultGroup = modelGroups.value.find(profile => profile.id === profileId && profile.models.includes(model))
-    ?? modelGroups.value[0];
-  expandedModelGroups.value = new Set(defaultGroup ? [defaultGroup.id] : []);
-}
-
-function toggleModelGroup(profileId, event) {
-  event.currentTarget.focus();
-  if (expandedModelGroups.value.has(profileId)) expandedModelGroups.value.delete(profileId);
-  else expandedModelGroups.value.add(profileId);
-}
-
-function chooseModel(profileId, model) {
-  if (!isSelectedModel(profileId, model)) emit('select-model', { profileId, model });
-}
 
 // ========================================
 // 事件处理函数
@@ -447,8 +409,7 @@ defineExpose({ focusAtEnd });
   cursor: pointer;
 }
 .attachment-button:hover { background: var(--reader-tint); }
-.model-group + .model-group { border-top: 1px solid var(--reader-line); margin-top: 4px; }
-.model-group-label[aria-expanded="true"] svg { transform: rotate(90deg); }
+
 .composer-actions > button:not(.wide) {
   flex-shrink: 0;
   white-space: nowrap;
