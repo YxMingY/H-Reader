@@ -31,7 +31,8 @@ const { outputFiles } = await build({
         () => ({ contents: 'export default {}' }));
       builder.onLoad({ filter: /(?:useNotice|useToast|useImagePreview|chatCopy|exportservice|mermaid)\.js$/ },
         () => ({ contents: `export const showNotice = () => {}, confirmDelete = () => {}, confirmEdit = () => {},
-          previewImage = () => {}, copyCodeBlock = () => {}, copyText = () => {}, SaveDiagram = () => {},
+          previewImage = () => {}, copyCodeBlock = () => {}, copyText = text => window.copied = text,
+          SaveDiagram = data => window.saved = data,
           renderMermaid = () => ({ svg: '<svg/>', width: 100, height: 50 })` }));
       builder.onLoad({ filter: /\.vue$/ }, ({ path }) => {
         const { descriptor } = parse(readFileSync(path, 'utf8'));
@@ -116,7 +117,7 @@ test('a stable frame reserves the root ratio and retains each decoded image thro
   assert.equal(view.image(), second);
   assert.equal(view.decode.length, 2);
   assert.equal(view.frames.size, 1);
-  assert.match(document.body.textContent, /下载 PNG/);
+  assert.equal(document.querySelector('.more').getAttribute('aria-expanded'), 'false');
 });
 
 test('slow decode publishes progress, coalesces bursts and prioritizes the final source', async t => {
@@ -127,6 +128,7 @@ test('slow decode publishes progress, coalesces bursts and prioritizes the final
   await view.finish(0);
   const first = view.image();
   assert.ok(first);
+  assert.equal(document.querySelector('.more'), null);
   assert.equal(view.decode.length, 2);
   await view.feed('<line/>');
   await view.feed(end);
@@ -136,7 +138,7 @@ test('slow decode publishes progress, coalesces bursts and prioritizes the final
   assert.equal(view.decode.length, 3);
   await view.finish(2);
   assert.match(await view.frames.get(view.image().src).text(), /<line\b/);
-  assert.match(document.body.textContent, /下载 PNG/);
+  assert.ok(document.querySelector('.more'));
 });
 
 test('invalid previews, rejected decodes and unsafe final markup retain the last safe image', async t => {
@@ -153,6 +155,9 @@ test('invalid previews, rejected decodes and unsafe final markup retain the last
   assert.equal(view.image(), first);
   assert.equal(view.frames.size, 1);
   assert.match(document.body.textContent, /事件或外部引用/);
+  document.querySelector('.more').click();
+  await nextTick();
+  assert.match(document.body.textContent, /查看源码复制源码/);
   assert.doesNotMatch(document.body.textContent, /下载 PNG/);
 });
 
@@ -166,6 +171,7 @@ test('a provisional closing fence can reopen without clearing the drawing', asyn
   await view.feed('text');
   assert.equal(view.image(), first);
   assert.match(document.body.textContent, /正在绘制/);
+  assert.equal(document.querySelector('.more'), null);
   assert.doesNotMatch(document.body.textContent, /下载 PNG/);
 });
 
@@ -196,6 +202,9 @@ test('stop and retry release stale decodes and keep only the current attempt', a
   await view.finish(0);
   assert.ok(view.image());
   assert.match(document.body.textContent, /未闭合/);
+  document.querySelector('.more').click();
+  await nextTick();
+  assert.match(document.querySelector('.actions').textContent, /查看源码复制源码/);
   view.props.streamingMessageIndex = 0;
   await view.feed(start + '<circle/>', true);
   await view.feed(start + '<line/>', true);
@@ -206,3 +215,72 @@ test('stop and retry release stale decodes and keep only the current attempt', a
   assert.match(await view.frames.get(current.src).text(), /<line\b/);
   assert.equal(view.frames.size, 1);
 });
+
+for (const [language, source] of [['svg', open + '<rect/></svg>\n'], ['mermaid', 'flowchart LR\n  A --> B\n']]) {
+  test(language + ' menu supports keyboard, dismissal, source and PNG actions', async t => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => ++now);
+    const view = mount(t, '```' + language + '\n' + source + '```');
+    await settle();
+    assert.equal(document.querySelector('.more'), null);
+    await view.finish(0);
+    const image = view.image();
+    const trigger = document.querySelector('.more');
+    assert.equal(trigger.getAttribute('aria-label'), '示意图更多操作');
+    const menu = () => document.querySelector('.actions');
+    t.mock.method(view.frame(), 'getBoundingClientRect', () => ({ left: 480, right: 800, bottom: 410 }));
+    t.mock.method(trigger, 'getBoundingClientRect', () => ({ left: 772, right: 796, top: 300, bottom: 324 }));
+    t.mock.getter(window.HTMLElement.prototype, 'offsetWidth', () => 120);
+    t.mock.getter(window.HTMLElement.prototype, 'offsetHeight', () => 106);
+    async function show() {
+      assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+      trigger.click();
+      await nextTick();
+      assert.equal(menu().parentElement, document.body);
+      assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+      assert.equal(document.activeElement, menu().firstElementChild);
+    }
+    const key = key => document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
+    await show();
+    assert.equal(menu().style.left, '808px');
+    t.mock.method(view.frame(), 'getBoundingClientRect', () => ({ left: 480, right: 1024, bottom: 410 }));
+    window.dispatchEvent(new window.Event('resize'));
+    assert.equal(menu().style.left, '352px');
+    key('ArrowDown');
+    assert.equal(document.activeElement.textContent, '复制源码');
+    key('Escape');
+    await nextTick();
+    assert.equal(document.activeElement, trigger);
+    assert.equal(menu(), null);
+    await show();
+    document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    await nextTick();
+    assert.equal(menu(), null);
+    await show();
+    document.activeElement.click();
+    await nextTick();
+    assert.equal(document.querySelector('pre code').textContent, source);
+    await show();
+    assert.equal(document.activeElement.textContent, '隐藏源码');
+    document.activeElement.click();
+    await nextTick();
+    assert.equal(document.querySelector('pre'), null);
+    await show();
+    key('ArrowDown');
+    document.activeElement.click();
+    await nextTick();
+    assert.equal(window.copied, source);
+    const drawImage = t.mock.fn();
+    t.mock.method(window.HTMLCanvasElement.prototype, 'getContext', () => ({ fillRect() {}, drawImage }));
+    t.mock.method(window.HTMLCanvasElement.prototype, 'toDataURL', type => 'data:' + type + ';base64,qa');
+    await show();
+    key('ArrowUp');
+    assert.equal(document.activeElement.textContent, '下载 PNG');
+    document.activeElement.click();
+    await view.finish(1);
+    assert.equal(window.saved, 'qa');
+    assert.equal(drawImage.mock.calls[0].arguments[0], image);
+    assert.equal(view.image(), image);
+    assert.equal(menu(), null);
+  });
+}

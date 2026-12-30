@@ -18,6 +18,69 @@ let size;
 const expanded = ref(false);
 const showSource = ref(false);
 const saving = ref(false);
+const trigger = ref(null);
+const menu = ref(null);
+const open = ref(false);
+
+function closeMenu(restore = true) {
+  open.value = false;
+  if (restore) trigger.value?.focus({ preventScroll: true });
+}
+
+function positionMenu() {
+  const el = menu.value;
+  const button = trigger.value.getBoundingClientRect();
+  const frame = drawing.value.getBoundingClientRect();
+  const margin = 8;
+  const width = el.offsetWidth;
+  const height = el.offsetHeight;
+  const right = Math.max(frame.right, button.right) + margin;
+  const left = Math.min(frame.left, button.left) - width - margin;
+  let x = button.right - width;
+  let y = button.bottom + 4;
+  if (right + width <= window.innerWidth - margin || left >= margin) {
+    x = right + width <= window.innerWidth - margin ? right : left;
+    y = button.top;
+  } else if (button.top >= height + margin + 4) {
+    y = button.top - height - 4;
+  } else if (frame.bottom + height + margin * 2 <= window.innerHeight) {
+    y = frame.bottom + margin;
+  }
+  el.style.left = Math.max(margin, Math.min(x, window.innerWidth - width - margin)) + 'px';
+  el.style.top = Math.max(margin, Math.min(y, window.innerHeight - height - margin)) + 'px';
+}
+
+function navigate(event) {
+  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const items = [...menu.value.querySelectorAll('button:enabled')];
+  items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+}
+
+watch(menu, (el, _, onCleanup) => {
+  if (!el) return;
+  positionMenu();
+  el.querySelector('button').focus({ preventScroll: true });
+  function outside(event) {
+    if (!el.contains(event.target) && !trigger.value?.contains(event.target)) closeMenu(false);
+  }
+  function escape(event) {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    closeMenu();
+  }
+  document.addEventListener('pointerdown', outside, true);
+  window.addEventListener('keydown', escape, true);
+  window.addEventListener('resize', positionMenu);
+  window.addEventListener('scroll', positionMenu, true);
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', outside, true);
+    window.removeEventListener('keydown', escape, true);
+    window.removeEventListener('resize', positionMenu);
+    window.removeEventListener('scroll', positionMenu, true);
+  });
+}, { flush: 'post' });
 
 let revision = 0;
 let timer;
@@ -123,6 +186,7 @@ function previewFrame() {
 }
 
 watch(() => [props.state, props.language, props.source], ([state, language, source], previous) => {
+  open.value = false;
   // A partially received closing fence disappears from token.content once recognized.
   const appending = previous?.[1] === language && (previous[0] === 'loading' ||
     (language === 'svg' && previous[0] === 'ready' && state === 'loading')) &&
@@ -171,16 +235,25 @@ async function save() {
 
 <template>
   <section class="answer-diagram" :class="{ 'svg-diagram': language === 'svg' }" @click.stop>
-    <div v-if="error" role="alert">{{ error }}</div>
-    <button v-show="language === 'svg' || url" ref="drawing" type="button" class="drawing"
-      :style="{ aspectRatio: ratio || '16 / 9' }" :disabled="!url"
-      aria-label="放大示意图" @click="expanded = true"></button>
-    <div v-if="!error && !complete" role="status">正在绘制示意图…</div>
-    <div v-if="error || complete" class="actions" :class="{ visible: error || showSource }">
-      <button type="button" @click="showSource = !showSource">{{ showSource ? '隐藏源码' : '查看源码' }}</button>
-      <button type="button" @click="copyText(source)">复制源码</button>
-      <button v-if="complete && !error" type="button" :disabled="saving" @click="save">下载 PNG</button>
+    <div class="frame" :class="{ failed: error }">
+      <div v-if="error" role="alert">{{ error }}</div>
+      <button v-show="language === 'svg' || url" ref="drawing" type="button" class="drawing"
+        :style="{ aspectRatio: ratio || '16 / 9' }" :disabled="!url"
+        aria-label="放大示意图" @click="expanded = true"></button>
+      <button v-if="error || complete" ref="trigger" type="button" class="more"
+        aria-label="示意图更多操作" title="更多操作" :aria-expanded="open"
+        @click="open ? closeMenu() : open = true">⋯</button>
     </div>
+    <div v-if="!error && !complete" role="status">正在绘制示意图…</div>
+    <Teleport to="body">
+      <div v-if="open" ref="menu" class="actions" role="group" aria-label="示意图操作"
+        @focusout="$event.relatedTarget && !$event.currentTarget.contains($event.relatedTarget) && closeMenu(false)"
+        @keydown.stop="navigate" @click.stop="closeMenu()">
+        <button type="button" @click="showSource = !showSource">{{ showSource ? '隐藏源码' : '查看源码' }}</button>
+        <button type="button" @click="copyText(source)">复制源码</button>
+        <button v-if="complete && !error" type="button" :disabled="saving" @click="save">下载 PNG</button>
+      </div>
+    </Teleport>
     <pre v-if="showSource"><code>{{ source }}</code></pre>
     <DiagramViewer v-if="expanded" :url="url" @close="expanded = false" />
   </section>
@@ -191,16 +264,30 @@ async function save() {
 /* The chat bubble normally shrinks to its contents. Reserve the full drawing
    width before the first image contributes its intrinsic size. */
 :global(.chat-message.assistant:has(.svg-diagram)) { width: 100%; }
-.svg-diagram:has(.actions:not(.visible)) { padding-bottom: 1lh; }
-[role=alert] { color: #b45309; }
+.svg-diagram:has(.more):not(:has(pre, [role=alert])) { padding-bottom: 1lh; }
+.frame { position: relative; }
+[role=alert] { color: #b45309; padding-right: 32px; min-height: 28px; }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; padding: 4px 6px; }
 .drawing { display: block; width: 100%; max-height: 65vh; padding: 0; cursor: zoom-in; background: white; }
 .drawing:disabled { cursor: default; }
 .drawing :deep(img) { display: block; width: 100%; height: 100%; object-fit: contain; }
-.actions { display: flex; position: absolute; top: 0; right: 0; opacity: 0; background: #fffffff5; border-radius: 6px; box-shadow: 0 1px 6px #0002; font-size: 12px; }
-.actions.visible { position: static; width: fit-content; box-shadow: none; }
-.actions.visible, section:hover .actions, section:focus-within .actions { opacity: 1; }
-.actions button:hover { color: #2563eb; }
+.more {
+  position: absolute; top: 4px; right: 4px; width: 24px; height: 24px;
+  display: grid; place-items: center; padding: 0; font: bold 18px/1 system-ui;
+  background: #fffffff5; border-radius: 6px; box-shadow: 0 1px 6px #0002;
+  opacity: 0; pointer-events: none;
+}
+.frame:hover .more, .frame:focus-within .more, .more[aria-expanded=true], .failed .more {
+  opacity: 1; pointer-events: auto;
+}
+.actions {
+  position: fixed; z-index: 10100; display: grid; width: min(120px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px); overflow: auto; box-sizing: border-box; padding: 4px;
+  background: var(--reader-surface); color: var(--reader-ink); border: 1px solid var(--reader-line);
+  border-radius: 9px; box-shadow: var(--reader-popover-shadow); font: 13px/18px system-ui, sans-serif;
+}
+.actions button { text-align: left; padding: 7px 9px; border-radius: 5px; }
+.actions button:hover, .actions button:focus-visible, .more:hover { background: var(--reader-tint); color: var(--reader-active); }
 pre { overflow: auto; max-height: 18em; }
-@media (hover: none) { .actions { opacity: 1; position: static; } }
+@media (hover: none) { .more { opacity: 1; pointer-events: auto; width: 32px; height: 32px; } }
 </style>
