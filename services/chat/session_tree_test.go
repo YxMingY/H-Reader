@@ -139,6 +139,22 @@ func TestTreeStreamReplaysOnlySelectedAncestors(t *testing.T) {
 			t.Fatalf("message %d: unexpected quote anchor %+v", i, msg.QuoteAnchor)
 		}
 	}
+	for _, nonLeaf := range []string{f.NodeID, b.NodeID} {
+		if err := svc.DeleteInlineRound("book", path, id, nonLeaf); err == nil {
+			t.Fatal("deleted a parent or ordinary turn")
+		}
+	}
+	send(PDFQuestion{Message: "FAIL", ReplaceID: g.NodeID, Kind: "inline", ParentID: f.NodeID})
+	if _, err = svc.LoadSessionPath("book", path, id, g.NodeID); err != nil {
+		t.Fatal("failed inline edit erased old leaf", err)
+	}
+	edited, _ := send(PDFQuestion{Message: "edited", ReplaceID: g.NodeID, Kind: "inline", ParentID: f.NodeID})
+	if err = svc.DeleteInlineRound("book", path, id, edited.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.LoadSessionPath("book", path, id, edited.NodeID); err == nil {
+		t.Fatal("deleted inline leaf still accessible")
+	}
 	send(PDFQuestion{Message: "FAIL", ReplaceID: b.NodeID})
 	if _, err = svc.LoadSessionPath("book", path, id, b.NodeID); err != nil {
 		t.Fatal("failed edit erased old leaf", err)
@@ -160,11 +176,11 @@ func TestTreeStreamReplaysOnlySelectedAncestors(t *testing.T) {
 	}
 	scope, _ := svc.resolveScope("book", path)
 	stored, err := svc.loadStoredSession(scope, id)
-	if err != nil || len(stored.Messages) != 10 || stored.StateTip != c.NodeID {
+	if err != nil || len(stored.Messages) != 12 || stored.StateTip != c.NodeID {
 		t.Fatal("tombstones/cache not persisted", err)
 	}
 	for i, m := range stored.Messages {
-		if m.Deleted != (i >= 4 && i < 8) {
+		if m.Deleted != (i >= 4 && i < 10) {
 			t.Errorf("unexpected tombstone %d", i)
 		}
 	}

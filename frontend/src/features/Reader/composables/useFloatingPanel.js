@@ -38,9 +38,10 @@ export function useFloatingPanel(element, kind, anchor, onMove) {
     if (!el) return;
     const width = el.offsetWidth;
     const height = el.offsetHeight;
-    const point = fixed ? null : anchor();
+    const point = fixed ? null : anchor(width, height);
     if (!fixed && !point) return;
-    const left = fixed?.left ?? (point.right + width <= window.innerWidth - gap ? point.right : point.left - width);
+    const left = fixed?.left ?? point.leftOverride ??
+      (point.right + width <= window.innerWidth - gap ? point.right : point.left - width);
     const top = fixed?.top ?? point.top;
     position.value = {
       left: clamp(left, gap, window.innerWidth - gap - width) + 'px',
@@ -69,14 +70,17 @@ export function useFloatingPanel(element, kind, anchor, onMove) {
     event.preventDefault();
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
+    // Some WebKit input sources report zero buttons even on the initial press.
+    // For these captures, rely on pointerup, pointercancel and lostpointercapture.
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, edge,
+      trackRelease: kind !== 'chat-inline' || event.buttons !== 0,
       rect: element.value.getBoundingClientRect() };
   }
 
   function move(event) {
     if (!drag || drag.id !== event.pointerId) return;
     // WebKit may report release as a move before pointer capture is lost.
-    if (event.type === 'pointermove' && !(event.buttons & 1)) {
+    if (drag.trackRelease && event.type === 'pointermove' && !(event.buttons & 1)) {
       finish(event);
       return;
     }

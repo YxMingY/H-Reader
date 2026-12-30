@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRenderer, h, nextTick, shallowReactive } from 'vue';
+import { createRenderer, h, nextTick, shallowReactive, toRaw } from 'vue';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
 
@@ -17,12 +17,19 @@ const { outputFiles } = await build({
   plugins: [{
     name: 'markdown-answer',
     setup(builder) {
+      builder.onResolve({ filter: /^vue$/ }, () => ({
+        path: pathToFileURL(require.resolve('vue/dist/vue.runtime.esm-bundler.js')).href, external: true,
+      }));
       // Match Vite's ?raw import for the sandboxed Mermaid bundle.
       builder.onLoad({ filter: /mermaid\.min\.js$/ }, ({ path }) => ({ contents: readFileSync(path), loader: 'text' }));
+      builder.onLoad({ filter: /useAppSettings\.js$/ }, () => ({ contents: 'export const inlineAnswerSize = { value: 18 }' }));
+      builder.onLoad({ filter: /PanelHandles\.vue$/ }, () => ({ contents: "export default 'handles'" }));
+      builder.onLoad({ filter: /PdfReadingMode\.vue$/ }, () => ({ contents: "export default 'reading-mode'" }));
+      builder.onLoad({ filter: /PdfSourceList\.vue$/ }, () => ({ contents: "export default 'sources'" }));
       builder.onLoad({ filter: /ModelReasoningPicker\.vue$/ }, () => ({ contents: "export default 'model-picker'" }));
       builder.onLoad({ filter: /ReasoningBlock\.vue$/ }, () => ({ contents: "export default 'reasoning-block'" }));
       builder.onLoad({ filter: /SelectionActionIcon\.vue$/ }, () => ({ contents: "export default 'action-icon'" }));
-      builder.onLoad({ filter: /useToast\.js$/ }, () => ({ contents: 'export const confirmDelete = text => window.confirmDelete(text)' }));
+      builder.onLoad({ filter: /useToast\.js$/ }, () => ({ contents: 'export const confirmDelete = text => window.confirmDelete(text), confirmEdit = text => window.confirmEdit(text)' }));
       builder.onLoad({ filter: /MarkdownAnswer\.vue$/ }, ({ path }) => ({
         contents: parse(readFileSync(path, 'utf8')).descriptor.script.content
           .replace("import DiagramBlock from './DiagramBlock.vue';", "const DiagramBlock = 'diagram-block';")
@@ -47,8 +54,10 @@ function mount(t, initial = {}) {
   const rect = { left: 100, top: 100, right: 400, bottom: 600, width: 300, height: 500 };
   const events = new Map();
   const calls = [];
+  const observers = new Map();
   const create = (type, text = '') => ({
     type, text, props: {}, children: [], style: {}, getBoundingClientRect: () => rect,
+    offsetWidth: 360, offsetHeight: 260,
     focus() {}, getRootNode: () => document, addEventListener() {}, contains: () => false,
     querySelector: () => null, querySelectorAll: () => [],
   });
@@ -61,6 +70,7 @@ function mount(t, initial = {}) {
     container, messages: rootMessages, treeMessages: rootMessages, ...initial,
     onAsk: request => calls.push(request), onOpen: id => calls.push(['open', id]),
     onPromote: id => calls.push(['promote', id]), onClose: () => calls.push('close'),
+    onStop: () => calls.push('stop'), onDeleteRound: id => calls.push(['round', id]),
     onDelete: id => calls.push(['delete', id]),
   });
   const globals = {
@@ -68,6 +78,15 @@ function mount(t, initial = {}) {
     document: { activeElement: null, addEventListener: (type, fn) => events.set(type, fn), removeEventListener: type => events.delete(type) },
     requestAnimationFrame: callback => callback(),
     Document: class {}, ShadowRoot: class {},
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(element) { observers.set(toRaw(element), this.callback); }
+      disconnect() {
+        for (const [element, callback] of observers) {
+          if (callback === this.callback) observers.delete(element);
+        }
+      }
+    },
     MutationObserver: class { observe() {} disconnect() {} },
   };
   const previous = Object.fromEntries(Object.keys(globals).map(key => [key, globalThis[key]]));
@@ -117,7 +136,7 @@ function mount(t, initial = {}) {
     await nextTick();
   }
   function quoteEvent(type, ids) {
-    const mark = { dataset: { askRoots: JSON.stringify(ids) }, nodeType: 1,
+    const mark = { getClientRects: () => [rect], dataset: { askRoots: JSON.stringify(ids) }, nodeType: 1,
       closest: selector => selector.includes('inline-quote') ? mark : source };
     let prevented = false;
     events.get(type)({ target: mark, type, clientX: 200, clientY: 300,
@@ -126,7 +145,7 @@ function mount(t, initial = {}) {
   }
   const clickQuote = (...ids) => quoteEvent('click', ids);
   const rightClick = (...ids) => quoteEvent('contextmenu', ids);
-  return { byType, byText, source, props, calls, select, ask, find, clickQuote, rightClick };
+  return { byType, byText, source, props, calls, select, ask, find, clickQuote, rightClick, observers };
 }
 
 test('right click offers only the trash icon and deletes the whole thread after confirmation', async t => {
@@ -261,4 +280,170 @@ test('switching paths discards a draft anchored to a hidden answer', async t => 
   view.props.messages = [];
   await nextTick();
   assert.equal(view.byType('section'), undefined);
+});
+
+test('inline leaf actions keep the old round and images until replacement succeeds', async t => {
+  const rows = turn('a', 'root', 'original', '**raw**');
+  const quoteAnchor = { start: 4, end: 6 };
+  Object.assign(rows[0], { quoteAnchor, attachments: ['data:image/png;base64,AA=='] });
+  const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...rows] });
+  await nextTick();
+  view.byText('复制回答').props.onClick();
+  assert.equal(window.copied, '**raw**');
+  view.byText('复制问题').props.onClick();
+  assert.equal(window.copied, 'original');
+  window.confirmEdit = () => true;
+  await view.byText('重新编辑').props.onClick({});
+  await nextTick();
+  assert.equal(view.byType('textarea').value, 'original');
+  assert.ok(view.find(node => node.props['aria-label'] === '预览待发送图片 1'));
+  await view.ask('edited');
+  const request = view.calls.at(-1);
+  assert.equal(request.replaceId, 'a');
+  assert.equal(request.parentId, 'root');
+  assert.deepEqual(request.quoteAnchor, quoteAnchor);
+  assert.equal(request.inlineAttachments[0].compressedDataUrl, rows[0].attachments[0]);
+  view.props.sending = true;
+  await nextTick();
+  Object.assign(view.props, { sending: false, error: 'failed' });
+  await nextTick();
+  assert.ok(view.byText('original'));
+  view.byText('重试').props.onClick();
+  assert.deepEqual(view.calls.at(-1), request);
+  view.props.sending = true;
+  await nextTick();
+  view.byType('form').props.onSubmit({ preventDefault() {} });
+  assert.equal(view.calls.at(-1), 'stop');
+  Object.assign(view.props, { sending: false, error: 'stopped' });
+  await nextTick();
+  view.byText('取消编辑').props.onClick();
+  await nextTick();
+  assert.equal(view.byType('textarea').value, '');
+  window.confirmDelete = () => true;
+  await view.byText('删除本轮').props.onClick({});
+  assert.deepEqual(view.calls.at(-1), ['round', 'a']);
+  view.props.treeMessages = [...view.props.treeMessages, ...turn('b', 'a', 'follow', 'next')];
+  await nextTick();
+  assert.equal(view.byText('删除本轮'), undefined);
+  assert.equal(view.byText('重新编辑'), undefined);
+});
+
+test('only the inline stream can stop, continuation preserves a separate draft', async t => {
+  const rows = turn('a', 'root', 'first', 'partial');
+  rows[1].answerStatus = 'length';
+  const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...rows], busy: true });
+  await nextTick();
+  view.byType('textarea').props['onUpdate:modelValue']('draft');
+  await nextTick();
+  assert.ok(view.byText('继续回答').props.disabled);
+  assert.equal(view.byText('停止'), undefined);
+  view.props.busy = false;
+  await nextTick();
+  view.byText('继续回答').props.onClick();
+  assert.equal(view.calls.at(-1).parentId, 'a');
+  assert.equal(view.calls.at(-1).reuseContext, true);
+  view.props.sending = true;
+  await nextTick();
+  Object.assign(view.props, { sending: false, openId: 'b', treeMessages: [
+    ...view.props.treeMessages, ...turn('b', 'a', 'continue', 'done'),
+  ] });
+  await nextTick();
+  assert.equal(view.byType('textarea').value, 'draft');
+});
+
+test('drag and resize stay fixed during streaming and reset to the selection', async t => {
+  const view = mount(t);
+  await view.select();
+  view.byText('原地问').props.onClick();
+  await nextTick();
+  const panel = view.byType('section');
+  const grip = view.byType('header');
+  const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 0, clientY: 0,
+    preventDefault() {}, target: { closest: () => null }, currentTarget: { setPointerCapture() {} } };
+  const move = { ...pointer, type: 'pointermove', buttons: 1, clientX: 50, clientY: 30 };
+  grip.props.onPointerdown({ ...pointer, buttons: 0 });
+  panel.props.onPointermove({ ...move, buttons: 0 });
+  panel.props.onPointerup(pointer);
+  await nextTick();
+  assert.equal(panel.props.style.left, '150px');
+  await view.ask('test');
+  Object.assign(view.props, { sending: true, streamText: 'new content' });
+  await nextTick();
+  assert.equal(panel.props.style.left, '150px');
+  view.byType('handles').props.onResize(pointer, 'se');
+  panel.props.onPointermove(move);
+  panel.props.onPointerup(pointer);
+  await nextTick();
+  assert.equal(panel.props.style.width, '350px');
+  grip.props.onDblclick(pointer);
+  await nextTick();
+  assert.equal(panel.props.style.width, undefined);
+  assert.equal(panel.props.style.left, '70px');
+});
+
+test('a new branch during confirmation invalidates the edit and deletion', async t => {
+  const rows = turn('a', 'root', 'first', 'old');
+  const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...rows] });
+  await nextTick();
+  let resolve;
+  window.confirmEdit = window.confirmDelete = () => new Promise(done => { resolve = done; });
+  const edit = view.byText('重新编辑').props.onClick({});
+  view.props.treeMessages = [...view.props.treeMessages, ...turn('b', 'a', 'follow', 'reply')];
+  await nextTick();
+  resolve(true);
+  await edit;
+  assert.equal(view.byType('textarea').value, '');
+  view.props.treeMessages = [...rootMessages, ...rows];
+  await nextTick();
+  const deletion = view.byText('删除本轮').props.onClick({});
+  view.props.treeMessages = [...view.props.treeMessages, ...turn('c', 'a', 'promoted', 'reply').map(m => ({ ...m, kind: '' }))];
+  await nextTick();
+  resolve(true);
+  await deletion;
+  assert.deepEqual(view.calls, []);
+});
+
+test('source buttons use the current reader or shelf navigation', async t => {
+  const rows = turn('a', 'root', 'first', 'answer');
+  const pdf = { documentId: 'doc' };
+  const shelf = { shelfId: 'library' };
+  rows[1].pdfSources = [pdf, shelf];
+  const opened = [];
+  const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...rows],
+    readerRef: { getPdfDocumentId: () => 'doc', showPdfSource: source => opened.push(source) },
+    openShelfSource: source => opened.push(source),
+  });
+  await nextTick();
+  assert.ok(view.byType('reading-mode'));
+  const sources = view.byType('sources');
+  assert.equal(sources.props['document-id'], 'doc');
+  sources.props.onLocate(pdf);
+  sources.props.onLocate(shelf);
+  assert.deepEqual(opened, [pdf, shelf]);
+  view.props.readerRef = null;
+  await nextTick();
+  assert.equal(view.byType('reading-mode'), undefined);
+});
+
+test('late diagram layout follows while at the bottom, pauses on upward scroll and resumes', async t => {
+  const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...turn('a', 'root', 'first', 'answer')] });
+  await nextTick();
+  const history = view.find(node => node.props.class === 'inline-history');
+  Object.assign(history, { clientHeight: 200, scrollHeight: 500, scrollTop: 0 });
+  const resize = view.observers.get(history.children[0]);
+  resize();
+  assert.equal(history.scrollTop, 300);
+  history.scrollHeight = 570;
+  resize();
+  assert.equal(history.scrollTop, 370);
+  history.scrollTop = 220;
+  history.props.onScroll({ currentTarget: history });
+  history.scrollHeight = 650;
+  resize();
+  assert.equal(history.scrollTop, 220);
+  history.scrollTop = 450;
+  history.props.onScroll({ currentTarget: history });
+  history.scrollHeight = 700;
+  resize();
+  assert.equal(history.scrollTop, 500);
 });

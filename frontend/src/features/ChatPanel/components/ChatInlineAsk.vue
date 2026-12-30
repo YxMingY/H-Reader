@@ -12,18 +12,19 @@
     <div v-else-if="selection" ref="toolbar" class="inline-tools" role="toolbar" aria-label="选中文字"
       @pointerdown.prevent>
       <button type="button" @click="copySelection">复制</button>
-      <button type="button" :disabled="sending" @click="startAsk">原地问</button>
+      <button type="button" :disabled="blocked" @click="startAsk">原地问</button>
     </div>
-    <section v-if="context" ref="popup" class="inline-popup" role="dialog" aria-label="原地问">
-      <header>
+    <section v-if="context" ref="popup" class="inline-popup" :style="panel.position.value" v-on="panel.panelEvents" role="dialog" aria-label="原地问">
+      <PanelHandles @resize="panel.start" />
+      <header class="panel-grip" title="拖动移动，双击恢复默认大小和位置" @pointerdown="panel.start($event)" @dblclick="panel.reset">
         <strong>原地问</strong>
-        <button v-if="context.tip" type="button" :disabled="sending || staging"
+        <button v-if="context.tip" type="button" :disabled="blocked || staging"
           :title="staging ? '请先发送或取消当前分支草稿' : undefined"
           @click="emit('promote', context.tip)">转为分支</button>
-        <button type="button" aria-label="关闭原地问" @click="close">×</button>
+        <button type="button" aria-label="关闭原地问" :disabled="stopping || processingPaste" @click="close">×</button>
       </header>
       <select v-if="related.length > 1" aria-label="选择原地问" :value="context.tip"
-        :disabled="sending" @change="openThread($event.target.value)">
+        :disabled="blocked" @change="openThread($event.target.value)">
         <option v-for="item in related" :key="item.id" :value="item.id">{{ item.question }}</option>
       </select>
       <blockquote :title="context.quote">{{ context.quote }}</blockquote>
@@ -31,23 +32,64 @@
         <div ref="messageContent">
           <template v-for="turn in displayedTurns" :key="turn.id">
             <div class="inline-question">{{ turn.question }}</div>
+            <div v-if="turn.images?.length" class="images">
+              <button v-for="(src, i) in turn.images" :key="i" type="button" :aria-label="`预览已发送图片 ${i + 1}`"
+                @click="previewImage(src, '已发送图片')"><img :src="src" alt="" /></button>
+            </div>
+            <div v-if="turn.id !== 'pending'" class="actions">
+              <button type="button" @click="copyText(turn.question)">复制问题</button>
+              <template v-if="turn.id === leaf?.nodeId && !pending && !editing">
+                <button v-if="canReplace" type="button" :disabled="blocked" @click="confirmRound(true, $event)">重新编辑</button>
+                <button v-if="canReplace" type="button" :disabled="blocked" @click="confirmRound(false, $event)">删除本轮</button>
+              </template>
+            </div>
             <ReasoningBlock v-if="turn.record?.reasoning" :text="turn.record.reasoning" :elapsed="turn.record.reasoningMs"
               :active="turn.record.status === '模型正在推理'" />
-            <MarkdownAnswer v-if="turn.answer" class="markdown-body" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
+            <MarkdownAnswer v-if="turn.answer" class="markdown-body" :style="answerStyle" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
+            <PdfSourceList v-if="turn.record?.pdfSources?.length" :sources="turn.record.pdfSources"
+              :document-id="readerRef?.getPdfDocumentId?.()" @locate="locateSource" />
+            <div v-if="turn.answer && turn.id !== 'pending'" class="actions">
+              <button type="button" @click="copyText(turn.answer)">复制回答</button>
+            </div>
+            <div v-if="turn.record?.answerStatus" class="completion">
+              {{ turn.record.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}
+              <button v-if="turn.id === leaf?.nodeId && !pending && !editing" type="button"
+                :disabled="blocked" @click="continueAnswer">继续回答</button>
+            </div>
           </template>
           <div v-if="sending && !streamText && !streamAnswer?.reasoning" role="status">{{ streamAnswer?.status || '正在回答…' }}</div>
-          <MarkdownAnswer v-if="failed && partial" class="markdown-body" :content="partial" />
-          <div v-if="error && failed" class="inline-error" role="alert">{{ error }}</div>
+          <MarkdownAnswer v-if="failed && partial" class="markdown-body" :style="answerStyle" :content="partial" />
+          <div v-if="error && failed" class="inline-error" role="alert">
+            <span>{{ error }}</span> <button type="button" :disabled="blocked" @click="retry">重试</button>
+          </div>
         </div>
       </div>
-      <ModelReasoningPicker :model-profiles="modelProfiles" :model-selection="modelSelection"
-        :disabled="sending" :saving-selection="savingSelection"
-        @select-model="emit('select-model', $event)" @change-reasoning="emit('change-reasoning', $event)" />
-      <form @submit.prevent="submit">
+      <div v-if="editing" class="actions">
+        <span>重新编辑本轮问题</span>
+        <button type="button" :disabled="blocked" @click="cancelEdit">取消编辑</button>
+      </div>
+      <div v-if="attachments.length && !sending" class="images">
+        <div v-for="(image, i) in attachments" :key="image.id">
+          <button type="button" :aria-label="`预览待发送图片 ${i + 1}`"
+            @click="previewImage(image.compressedDataUrl, '待发送图片')"><img :src="image.compressedDataUrl" alt="" /></button>
+          <button type="button" :aria-label="`移除图片 ${i + 1}`" :disabled="blocked"
+            @click="removeAttachment(image.id)">×</button>
+        </div>
+      </div>
+      <div v-if="pasteFeedback" role="status">{{ pasteFeedback }}</div>
+      <div class="options">
+        <PdfReadingMode v-if="readerRef?.getPdfDocumentId?.() || shelfReading" :disabled="blocked" />
+        <ModelReasoningPicker :model-profiles="modelProfiles" :model-selection="modelSelection"
+          :disabled="blocked" :saving-selection="savingSelection"
+          @select-model="emit('select-model', $event)" @change-reasoning="emit('change-reasoning', $event)" />
+      </div>
+      <form @submit.prevent="sending ? emit('stop') : submit()">
         <textarea ref="input" v-model="draft" rows="2" aria-label="原地问问题"
           :placeholder="context.tip ? '继续追问…' : '想了解什么？'"
-          :disabled="sending" @keydown="handleInputKey" />
-        <button type="submit" :disabled="sending || savingSelection || !draft.trim()">发送</button>
+          :readonly="sending" @paste="paste" @keydown="handleInputKey" />
+        <button type="submit" :disabled="sending ? stopping : blocked || (!draft.trim() && !attachments.length)">
+          {{ sending ? '停止' : '发送' }}
+        </button>
       </form>
     </section>
   </Teleport>
@@ -63,7 +105,14 @@ import ReasoningBlock from './ReasoningBlock.vue';
 import MarkdownAnswer from './MarkdownAnswer.vue';
 import { copyCodeBlock, copyText } from '../composables/chatCopy.js';
 import SelectionActionIcon from '../../Reader/components/SelectionActionIcon.vue';
-import { confirmDelete } from '../../../composables/useToast.js';
+import PanelHandles from '../../Reader/components/PanelHandles.vue';
+import { useFloatingPanel } from '../../Reader/composables/useFloatingPanel.js';
+import { useChatInput } from '../composables/useChatInput.js';
+import { inlineAnswerSize } from '../../../composables/useAppSettings.js';
+import { previewImage } from '../../../composables/useImagePreview.js';
+import PdfReadingMode from '../../../components/PdfReadingMode.vue';
+import PdfSourceList from './PdfSourceList.vue';
+import { confirmDelete, confirmEdit } from '../../../composables/useToast.js';
 
 const props = defineProps({
   container: Object,
@@ -74,12 +123,18 @@ const props = defineProps({
   modelSelection: Object,
   savingSelection: Boolean,
   sending: Boolean,
+  busy: Boolean,
+  stopping: Boolean,
+  readerRef: Object,
+  shelfReading: Boolean,
+  openShelfSource: Function,
+  canReplace: { type: Boolean, default: true },
   staging: Boolean,
   error: String,
   streamText: String,
   streamAnswer: Object,
 });
-const emit = defineEmits(['select-model', 'change-reasoning', 'ask', 'close', 'promote', 'open', 'delete']);
+const emit = defineEmits(['select-model', 'change-reasoning', 'ask', 'close', 'promote', 'open', 'delete', 'stop', 'delete-round']);
 const partial = ref('');
 const toolbar = ref(null);
 const popup = ref(null);
@@ -96,7 +151,12 @@ const deleteMenu = ref(null);
 const localAsk = shallowRef(null);
 const pending = ref(null);
 const dismissed = ref(false);
-const draft = ref('');
+const pasteFeedback = ref('');
+const processingPaste = ref(false);
+const { draft, attachments, handlePaste, removeAttachment, clearInput } = useChatInput(computed(() => props.sending), pasteFeedback);
+const blocked = computed(() => props.busy || props.sending || props.savingSelection || processingPaste.value);
+const editing = shallowRef(null);
+const answerStyle = computed(() => ({ fontSize: inlineAnswerSize.value + 'px' }));
 const failed = ref(false);
 const targets = shallowRef(new Map());
 const assistantSelector = '[data-role="assistant"][data-node-id]';
@@ -113,7 +173,7 @@ function thread(id) {
   const turns = [];
   let node = tree.value.nodes.get(id);
   while (node.kind === 'inline') {
-    turns.push({ id: node.nodeId, question: node.content, record: answers.value.get(node.nodeId), answer: answers.value.get(node.nodeId)?.content });
+    turns.push({ id: node.nodeId, question: node.content, images: node.attachments, record: answers.value.get(node.nodeId), answer: answers.value.get(node.nodeId)?.content });
     node = tree.value.nodes.get(node.parentId);
   }
   turns.reverse();
@@ -124,6 +184,12 @@ function thread(id) {
 const context = computed(() => {
   if (dismissed.value) return null;
   return localAsk.value || thread(props.openId);
+});
+
+const leaf = computed(() => {
+  const id = context.value?.tip;
+  if (!id || props.staging || tree.value.children.has(id) || !answers.value.has(id)) return null;
+  return tree.value.nodes.get(id);
 });
 
 const threads = computed(() => inlineThreads(tree.value));
@@ -150,7 +216,7 @@ function activateQuote(event) {
   if (!choices?.length) return;
   event.preventDefault();
   event.stopPropagation();
-  if (props.sending) return;
+  if (blocked.value) return;
   if (event.type === 'contextmenu') {
     if (props.staging) return;
     selection.value = null;
@@ -183,10 +249,10 @@ async function confirmRemoval(root) {
   deleteMenu.value = null;
   if (!question) return;
   const confirmed = await confirmDelete(`原地问（${question}）及其所有追问和分支`, true);
-  if (confirmed && !props.sending && !props.staging && tree.value.nodes.has(root)) emit('delete', root);
+  if (confirmed && !blocked.value && !props.staging && tree.value.nodes.has(root)) emit('delete', root);
 }
 
-watch([threads, targets, () => props.sending, () => props.staging], () => {
+watch([threads, targets, blocked, () => props.staging], () => {
   deleteMenu.value = null;
 });
 
@@ -203,7 +269,12 @@ function syncHighlight() {
     }
   }
   if (!activeMark.value?.isConnected || !activeMark.value?.classList.contains('is-open')) activeMark.value = first;
-  if (!first || !related.value.some(item => item.root === root)) related.value = [];
+  if (!first) {
+    related.value = [];
+  } else {
+    const roots = rootsFor(first);
+    related.value = threads.value.get(source)?.filter(item => roots.includes(item.root)) || [];
+  }
 }
 watch([context, targets, threads], syncHighlight, { flush: 'post' });
 
@@ -216,6 +287,7 @@ const displayedTurns = computed(() => {
     turns.push({
       id: 'pending',
       question: pending.value.text,
+      images: pending.value.inlineAttachments?.map(image => image.compressedDataUrl),
       record: props.streamAnswer, answer: props.streamText,
     });
   }
@@ -232,7 +304,7 @@ function updateTargets() {
   if (localAsk.value && !visible.has(localAsk.value.source)) {
     localAsk.value = null;
     pending.value = null;
-    draft.value = '';
+    resetComposer();
   }
   if (next.size !== targets.value.size || [...next].some(([id, el]) => targets.value.get(id) !== el)) {
     targets.value = next;
@@ -280,6 +352,65 @@ function copySelection() {
   selection.value = null;
 }
 
+function resetComposer() {
+  clearInput();
+  editing.value = null;
+  pasteFeedback.value = '';
+  failed.value = false;
+}
+
+function locateSource(source) {
+  if (blocked.value) return;
+  if (source.shelfId) props.openShelfSource?.(source);
+  else props.readerRef?.showPdfSource?.(source);
+}
+
+async function paste(event) {
+  if (blocked.value) {
+    if (Array.from(event.clipboardData?.items || []).some(item => item.type.startsWith('image/'))) {
+      event.preventDefault();
+    }
+    return;
+  }
+  const current = context.value;
+  processingPaste.value = true;
+  try {
+    await handlePaste(event);
+    if (current?.tip !== context.value?.tip || current?.source !== context.value?.source) resetComposer();
+  } finally {
+    processingPaste.value = false;
+  }
+}
+
+async function confirmRound(edit, event) {
+  const node = leaf.value;
+  if (!node || blocked.value || editing.value || !props.canReplace) return;
+  const anchor = {
+    trigger: event.currentTarget,
+    pointer: event.detail > 0 ? { x: event.clientX, y: event.clientY } : null,
+  };
+  const confirmed = edit
+    ? await confirmEdit('新回答保存成功后会替换本轮问答。', anchor)
+    : await confirmDelete('本轮对话', true, anchor);
+  if (!confirmed || blocked.value || leaf.value !== node || editing.value) return;
+  if (!edit) return emit('delete-round', node.nodeId);
+  editing.value = { node, draft: draft.value, attachments: attachments.value };
+  failed.value = false;
+  draft.value = node.content;
+  attachments.value = (node.attachments || []).map((src, i) => ({
+    id: `saved-${i}`, compressedDataUrl: src, originalDataUrl: src,
+  }));
+  nextTick(() => input.value?.focus({ preventScroll: true }));
+}
+
+function cancelEdit() {
+  if (!editing.value || blocked.value) return;
+  draft.value = editing.value.draft;
+  attachments.value = editing.value.attachments;
+  editing.value = null;
+  failed.value = false;
+}
+
 function startAsk() {
   dismissed.value = false;
   failed.value = false;
@@ -289,32 +420,59 @@ function startAsk() {
 }
 
 function openThread(id) {
-  if (props.sending) return;
+  if (blocked.value) return;
   dismissed.value = false;
   failed.value = false;
   localAsk.value = null;
-  draft.value = '';
+  resetComposer();
   emit('open', id);
 }
 
 function close() {
+  if (props.stopping || processingPaste.value) return;
   dismissed.value = true;
   localAsk.value = null;
   pending.value = null;
-  draft.value = '';
+  resetComposer();
   emit('close');
 }
 
-function submit() {
-  const text = draft.value.trim();
-  if (!text || props.savingSelection || props.sending || pending.value || !context.value) return;
+const continuation = '请从上一条回答中断的位置继续，沿用已有的 PDF 资料和引用编号。';
+const retryContinuation = ref(false);
+
+function continueAnswer() {
+  if (leaf.value && !editing.value) submit(true);
+}
+
+function retry() {
+  if (retryContinuation.value) continueAnswer();
+  else submit();
+}
+
+function submit(reuseContext = false) {
+  if (blocked.value || pending.value || !context.value) return;
   const { source, tip, quote } = context.value;
+  const text = reuseContext ? continuation : draft.value.trim() || (attachments.value.length ? '请解释图片' : '');
+  if (!text) return;
+  const request = { parentId: tip || source, quote, text };
+  if (!tip && context.value.quoteAnchor) request.quoteAnchor = context.value.quoteAnchor;
+  if (editing.value) {
+    const node = editing.value.node;
+    if (leaf.value?.nodeId !== node.nodeId || leaf.value.parentId !== node.parentId) {
+      pasteFeedback.value = '本轮已有后续对话或已变更，请取消编辑。';
+      return;
+    }
+    request.parentId = node.parentId;
+    request.replaceId = node.nodeId;
+    if (node.quoteAnchor) request.quoteAnchor = node.quoteAnchor;
+  }
+  if (reuseContext) request.reuseContext = true;
+  else if (attachments.value.length) request.inlineAttachments = [...attachments.value];
   failed.value = false;
   partial.value = '';
-  pending.value = { parentId: tip || source, quote, text };
-  if (!tip && context.value.quoteAnchor) pending.value.quoteAnchor = context.value.quoteAnchor;
-  draft.value = '';
-  emit('ask', pending.value);
+  pending.value = request;
+  emit('ask', request);
+  forceScrollToBottom(history.value);
 }
 
 function handleInputKey(event) {
@@ -326,17 +484,25 @@ function handleInputKey(event) {
 watch(() => props.openId, () => {
   selection.value = null;
   if (dismissed.value && props.sending) return;
+  const saved = pending.value;
+  const previousEdit = editing.value;
   dismissed.value = false;
   failed.value = false;
   localAsk.value = null;
   pending.value = null;
-  draft.value = '';
+  if (saved?.reuseContext) return;
+  resetComposer();
+  if (saved?.replaceId && previousEdit) {
+    draft.value = previousEdit.draft;
+    attachments.value = previousEdit.attachments;
+  }
 });
 watch(() => props.sending, sending => {
   if (sending) return;
-  if (props.error && pending.value) {
-    draft.value = pending.value.text;
-    failed.value = true;
+  if (pending.value) {
+    failed.value = Boolean(props.error);
+    retryContinuation.value = !!pending.value.reuseContext;
+    if (!failed.value && !retryContinuation.value) resetComposer();
   }
   pending.value = null;
   nextTick(() => input.value?.focus({ preventScroll: true }));
@@ -344,10 +510,9 @@ watch(() => props.sending, sending => {
 
 // 选区可以跨越多个 Markdown 行内元素。浮窗以选区末行定位，历史追问回退到来源回答。
 function position() {
-  const panel = toolbar.value || popup.value;
-  const current = deleteMenu.value || context.value || selection.value;
+  const panel = toolbar.value;
+  const current = deleteMenu.value || selection.value;
   if (!panel || !current || !props.container) return;
-  const source = targets.value.get(current.source);
   const bounds = props.container.getBoundingClientRect();
   const left = Math.max(0, bounds.left) + 6;
   const right = Math.min(window.innerWidth, bounds.right) - 6;
@@ -357,9 +522,9 @@ function position() {
   if (right <= left || bottom <= top) return;
   panel.style.maxWidth = right - left + 'px';
   panel.style.maxHeight = bottom - top + 'px';
-  const rows = current.range?.getClientRects() || activeMark.value?.getClientRects();
+  const rows = current.range?.getClientRects();
   const rect = rows?.[rows.length - 1];
-  const anchor = current.point || (rect?.height ? rect : source?.getBoundingClientRect() || bounds);
+  const anchor = current.point || (rect?.height ? rect : bounds);
   if (toolbar.value && (anchor.bottom < top || anchor.top > bottom)) {
     selection.value = null;
     deleteMenu.value = null;
@@ -370,12 +535,28 @@ function position() {
   const above = anchor.top - height - 6;
   const below = anchor.bottom + 6;
   const fitsAbove = above >= top;
-  const y = fitsAbove && (toolbar.value || below + height > bottom) ? above : below;
+  const y = fitsAbove ? above : below;
   panel.style.left = Math.max(left, Math.min(x, right - width)) + 'px';
   panel.style.top = Math.max(top, Math.min(y, bottom - height)) + 'px';
 }
 
-watch([selection, deleteMenu, context, targets], position, { flush: 'post' });
+const panel = useFloatingPanel(popup, 'chat-inline', (width, height) => {
+  const current = context.value;
+  if (!current) return null;
+  const rows = current.range?.getClientRects() || activeMark.value?.getClientRects();
+  const rect = rows?.[rows.length - 1];
+  const anchor = rect?.height ? rect : targets.value.get(current.source)?.getBoundingClientRect()
+    || props.container?.getBoundingClientRect();
+  if (!anchor) return null;
+  const below = anchor.bottom + 6;
+  const above = anchor.top - height - 6;
+  return {
+    leftOverride: anchor.left + (anchor.width - width) / 2,
+    top: below + height > window.innerHeight - 8 && above >= 8 ? above : below,
+  };
+});
+watch([context, targets, activeMark], panel.placePopup, { flush: 'post' });
+watch([selection, deleteMenu, targets], position, { flush: 'post' });
 watch(context, (current, previous) => {
   if (current && !previous) {
     input.value?.focus({ preventScroll: true });
@@ -384,7 +565,7 @@ watch(context, (current, previous) => {
 }, { flush: 'post' });
 watch(displayedTurns, () => {
   scrollToBottom(history.value);
-  nextTick(position);
+  nextTick(panel.placePopup);
 });
 
 function onPointerDown(event) {
@@ -393,10 +574,12 @@ function onPointerDown(event) {
   deleteMenu.value = null;
 }
 function onKeyDown(event) {
+  if (document.querySelector?.('.image-preview-overlay, .picker-menu, .toast-overlay')) return;
   if (event.key !== 'Escape' || event.isComposing || !(context.value || selection.value || deleteMenu.value)) return;
   event.preventDefault();
   event.stopPropagation();
   if (deleteMenu.value) deleteMenu.value = null;
+  else if (editing.value && !blocked.value) cancelEdit();
   else if (context.value) close();
   else selection.value = null;
 }
@@ -480,6 +663,8 @@ button:disabled {
 }
 .inline-popup {
   width: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
   flex-direction: column;
   padding: 10px 12px;
   gap: 8px;
@@ -520,15 +705,30 @@ blockquote {
   flex-shrink: 0;
 }
 .inline-history {
+  flex: 1 1 auto;
   overflow-anchor: none;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
   min-height: 0;
+  padding-right: 6px;
 }
-.inline-history:has(> div:empty) {
-  display: none;
+.inline-history, .inline-history :deep(*), blockquote, textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
+.actions, .options, .images, .completion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.actions { justify-content: flex-end; font-size: 12px; }
+.options { justify-content: space-between; }
+.images { overflow: auto; max-height: 86px; }
+.images > div { display: flex; align-items: flex-start; }
+.images img { display: block; width: 52px; height: 52px; object-fit: contain; }
+.inline-popup > :not(.inline-history, .images) { flex-shrink: 0; }
 .inline-question {
   margin: 8px 0;
   padding: 6px 10px;

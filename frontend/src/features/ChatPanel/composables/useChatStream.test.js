@@ -9,7 +9,7 @@ import { applyStreamChunks, createStreamEventBuffer } from './streamChunks.js';
 const source = readFileSync(new URL('./useChatStream.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '').replace('export function useChatStream', 'function useChatStream');
 const load = new Function('ref', 'watch', 'onBeforeUnmount', 'Events', 'ChatService',
-  'listenForPdfTools', 'createStreamEventBuffer', 'newStreamRequestID', 'pdfScreenshotRegions', 'applyStreamChunks', `const pdfToolLimit = { value: 100 };\n${source}\nreturn useChatStream;`);
+  'listenForPdfTools', 'createStreamEventBuffer', 'newStreamRequestID', 'pdfScreenshotRegions', 'applyStreamChunks', `const pdfToolLimit = { value: 100 }, preferences = { whenSaved: async () => {} }, listenForShelfTools = () => () => {};\n${source}\nreturn useChatStream;`);
 
 for (const mode of ['insert', 'ask', 'explain']) {
   for (const tools of [true, false]) {
@@ -74,6 +74,7 @@ function mountSender(anchors, sendRequest = async () => {}, initialAttachments =
   } }, {
     StreamPdfSessionQuestion: async request => { sent.push(request); await sendRequest(request); },
     StreamTreeQuestion: async (scope, path, request) => sent.push({ scope, path, ...request }),
+    StreamShelfSessionQuestion: async (library, folder, request) => sent.push({ library, folder, ...request }),
     LoadSessionPath: options.loadPath,
     CancelChatQuestion: async id => { cancelled.push(id); return true; },
   }, () => () => {}, createStreamEventBuffer, () => `request-${++requestNumber}`, pdfScreenshotRegions, applyStreamChunks);
@@ -90,7 +91,7 @@ function mountSender(anchors, sendRequest = async () => {}, initialAttachments =
     chat = useChatStream(ref('session'), sending, messages, error, options.reload || (async () => {}), async () => {},
       options.scroll || (async () => {}), async () => {}, options.props || { scopeType: 'book', bookPath: '/test.pdf', readerRef: {
         getPdfDocumentId: () => 'document', totalPages: 10, executePdfTool() {},
-      } }, draft, attachments, selections, ref(options.tools ?? true), ref(false));
+      } }, draft, attachments, selections, ref(options.tools ?? true), ref(false), ref(options.shelfAllowed));
     return () => null;
   } });
   app.mount({});
@@ -445,4 +446,49 @@ test('visible reasoning stays separate from Markdown across reordered and duplic
   assert.equal(answer.reasoning, 'first second');
   assert.equal(answer.content, '**answer**');
   assert.equal(answer.status, '');
+});
+
+test('inline images and replacement use only the inline request, with owner-specific cancellation', async () => {
+  const main = { compressedDataUrl: 'main' };
+  const view = mountSender(multipleAnchors, undefined, [main]);
+  try {
+    await view.chat.sendMessage({ kind: 'inline', parentId: 'a', replaceId: 'b', content: 'edit',
+      inlineAttachments: [{ compressedDataUrl: 'inline' }] });
+    assert.deepEqual(view.sent[0].images, ['inline']);
+    assert.equal(view.sent[0].replaceId, 'b');
+    assert.equal(view.sent[0].parentId, 'a');
+    await view.chat.stopMessage();
+    assert.deepEqual(view.cancelled, []);
+    await view.chat.stopMessage(true);
+    assert.deepEqual(view.cancelled, ['request-1']);
+    assert.deepEqual(view.attachments.value, [main]);
+    assert.deepEqual(view.selections.value, multipleAnchors);
+    assert.equal(view.draft.value, 'Compare these selections');
+    await view.chat.sendMessage({ kind: 'inline', parentId: 'b', content: 'continue', reuseContext: true });
+    assert.equal(view.sent[1].parentId, 'b');
+    assert.equal(view.sent[1].scope, 'book');
+    assert.deepEqual(view.sent[1].images, []);
+    view.chat.onStreamError({ data: 'failure' });
+    await view.chat.sendMessage();
+    await view.chat.stopMessage(true);
+    assert.deepEqual(view.cancelled, ['request-1']);
+    assert.equal(view.sending.value, true);
+  } finally { view.app.unmount(); }
+});
+
+test('inline shelf and global requests respect the existing grant and folder', async () => {
+  for (const globalChats of [false, true]) {
+    for (const shelfAllowed of [false, true]) {
+      const props = { scopeType: 'library', globalChats, shelfId: globalChats ? '' : 'library', shelfFolder: 'papers' };
+      const view = mountSender([], undefined, [], { props, shelfAllowed });
+      try {
+        await view.chat.sendMessage({ kind: 'inline', content: 'question', parentId: 'a' });
+        const request = view.sent[0];
+        assert.equal(request.tools, shelfAllowed ? true : undefined);
+        assert.equal(request.folder, shelfAllowed ? (globalChats ? '' : 'papers') : undefined);
+        assert.equal(request.library, shelfAllowed ? props.shelfId : undefined);
+        assert.equal(request.readingPage, undefined);
+      } finally { view.app.unmount(); }
+    }
+  }
 });

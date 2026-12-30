@@ -12,23 +12,32 @@ func (c *ChatService) DeleteTreeBranch(scopeType, bookPath, sessionID, nodeID st
 	if nodeID == "" {
 		return fmt.Errorf("missing branch node")
 	}
-	_, err := c.deleteRounds(scopeType, bookPath, sessionID, nodeID, 0, false)
+	_, err := c.deleteRounds(scopeType, bookPath, sessionID, nodeID, 0, false, false)
+	return err
+}
+
+// DeleteInlineRound checks the live tree under the same lock as the deletion.
+func (c *ChatService) DeleteInlineRound(scopeType, bookPath, sessionID, nodeID string) error {
+	if nodeID == "" {
+		return fmt.Errorf("missing inline node")
+	}
+	_, err := c.deleteRounds(scopeType, bookPath, sessionID, nodeID, 0, false, true)
 	return err
 }
 
 // RollbackSessionMessages is retained for older callers. Stop at a fork:
 // removing a shared ancestor would also remove an unrelated conversation.
 func (c *ChatService) RollbackSessionMessages(scopeType, bookPath, sessionID string, n int) (int, error) {
-	return c.deleteRounds(scopeType, bookPath, sessionID, "", n, false)
+	return c.deleteRounds(scopeType, bookPath, sessionID, "", n, false, false)
 }
 
 // PrepareSessionMessageEdit is the legacy two-step API. New clients pass
 // replaceId on the send itself, so cancellation leaves even the old leaf intact.
 func (c *ChatService) PrepareSessionMessageEdit(scopeType, bookPath, sessionID string) (int, error) {
-	return c.deleteRounds(scopeType, bookPath, sessionID, "", 1, true)
+	return c.deleteRounds(scopeType, bookPath, sessionID, "", 1, true, false)
 }
 
-func (c *ChatService) deleteRounds(scopeType, bookPath, sessionID, id string, n int, edit bool) (int, error) {
+func (c *ChatService) deleteRounds(scopeType, bookPath, sessionID, id string, n int, edit, inlineLeafOnly bool) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	scope, err := c.resolveScope(scopeType, bookPath)
@@ -65,6 +74,9 @@ func (c *ChatService) deleteRounds(scopeType, bookPath, sessionID, id string, n 
 	}
 	if t.nodes[id] == nil {
 		return 0, fmt.Errorf("unknown chat node %q", id)
+	}
+	if inlineLeafOnly && (!t.live(id) || t.nodes[id].kind != "inline" || len(t.nodes[id].children) != 0) {
+		return 0, fmt.Errorf("只能删除没有后续对话的原地问末轮")
 	}
 	if !t.live(id) {
 		return 0, nil

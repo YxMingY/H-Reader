@@ -55,7 +55,7 @@ export function indexTurns(messages) {
 
 export function useMessageActions({
   activeSessionId, messages, treeMessages, draft, attachments, anchors, busy,
-  loadSession, deleteBranch, errorMessage, viewport, focus, scrollToBottom,
+  loadSession, deleteBranch, deleteInlineRound, errorMessage, viewport, focus, scrollToBottom,
   restorePosition, scrollToMessage,
 }) {
   const tree = computed(() => indexTurns(treeMessages.value));
@@ -254,6 +254,28 @@ export function useMessageActions({
     for (const key of drafts.keys()) if (!tree.value.nodes.has(key)) drafts.delete(key);
   }
 
+  async function removeInlineRound(id) {
+    const turn = tree.value.nodes.get(id);
+    if (blocked() || staging.value || openId.value !== id || turn?.kind !== 'inline' ||
+        tree.value.children.has(id) || !tree.value.source(id)) return;
+    const session = activeSessionId.value;
+    changingPath.value = true;
+    try {
+      await deleteInlineRound(session, id);
+      if (session !== activeSessionId.value) return;
+      if (!await loadSession(session, { tipId: activeId.value, treeOnly: true, preserveScroll: true })) return;
+      if (openId.value === id) {
+        const parent = tree.value.nodes.get(turn.parentId);
+        openId.value = parent?.kind === 'inline' ? parent.nodeId : '';
+      }
+      reconcileSync();
+    } catch (error) {
+      if (session === activeSessionId.value) errorMessage.value = '删除原地问末轮失败：' + (error?.message || error);
+    } finally {
+      changingPath.value = false;
+    }
+  }
+
   async function remove(id) {
     const turn = tree.value.nodes.get(id);
     if (!turn || blocked() || staging.value) return;
@@ -281,7 +303,7 @@ export function useMessageActions({
 
   return {
     activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
-    jump, scrollToNode, stage, cancelBranch, sent, remove, syncedTip, reconcileSync, isLastRound, handleEditMessage,
+    jump, scrollToNode, stage, cancelBranch, sent, remove, removeInlineRound, syncedTip, reconcileSync, isLastRound, handleEditMessage,
     handleDeleteRound(index) {
       if (isLastRound(index)) return remove(messages.value[index].nodeId);
     },

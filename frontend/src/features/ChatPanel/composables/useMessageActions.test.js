@@ -31,6 +31,10 @@ function setup() {
       state.messages.value = path;
       return true;
     },
+    deleteInlineRound: async (session, id) => {
+      calls.push(['round', session, id]);
+      state.treeMessages.value = state.treeMessages.value.filter(m => m.nodeId !== id);
+    },
     deleteBranch: async (session, id) => {
       calls.push(['delete', session, id]);
       await state.waitForDelete?.();
@@ -220,4 +224,21 @@ test('cancelling after a stopped fork at the active tip never resurrects optimis
   assert.equal(view.parentId.value, 'c');
   assert.equal(view.messages.value.length, 6);
   assert.equal(view.draft.value, 'unsent');
+});
+
+test('inline deletion returns to the parent or closes without changing the main path or sibling', async () => {
+  const view = setup();
+  view.treeMessages.value.push(...turn('other', 'b', 'inline'));
+  view.openId.value = 'f';
+  await view.removeInlineRound('f');
+  assert.deepEqual(view.calls, []);
+  view.openId.value = 'g';
+  await view.removeInlineRound('g');
+  assert.equal(view.openId.value, 'f');
+  await view.removeInlineRound('f');
+  assert.equal(view.openId.value, '');
+  assert.equal(view.activeId.value, 'c');
+  assert.equal(view.draft.value, 'unsent');
+  assert.ok(view.treeMessages.value.some(m => m.nodeId === 'other'));
+  assert.deepEqual(view.calls, [['round', 'one', 'g'], ['load', 'one', 'c'], ['round', 'one', 'f'], ['load', 'one', 'c']]);
 });

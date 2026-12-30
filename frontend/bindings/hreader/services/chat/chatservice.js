@@ -87,6 +87,18 @@ export function DeleteInlineConversation(bookPath, id) {
 }
 
 /**
+ * DeleteInlineRound checks the live tree under the same lock as the deletion.
+ * @param {string} scopeType
+ * @param {string} bookPath
+ * @param {string} sessionID
+ * @param {string} nodeID
+ * @returns {$CancellablePromise<void>}
+ */
+export function DeleteInlineRound(scopeType, bookPath, sessionID, nodeID) {
+    return $Call.ByID(1000741211, scopeType, bookPath, sessionID, nodeID);
+}
+
+/**
  * DeleteSession 删除指定会话
  * 
  * 参数：

@@ -80,8 +80,11 @@
         :model-profiles="apiSettings.profiles" :model-selection="apiSettings.selections.sidebar"
         :saving-selection="switchingModel || savingApiSettings"
         @select-model="selectModel" @change-reasoning="changeReasoning"
-        :sending="panelInteractionBusy" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
-        @ask="askInline" @close="closeInline" @open="openInline" @promote="promoteInline" @delete="remove" />
+        :busy="panelBusy" :sending="!!inlineAnswer" :stopping="stopping || savingAnswer"
+        :reader-ref="scopeType === 'book' ? readerRef : null" :open-shelf-source="followShelfSource"
+        :shelf-reading="scopeType === 'library' && shelfAllowed && (globalChats || !!shelfId)"
+        :can-replace="!remoteChat" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
+        @ask="askInline" @stop="stopMessage(true)" @delete-round="removeInlineRound" @close="closeInline" @open="openInline" @promote="promoteInline" @delete="remove" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
         ref="messageDisplayRef"
@@ -128,8 +131,8 @@
         :draft="draft" :has-selection="!!pdfDraftAnchors.length"
         @update:draft="draft = $event"
         :attachments="attachments"
-        :sending="sending"
-        :stopping="stopping"
+        :sending="sending && !inlineAnswer"
+        :stopping="stopping || savingAnswer"
         :retryable-answer="retryableAnswer && Boolean(errorMessage)"
         :send-disabled="panelBusy"
         :model-profiles="apiSettings.profiles"
@@ -144,7 +147,7 @@
         :handle-file-input="handleFileInput"
         :update-attachment-quality="updateAttachmentQuality"
         @send-message="sendMessage"
-        @stop-message="stopMessage"
+        @stop-message="stopMessage()"
       >
         <template #options>
           <div v-if="staging" class="branch-draft" role="status">
@@ -467,6 +470,7 @@ const {
   resetStreamingState,
   sendMessage: sendStreamMessage,
   stopMessage,
+  savingAnswer,
   stopping,
   onStreamChunk,
   onStreamDone,
@@ -486,7 +490,7 @@ const contextBusy = computed(() => sending.value || changingContextBudget.value 
 const busy = computed(() => contextBusy.value || switchingModel.value || props.savingApiSettings);
 const {
   activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
-  jump, scrollToNode, stage, cancelBranch, sent, remove, syncedTip, reconcileSync, isLastRound, handleDeleteRound,
+  jump, scrollToNode, stage, cancelBranch, sent, remove, removeInlineRound, syncedTip, reconcileSync, isLastRound, handleDeleteRound,
   handleEditMessage: handleMessageEdit,
 } = useMessageActions({
   activeSessionId, messages, treeMessages, draft, attachments, anchors: pdfDraftAnchors,
@@ -497,6 +501,7 @@ const {
     if (viewport.value) setReadingPosition(viewport.value, top);
   },
   scrollToMessage: index => messageDisplayRef.value?.scrollToMessage(index),
+  deleteInlineRound: (session, nodeId) => ChatService.DeleteInlineRound(props.scopeType, scopeBookPath.value, session, nodeId),
   async deleteBranch(session, nodeId) {
     const reader = props.readerRef;
     await ChatService.DeleteTreeBranch(props.scopeType, scopeBookPath.value, session, nodeId);
@@ -506,7 +511,6 @@ const {
     }
   },
 });
-const panelInteractionBusy = computed(() => contextBusy.value || changingPath.value);
 const panelBusy = computed(() => busy.value || changingPath.value);
 
 // Navigation is local to this reader. A staged prefix or another device's
@@ -556,10 +560,10 @@ function openInline(id) {
   inlineError.value = '';
   openId.value = id;
 }
-function askInline({ parentId, quote, quoteAnchor, text }) {
+function askInline({ text, ...options }) {
   if (panelBusy.value) return;
   inlineDismissed = false;
-  return sendStreamMessage({ parentId, quote, quoteAnchor, kind: 'inline', content: text, includeAttachments: false });
+  return sendStreamMessage({ ...options, kind: 'inline', content: text, includeAttachments: false });
 }
 function promoteInline(id) {
   if (staging.value || panelBusy.value) return;

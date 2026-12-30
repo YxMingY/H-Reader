@@ -64,6 +64,7 @@ export function useChatStream(activeSessionId, sending, messages, errorMessage, 
   let pendingSend;
   let pdfToolController;
   const stopping = ref(false);
+  const savingAnswer = ref(false);
   let annotationContext;
 
   /** 事件取消订阅函数列表：用于组件卸载时清理 */
@@ -111,6 +112,7 @@ const resetStreamingState = () => {
   savedMessageActions = undefined;
   annotationContext = undefined;
   stopping.value = false;
+  savingAnswer.value = false;
   sending.value = false;
 };
 
@@ -132,29 +134,29 @@ function restoreFailedSend() {
 
 const sendMessage = async ({
   content, includeAttachments = true, onSaved, pdfAnchor, reuseContext = false,
-  parentId = messages.value.at(-1)?.nodeId || '', kind, quote, quoteAnchor, replaceId,
+  parentId = messages.value.at(-1)?.nodeId || '', kind, quote, quoteAnchor, replaceId, inlineAttachments = [],
 } = {}) => {
   if (sending.value) return;
 
   // 步骤 1: 验证输入
-  const originalText = content ?? draft.value;
+  const inline = kind === 'inline';
+  const originalText = content ?? (inline ? '' : draft.value);
   let text = originalText.trim();
   const scopeType = props.scopeType;
   const library = scopeType === 'library' ? props.shelfId || '' : '';
   if (library.includes('/') && props.chatMode !== 'write') return;
-  const inline = kind === 'inline';
   const readingPage = scopeType === 'book' && Number.isInteger(props.currentPage) && props.currentPage > 0
     ? props.currentPage : undefined;
   const tree = { parentId, kind, quote, quoteAnchor, readingPage, replaceId };
   const bookPath = scopeType === 'book' ? props.bookPath : '';
-  const anchors = pdfAnchor ? [pdfAnchor] : (content === undefined ? [...pdfDraftAnchors.value] : []);
+  const anchors = inline ? [] : pdfAnchor ? [pdfAnchor] : (content === undefined ? [...pdfDraftAnchors.value] : []);
   const reader = props.readerRef;
   const documentId = bookPath ? reader?.getPdfDocumentId?.() : null;
   const useTools = !reuseContext && Boolean(documentId && pdfToolsEnabled.value);
   const shelf = scopeType === 'library' && shelfAllowed?.value && pdfToolsEnabled.value && (props.globalChats || !!props.shelfId);
   const folder = props.globalChats ? '' : props.shelfFolder || '';
   const vision = Boolean((useTools || shelf) && pdfVisionEnabled.value);
-  const outgoingAttachments = includeAttachments && !inline ? [...attachments.value] : [];
+  const outgoingAttachments = inline ? [...inlineAttachments] : includeAttachments ? [...attachments.value] : [];
 
   
   // 如果只有图片没有文字，自动添加默认提示
@@ -165,9 +167,10 @@ const sendMessage = async ({
   if (!text && outgoingAttachments.length === 0) return;
 
   // 步骤 2: 初始化状态
-  interrupted.value = null;
-  inlineError.value = '';
-  if (!inline) {
+  if (inline) {
+    inlineError.value = '';
+  } else {
+    interrupted.value = null;
     errorMessage.value = '';
     retryableAnswer.value = false;
   }
@@ -222,7 +225,7 @@ const sendMessage = async ({
       pendingAnswer = messages.value[streamAssistantIndex.value];
       attempt.user = messages.value[streamAssistantIndex.value - 1];
     }
-    const firstCrop = outgoingAttachments.find(item => item.onSaved);
+    const firstCrop = !inline && outgoingAttachments.find(item => item.onSaved);
     const actions = [onSaved, firstCrop?.onSaved].filter(Boolean);
     if (actions.length) savedMessageActions = { scopeType, bookPath, actions };
 
@@ -284,9 +287,9 @@ const sendMessage = async ({
   }
 };
 
-async function stopMessage() {
+async function stopMessage(inline = false) {
   const attempt = pendingSend;
-  if (!attempt || attempt.completed || stopping.value) return;
+  if (!attempt || attempt.inline !== inline || attempt.completed || stopping.value) return;
   stopping.value = true;
   try {
     if (attempt.started) {
@@ -298,7 +301,10 @@ async function stopMessage() {
     restoreFailedSend();
     resetStreamingState();
   } catch (error) {
-    if (pendingSend === attempt) errorMessage.value = `停止失败：${error?.message || error}`;
+    if (pendingSend === attempt) {
+      const target = attempt.inline ? inlineError : errorMessage;
+      target.value = `停止失败：${error?.message || error}`;
+    }
   } finally {
     if (pendingSend === attempt) stopping.value = false;
   }
@@ -333,6 +339,7 @@ const onStreamDone = async (event) => {
   if (!streamSessionId.value || !pendingSend || pendingSend.completed) return;
   const attempt = pendingSend;
   attempt.completed = true;
+  savingAnswer.value = true;
   stopStreamEvents();
 
   const result = event?.data;
@@ -451,7 +458,10 @@ watch(() => [props.bookPath, props.scopeType, props.readerRef, props.bookKey], (
 watch(() => [props.shelfId, shelfAllowed?.value, pdfToolsEnabled.value, pdfVisionEnabled.value, activeSessionId.value], () => {
   if (pendingSend?.shelf && (pendingSend.library !== props.shelfId || !shelfAllowed.value ||
     !pdfToolsEnabled.value || (pendingSend.vision && !pdfVisionEnabled.value) ||
-    (streamSessionId.value && streamSessionId.value !== activeSessionId.value))) abandonStream();
+    (streamSessionId.value && streamSessionId.value !== activeSessionId.value))) {
+    if (pendingSend.inline) inlineError.value = '书库查阅权限或会话已变更，请核对后重试。';
+    abandonStream();
+  }
 }, { flush: 'sync' });
 
 onBeforeUnmount(abandonStream);
@@ -470,6 +480,7 @@ return {
   sendMessage,
   stopMessage,
   stopping,
+  savingAnswer,
   onStreamChunk,
   onStreamDone,
   onStreamError,
