@@ -122,6 +122,12 @@ function mount(t, initial = {}) {
   function find(predicate, node = body) {
     return predicate(node) ? node : node.children.map(child => find(predicate, child)).find(Boolean);
   }
+  const actionRows = () => find(node => node.props.class === 'inline-history').children[0].children
+    .map(node => node.props.class === 'inline-question'
+      ? node.children.find(child => child.props.class === 'actions')
+      : node.props.class === 'actions answer-actions' ? node : null)
+    .filter(Boolean)
+    .map(row => row.children.filter(node => node.type === 'button'));
   const byType = type => find(node => node.type === type);
   const byText = text => find(node => node.text === text);
   function select(end = source) {
@@ -151,7 +157,7 @@ function mount(t, initial = {}) {
   }
   const clickQuote = (...ids) => quoteEvent('click', ids);
   const rightClick = (...ids) => quoteEvent('contextmenu', ids);
-  return { byType, byText, source, props, calls, select, ask, find, clickQuote, rightClick, observers };
+  return { byType, byText, actionRows, source, props, calls, select, ask, find, clickQuote, rightClick, observers };
 }
 
 test('right click offers only the trash icon and deletes the whole thread after confirmation', async t => {
@@ -294,12 +300,13 @@ test('inline leaf actions keep the old round and images until replacement succee
   Object.assign(rows[0], { quoteAnchor, attachments: ['data:image/png;base64,AA=='] });
   const view = mount(t, { openId: 'a', treeMessages: [...rootMessages, ...rows] });
   await nextTick();
-  view.byText('复制回答').props.onClick();
+  const [[copyQuestion, edit, deleteQuestion], [copyAnswer]] = view.actionRows();
+  copyAnswer.props.onClick();
   assert.equal(window.copied, '**raw**');
-  view.byText('复制问题').props.onClick();
+  copyQuestion.props.onClick();
   assert.equal(window.copied, 'original');
   window.confirmEdit = () => true;
-  await view.byText('重新编辑').props.onClick({});
+  await edit.props.onClick({});
   await nextTick();
   assert.equal(view.byType('textarea').value, 'original');
   assert.ok(view.find(node => node.props['aria-label'] === '预览待发送图片 1'));
@@ -326,12 +333,11 @@ test('inline leaf actions keep the old round and images until replacement succee
   await nextTick();
   assert.equal(view.byType('textarea').value, '');
   window.confirmDelete = () => true;
-  await view.byText('删除本轮').props.onClick({});
+  await deleteQuestion.props.onClick({});
   assert.deepEqual(view.calls.at(-1), ['round', 'a']);
   view.props.treeMessages = [...view.props.treeMessages, ...turn('b', 'a', 'follow', 'next')];
   await nextTick();
-  assert.equal(view.byText('删除本轮'), undefined);
-  assert.equal(view.byText('重新编辑'), undefined);
+  assert.deepEqual(view.actionRows().map(row => row.length), [1, 1]);
 });
 
 test('only the inline stream can stop, continuation preserves a separate draft', async t => {
@@ -342,6 +348,9 @@ test('only the inline stream can stop, continuation preserves a separate draft',
   view.byType('textarea').props['onUpdate:modelValue']('draft');
   await nextTick();
   assert.ok(view.byText('继续回答').props.disabled);
+  assert.deepEqual(view.actionRows().map(row => row.map(button => !!button.props.disabled)), [
+    [false, true, true], [false, true],
+  ]);
   assert.equal(view.byText('停止'), undefined);
   view.props.busy = false;
   await nextTick();
@@ -393,7 +402,7 @@ test('a new branch during confirmation invalidates the edit and deletion', async
   await nextTick();
   let resolve;
   window.confirmEdit = window.confirmDelete = () => new Promise(done => { resolve = done; });
-  const edit = view.byText('重新编辑').props.onClick({});
+  const edit = view.actionRows()[0][1].props.onClick({});
   view.props.treeMessages = [...view.props.treeMessages, ...turn('b', 'a', 'follow', 'reply')];
   await nextTick();
   resolve(true);
@@ -401,7 +410,7 @@ test('a new branch during confirmation invalidates the edit and deletion', async
   assert.equal(view.byType('textarea').value, '');
   view.props.treeMessages = [...rootMessages, ...rows];
   await nextTick();
-  const deletion = view.byText('删除本轮').props.onClick({});
+  const deletion = view.actionRows()[1][1].props.onClick({});
   view.props.treeMessages = [...view.props.treeMessages, ...turn('c', 'a', 'promoted', 'reply').map(m => ({ ...m, kind: '' }))];
   await nextTick();
   resolve(true);
@@ -445,7 +454,7 @@ test('a tree jump shows all five turns, aligns the question and keeps actions an
   Object.assign(history, { clientHeight: 200, scrollHeight: 1000 });
   const content = history.children[0];
   const questions = content.children.filter(node => node.props.class === 'inline-question');
-  assert.deepEqual(questions.map(node => node.text), ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
+  assert.deepEqual(questions.map(node => node.children[0].text), ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
   assert.equal(view.byText('Sibling'), undefined);
   questions.forEach((node, index) => {
     node.getBoundingClientRect = () => ({ top: 100 + index * 200 - history.scrollTop });
@@ -465,11 +474,24 @@ test('a tree jump shows all five turns, aligns the question and keeps actions an
   view.props.inlineJump = { questionId: '2' };
   await nextTick();
   assert.equal(history.scrollTop, 200);
-  for (const action of ['重新编辑', '删除本轮']) {
-    const rows = content.children.filter(node => node.children.some(button => button.text === action));
-    assert.equal(rows.length, 1);
-    assert.equal(content.children.indexOf(rows[0]) > content.children.indexOf(questions[4]), true);
+  const rows = view.actionRows();
+  const copy = '复制 Markdown 原文';
+  const remove = '删除本轮对话';
+  assert.deepEqual(rows.map(row => row.map(button => button.props['aria-label'])), [
+    [copy], [copy], [copy], [copy], [copy], [copy], [copy], [copy],
+    [copy, '重新编辑这条消息', remove], [copy, remove],
+  ]);
+  for (const button of rows.flat()) {
+    assert.equal(button.props.title, button.props['aria-label']);
+    assert.equal(button.props.class, 'chat-copy-btn');
+    assert.equal(button.children[0].type, 'svg');
   }
+  window.confirmDelete = () => false;
+  await rows.at(-1)[1].props.onClick({});
+  assert.deepEqual(view.calls, []);
+  window.confirmDelete = () => true;
+  await rows.at(-1)[1].props.onClick({});
+  assert.deepEqual(view.calls, [['round', '5']]);
   history.scrollTop = 1000;
   history.props.onScroll({ currentTarget: history });
   history.scrollHeight = 1300;

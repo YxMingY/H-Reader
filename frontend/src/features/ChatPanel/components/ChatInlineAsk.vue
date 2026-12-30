@@ -31,25 +31,55 @@
       <div ref="history" class="inline-history" @scroll="handleScroll" @wheel.passive="handleWheel" @click="copyCodeBlock">
         <div ref="messageContent">
           <template v-for="turn in displayedTurns" :key="turn.id">
-            <div class="inline-question" :data-question-id="turn.id">{{ turn.question }}</div>
-            <div v-if="turn.images?.length" class="images">
-              <button v-for="(src, i) in turn.images" :key="i" type="button" :aria-label="`预览已发送图片 ${i + 1}`"
-                @click="previewImage(src, '已发送图片')"><img :src="src" alt="" /></button>
-            </div>
-            <div v-if="turn.id !== 'pending'" class="actions">
-              <button type="button" @click="copyText(turn.question)">复制问题</button>
-              <template v-if="turn.id === leaf?.nodeId && !pending && !editing">
-                <button v-if="canReplace" type="button" :disabled="blocked" @click="confirmRound(true, $event)">重新编辑</button>
-                <button v-if="canReplace" type="button" :disabled="blocked" @click="confirmRound(false, $event)">删除本轮</button>
-              </template>
+            <div class="inline-question" :data-question-id="turn.id">
+              <div class="inline-question-text">{{ turn.question }}</div>
+              <div v-if="turn.images?.length" class="images">
+                <button v-for="(src, i) in turn.images" :key="i" type="button" :aria-label="`预览已发送图片 ${i + 1}`"
+                  @click="previewImage(src, '已发送图片')"><img :src="src" alt="" /></button>
+              </div>
+              <div v-if="turn.id !== 'pending'" class="actions">
+                <button type="button" class="chat-copy-btn" title="复制 Markdown 原文" aria-label="复制 Markdown 原文"
+                  @click="copyText(turn.question)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="8" y="8" width="13" height="13" rx="2" />
+                    <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
+                  </svg>
+                </button>
+                <template v-if="turn.id === editableTurnId">
+                  <button type="button" class="chat-copy-btn" title="重新编辑这条消息" aria-label="重新编辑这条消息"
+                    :disabled="blocked" @click="confirmRound(true, $event)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m14 6 4 4M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1z" />
+                    </svg>
+                  </button>
+                  <button type="button" class="chat-copy-btn" title="删除本轮对话" aria-label="删除本轮对话"
+                    :disabled="blocked" @click="confirmRound(false, $event)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m4 0V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-5 4v8m4-8v8" />
+                    </svg>
+                  </button>
+                </template>
+              </div>
             </div>
             <ReasoningBlock v-if="turn.record?.reasoning" :text="turn.record.reasoning" :elapsed="turn.record.reasoningMs"
               :active="turn.record.status === '模型正在推理'" />
             <MarkdownAnswer v-if="turn.answer" class="markdown-body" :style="answerStyle" :content="turn.answer" :streaming="turn.id === 'pending' && sending" />
             <PdfSourceList v-if="turn.record?.pdfSources?.length" :sources="turn.record.pdfSources"
               :document-id="readerRef?.getPdfDocumentId?.()" @locate="locateSource" />
-            <div v-if="turn.answer && turn.id !== 'pending'" class="actions">
-              <button type="button" @click="copyText(turn.answer)">复制回答</button>
+            <div v-if="turn.answer && turn.id !== 'pending'" class="actions answer-actions">
+              <button type="button" class="chat-copy-btn" title="复制 Markdown 原文" aria-label="复制 Markdown 原文"
+                @click="copyText(turn.answer)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="8" y="8" width="13" height="13" rx="2" />
+                  <path d="M5 16c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h9c1.1 0 2 .9 2 2" />
+                </svg>
+              </button>
+              <button v-if="turn.id === editableTurnId" type="button" class="chat-copy-btn"
+                title="删除本轮对话" aria-label="删除本轮对话" :disabled="blocked" @click="confirmRound(false, $event)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m4 0V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-5 4v8m4-8v8" />
+                </svg>
+              </button>
             </div>
             <div v-if="turn.record?.answerStatus" class="completion">
               {{ turn.record.answerStatus === 'length' ? '回答达到输出上限' : '回答传输中断' }}
@@ -193,6 +223,7 @@ const leaf = computed(() => {
   return tree.value.nodes.get(id);
 });
 
+const editableTurnId = computed(() => props.canReplace && !pending.value && !editing.value ? leaf.value?.nodeId : null);
 const threads = computed(() => inlineThreads(tree.value));
 const related = shallowRef([]);
 const activeMark = shallowRef(null);
@@ -629,7 +660,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.55;
 }
-.inline-tools button, .inline-popup button {
+.inline-tools button, .inline-popup button:where(:not(.chat-copy-btn)) {
   padding: 4px 8px;
   border: 0;
   border-radius: 6px;
@@ -639,7 +670,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.inline-tools button:hover, .inline-popup button:hover {
+.inline-tools button:hover, .inline-popup button:where(:not(.chat-copy-btn)):hover {
   background: var(--reader-group);
 }
 button:disabled {
@@ -722,7 +753,6 @@ blockquote {
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
   min-height: 0;
-  padding-right: 6px;
 }
 .inline-history, .inline-history :deep(*), blockquote, textarea {
   user-select: text;
@@ -735,16 +765,23 @@ blockquote {
   gap: 4px;
 }
 .actions { justify-content: flex-end; font-size: 12px; }
+.inline-history .actions { margin-top: 6px; }
+.answer-actions { padding-right: 8px; }
 .options { justify-content: space-between; }
 .images { overflow: auto; max-height: 86px; }
 .images > div { display: flex; align-items: flex-start; }
 .images img { display: block; width: 52px; height: 52px; object-fit: contain; }
 .inline-popup > :not(.inline-history, .images) { flex-shrink: 0; }
 .inline-question {
-  margin: 8px 0;
-  padding: 6px 10px;
+  width: fit-content;
+  max-width: 90%;
+  box-sizing: border-box;
+  margin: 6px 0 6px auto;
+  padding: 8px;
   background: var(--reader-tint);
-  border-radius: 8px;
+  border-radius: 6px;
+}
+.inline-question-text {
   white-space: pre-wrap;
 }
 .inline-error {
