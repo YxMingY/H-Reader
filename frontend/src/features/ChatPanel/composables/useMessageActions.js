@@ -1,4 +1,5 @@
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { inlineTipFor } from './inlineQuotes.js';
 
 // treeMessages is flat, and may arrive in a different order than the active path.
 // Never infer a fork by comparing text, timestamps, or message offsets.
@@ -61,6 +62,8 @@ export function useMessageActions({
   const tree = computed(() => indexTurns(treeMessages.value));
   const activeId = computed(() => messages.value.findLast(m => m.nodeId)?.nodeId || '');
   const openId = ref('');
+  const inlineJump = shallowRef(null);
+  watch(openId, () => { inlineJump.value = null; }, { flush: 'sync' });
   const currentId = ref('');
   const staging = ref(null);
   const changingPath = ref(false);
@@ -126,7 +129,7 @@ export function useMessageActions({
     return true;
   }
 
-  async function locate(id, role = 'user', inlineId = '') {
+  async function locate(id, role = 'user', questionId = '') {
     if (!id || blocked() || !tree.value.nodes.has(id)) return false;
     changingPath.value = true;
     try {
@@ -137,7 +140,10 @@ export function useMessageActions({
       await nextTick();
       const index = messages.value.findIndex(m => m.nodeId === id && m.role === role);
       if (index < 0) return false;
-      openId.value = inlineId;
+      const tip = questionId && inlineTipFor(tree.value, questionId, openId.value);
+      if (questionId && !tip) return false;
+      openId.value = tip;
+      inlineJump.value = questionId ? { questionId } : null;
       currentId.value = id;
       scrollToMessage(index);
       return true;
@@ -302,7 +308,7 @@ export function useMessageActions({
   }
 
   return {
-    activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
+    activeId, currentId, parentId, openId, inlineJump, staging, changingPath, siblings, trackReading,
     jump, scrollToNode, stage, cancelBranch, sent, remove, removeInlineRound, syncedTip, reconcileSync, isLastRound, handleEditMessage,
     handleDeleteRound(index) {
       if (isLastRound(index)) return remove(messages.value[index].nodeId);

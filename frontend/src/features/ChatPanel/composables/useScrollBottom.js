@@ -49,10 +49,11 @@ export function useScrollBottom() {
     lastScrollTop = captureScrollPosition(container);
   };
 
-  const setReadingPosition = (container, position) => {
+  const setReadingPosition = (container, position, { pauseAtBottom = false } = {}) => {
     pendingFrame = undefined;
     setScrollPosition(container, Math.min(maxScrollTop(container), position));
-    userScrolledAway.value = maxScrollTop(container) - lastScrollTop > BOTTOM_TOLERANCE;
+    // A question can be at the current bottom while its answer is still laying out.
+    userScrolledAway.value = pauseAtBottom || maxScrollTop(container) - lastScrollTop > BOTTOM_TOLERANCE;
   };
 
   const restoreScrollPosition = async (container, position) => {

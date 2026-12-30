@@ -113,6 +113,38 @@ test('inline follow-ups jump to the source answer, not to a path containing the 
   assert.deepEqual(view.messages.value.map(m => m.nodeId), ['a','a','b','b','f','f','g','g']);
 });
 
+test('inline jumps keep the selected descendant, otherwise use the latest valid leaf and issue a fresh request', async () => {
+  const view = setup();
+  view.treeMessages.value.push(
+    ...turn('h', 'g', 'inline'), ...turn('i', 'h', 'inline'), ...turn('j', 'i', 'inline'),
+    ...turn('fork', 'g', 'inline'), ...turn('other', 'b', 'inline'),
+    ...turn('promoted', 'b', 'inline'), ...turn('ordinary', 'promoted'),
+    ...turn('deleted', 'g', 'inline').map(row => ({ ...row, deleted: true })),
+  );
+  await view.jump('g');
+  assert.equal(view.openId.value, 'fork');
+  await view.jump('h');
+  assert.equal(view.openId.value, 'j');
+  await view.jump('g');
+  assert.equal(view.openId.value, 'j');
+  const previous = view.inlineJump.value;
+  await view.jump('g');
+  assert.notEqual(view.inlineJump.value, previous);
+  assert.deepEqual(view.inlineJump.value, { questionId: 'g' });
+  await view.removeInlineRound('g');
+  assert.equal(view.calls.some(([action]) => action === 'round'), false);
+  assert.equal(view.activeId.value, 'c');
+  assert.equal(view.draft.value, 'unsent');
+  await view.jump('other');
+  assert.equal(view.openId.value, 'other');
+  await view.jump('a');
+  assert.equal(view.inlineJump.value, null);
+  await view.jump('promoted');
+  assert.equal(view.openId.value, '');
+  assert.equal(view.inlineJump.value, null);
+  assert.equal(view.activeId.value, 'ordinary');
+});
+
 test('pins use a node to choose the path and an old index only to distinguish question from answer', async () => {
   const view = setup();
   await view.scrollToNode('d', 99);

@@ -76,7 +76,7 @@
     <!-- 会话详情视图：当有活跃会话时显示 -->
     <div v-else class="chat-body" @keydown.esc="!$event.isComposing && cancelBranch()">
       <ChatInlineAsk v-if="!readOnly" :key="'inline-' + activeSessionId" :container="viewport"
-        :messages="messages" :tree-messages="treeMessages" :open-id="openId"
+        :messages="messages" :tree-messages="treeMessages" :open-id="openId" :inline-jump="inlineJump"
         :model-profiles="apiSettings.profiles" :model-selection="apiSettings.selections.sidebar"
         :saving-selection="switchingModel || savingApiSettings"
         @select-model="selectModel" @change-reasoning="changeReasoning"
@@ -489,7 +489,7 @@ watch([viewport, () => messageDisplayRef.value?.messageContentRef], ([container,
 const contextBusy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value || loadingMessages.value);
 const busy = computed(() => contextBusy.value || switchingModel.value || props.savingApiSettings);
 const {
-  activeId, currentId, parentId, openId, staging, changingPath, siblings, trackReading,
+  activeId, currentId, parentId, openId, inlineJump, staging, changingPath, siblings, trackReading,
   jump, scrollToNode, stage, cancelBranch, sent, remove, removeInlineRound, syncedTip, reconcileSync, isLastRound, handleDeleteRound,
   handleEditMessage: handleMessageEdit,
 } = useMessageActions({
@@ -558,6 +558,7 @@ function closeInline() {
 }
 function openInline(id) {
   inlineError.value = '';
+  inlineJump.value = null;
   openId.value = id;
 }
 function askInline({ text, ...options }) {

@@ -67,6 +67,22 @@ export function inlineThreads(tree) {
   return bySource;
 }
 
+// Keep the selected path when it contains the question. Otherwise use the
+// same leaf order as the quote picker, skipping paths promoted to the transcript.
+export function inlineTipFor(tree, target, selected) {
+  const contains = id => {
+    while (tree.nodes.get(id)?.kind === 'inline') {
+      if (id === target) return true;
+      id = tree.nodes.get(id).parentId;
+    }
+    return false;
+  };
+  const choices = inlineThreads(tree).get(tree.source(target)) || [];
+  const leaves = choices.filter(({ id }) => !tree.promoted.has(id));
+  if (leaves.some(({ id }) => id === selected) && contains(selected)) return selected;
+  return leaves.findLast(({ id }) => contains(id))?.id;
+}
+
 // Split only the text leaves in a detached template; never rewrite source
 // Markdown or nest interactive buttons in the answer. Overlaps share a span.
 export function markQuotes(html, threads) {

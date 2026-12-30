@@ -31,7 +31,7 @@
       <div ref="history" class="inline-history" @scroll="handleScroll" @wheel.passive="handleWheel" @click="copyCodeBlock">
         <div ref="messageContent">
           <template v-for="turn in displayedTurns" :key="turn.id">
-            <div class="inline-question">{{ turn.question }}</div>
+            <div class="inline-question" :data-question-id="turn.id">{{ turn.question }}</div>
             <div v-if="turn.images?.length" class="images">
               <button v-for="(src, i) in turn.images" :key="i" type="button" :aria-label="`预览已发送图片 ${i + 1}`"
                 @click="previewImage(src, '已发送图片')"><img :src="src" alt="" /></button>
@@ -119,6 +119,7 @@ const props = defineProps({
   messages: { type: Array, default: () => [] },
   treeMessages: { type: Array, default: () => [] },
   openId: String,
+  inlineJump: Object,
   modelProfiles: Array,
   modelSelection: Object,
   savingSelection: Boolean,
@@ -141,7 +142,7 @@ const popup = ref(null);
 const input = ref(null);
 const history = ref(null);
 const messageContent = ref(null);
-const { handleScroll, handleWheel, observeSize, scrollToBottom, forceScrollToBottom } = useScrollBottom();
+const { handleScroll, handleWheel, observeSize, scrollToBottom, forceScrollToBottom, setReadingPosition } = useScrollBottom();
 watch([history, messageContent], ([container, content], _, onCleanup) => {
   const disconnect = observeSize(container, content);
   if (disconnect) onCleanup(disconnect);
@@ -426,6 +427,7 @@ function openThread(id) {
   localAsk.value = null;
   resetComposer();
   emit('open', id);
+  nextTick(() => forceScrollToBottom(history.value));
 }
 
 function close() {
@@ -560,8 +562,17 @@ watch([selection, deleteMenu, targets], position, { flush: 'post' });
 watch(context, (current, previous) => {
   if (current && !previous) {
     input.value?.focus({ preventScroll: true });
-    forceScrollToBottom(history.value);
+    if (!props.inlineJump) forceScrollToBottom(history.value);
   }
+}, { flush: 'post' });
+watch(() => props.inlineJump, request => {
+  const viewport = history.value;
+  if (!request || !viewport) return;
+  const question = [...messageContent.value.querySelectorAll('.inline-question')]
+    .find(el => el.dataset.questionId === request.questionId);
+  if (!question) return;
+  const offset = question.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  setReadingPosition(viewport, viewport.scrollTop + offset, { pauseAtBottom: true });
 }, { flush: 'post' });
 watch(displayedTurns, () => {
   scrollToBottom(history.value);

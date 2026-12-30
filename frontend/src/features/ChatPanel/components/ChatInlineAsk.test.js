@@ -57,9 +57,12 @@ function mount(t, initial = {}) {
   const observers = new Map();
   const create = (type, text = '') => ({
     type, text, props: {}, children: [], style: {}, getBoundingClientRect: () => rect,
-    offsetWidth: 360, offsetHeight: 260,
+    offsetWidth: 360, offsetHeight: 260, scrollTop: 0, scrollHeight: 0, clientHeight: 0,
     focus() {}, getRootNode: () => document, addEventListener() {}, contains: () => false,
-    querySelector: () => null, querySelectorAll: () => [],
+    querySelector: () => null,
+    querySelectorAll(selector) {
+      return selector === '.inline-question' ? this.children.filter(node => node.props.class === 'inline-question') : [];
+    },
   });
   const body = create('body');
   const source = create('answer');
@@ -103,7 +106,10 @@ function mount(t, initial = {}) {
     remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1); },
     setText(node, text) { node.text = text; }, setElementText(node, text) { node.text = text; node.children = []; },
     parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] || null,
-    patchProp(node, key, _, value) { node.props[key] = value; },
+    patchProp(node, key, _, value) {
+      node.props[key] = value;
+      if (key === 'data-question-id') node.dataset = { questionId: value };
+    },
   });
   const app = renderer.createApp({ render: () => h(ChatInlineAsk, props) });
   app.mount(create('root'));
@@ -423,6 +429,57 @@ test('source buttons use the current reader or shelf navigation', async t => {
   view.props.readerRef = null;
   await nextTick();
   assert.equal(view.byType('reading-mode'), undefined);
+});
+
+test('a tree jump shows all five turns, aligns the question and keeps actions and follow-ups on the leaf', async t => {
+  const treeMessages = [...rootMessages];
+  for (let i = 1; i <= 5; i++) {
+    treeMessages.push(...turn(String(i), i === 1 ? 'root' : String(i - 1), 'Q' + i, 'A' + i));
+  }
+  treeMessages.push(...turn('fork', '2', 'Sibling', 'Other'));
+  const view = mount(t, { treeMessages });
+  await nextTick();
+  Object.assign(view.props, { openId: '5', inlineJump: { questionId: '2' } });
+  await nextTick();
+  const history = view.find(node => node.props.class === 'inline-history');
+  Object.assign(history, { clientHeight: 200, scrollHeight: 1000 });
+  const content = history.children[0];
+  const questions = content.children.filter(node => node.props.class === 'inline-question');
+  assert.deepEqual(questions.map(node => node.text), ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
+  assert.equal(view.byText('Sibling'), undefined);
+  questions.forEach((node, index) => {
+    node.getBoundingClientRect = () => ({ top: 100 + index * 200 - history.scrollTop });
+  });
+  const resize = view.observers.get(content);
+  resize();
+  assert.equal(history.scrollTop, 0);
+  history.scrollHeight = 400;
+  view.props.inlineJump = { questionId: '2' };
+  await nextTick();
+  assert.equal(history.scrollTop, 200);
+  history.scrollHeight = 1200;
+  resize();
+  assert.equal(history.scrollTop, 200);
+  history.scrollTop = 620;
+  history.props.onScroll({ currentTarget: history });
+  view.props.inlineJump = { questionId: '2' };
+  await nextTick();
+  assert.equal(history.scrollTop, 200);
+  for (const action of ['重新编辑', '删除本轮']) {
+    const rows = content.children.filter(node => node.children.some(button => button.text === action));
+    assert.equal(rows.length, 1);
+    assert.equal(content.children.indexOf(rows[0]) > content.children.indexOf(questions[4]), true);
+  }
+  history.scrollTop = 1000;
+  history.props.onScroll({ currentTarget: history });
+  history.scrollHeight = 1300;
+  resize();
+  assert.equal(history.scrollTop, 1100);
+  view.props.inlineJump = { questionId: '2' };
+  await nextTick();
+  await view.ask('Q6');
+  assert.equal(view.calls.at(-1).parentId, '5');
+  assert.equal(history.scrollTop, 1100);
 });
 
 test('late diagram layout follows while at the bottom, pauses on upward scroll and resumes', async t => {
