@@ -26,10 +26,10 @@ func dialTestPair(t *testing.T, a, b *Manager, port int) (*Channel, *Channel) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })

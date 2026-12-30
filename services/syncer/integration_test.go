@@ -656,6 +656,32 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 			svc.mu.Unlock()
 		}
 		return nil
+	case "grant":
+		return manager.SetAccess(req.ID, nil, req.Token != "off", req.EnableDefault, func(local, generation string) error {
+			_, err := database.CoordinateSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: req.ID, Generation: generation}, 0, true)
+			return err
+		})
+	case "save-scope":
+		scope := "library"
+		if req.ID != "" {
+			scope = "book"
+		}
+		return (database.Session{Book: req.ID, ID: req.Token}).Save(map[string]any{
+			"session_id": req.Token, "scope_type": scope, "libraryId": req.Signal,
+			"messages": []any{map[string]any{"role": "user", "content": "QA " + req.Token}},
+		})
+	case "check-scope":
+		var doc struct {
+			LibraryID string
+			Messages  []struct{ Content string }
+		}
+		if err := (database.Session{Book: req.ID, ID: req.Token}).Load(&doc); err != nil {
+			return err
+		}
+		if doc.LibraryID != req.Signal || len(doc.Messages) != 1 || doc.Messages[0].Content != "QA "+req.Token {
+			return errors.New("fixture message mismatch")
+		}
+		return nil
 	case "unpair":
 		return manager.Update(req.ID, "", 0, true)
 	case "status":
@@ -663,7 +689,7 @@ func handlePreviewFixture(ctx context.Context, manager *network.Manager, svc *Se
 	case "connect":
 		return manager.ConnectManual("127.0.0.1", req.Port)
 	case "decide":
-		return manager.Decide(req.Token, true)
+		return manager.Decide(req.Token, true, []string{"qa", "new"}, true, true)
 	case "preview":
 		ch, err := manager.PreviewChannel(req.ID)
 		if err != nil {
@@ -2608,5 +2634,74 @@ func TestModelPreferencesLegacyUpgrade(t *testing.T) {
 	syncFixtureAPI(t, a, pa)
 	if api := readFixtureAPI(t, b); api.Preferences["sidebar/qa/model1"] != one {
 		t.Fatalf("missing preference after upgrade: %+v", api.Preferences)
+	}
+}
+
+func TestBilateralAccessFullSyncAndReauthorization(t *testing.T) {
+	a, b, pa, pb, _ := pairedPreviewFixtures(t, false)
+	grant := func(d fixtureDevice, id, mode string) {
+		d.ask(t, fixtureRequest{Action: "grant", ID: id, Token: mode, EnableDefault: mode == "auto"})
+	}
+	grant(a, pa, "off")
+	grant(b, pb, "auto")
+	for _, action := range []string{"preview", "confirm", "resume", "default-permission"} {
+		if result := a.try(t, fixtureRequest{Action: action, ID: pa}); result.Error == "" {
+			t.Fatal("disabled", action)
+		}
+	}
+	grant(a, pa, "manual")
+	preview := func() Preview {
+		until := time.Now().Add(8 * time.Second)
+		for {
+			got := a.try(t, fixtureRequest{Action: "preview", ID: pa})
+			if got.Error == "" {
+				return got.Preview
+			}
+			if time.Now().After(until) {
+				t.Fatal(got.Error)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}
+	if p := preview(); p.DefaultSyncAvailable || p.Confirmation == "" {
+		t.Fatal("manual only")
+	}
+	grant(a, pa, "auto")
+	a.ask(t, fixtureRequest{Action: "save-scope", Token: "global-a"})
+	b.ask(t, fixtureRequest{Action: "save-scope", Token: "global-b"})
+	b.ask(t, fixtureRequest{Action: "save-scope", ID: peerTestBook, Token: "private-book"})
+	b.ask(t, fixtureRequest{Action: "save-scope", Signal: "private-library", Token: "private-shelf"})
+	a.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-left"})
+	b.ask(t, fixtureRequest{Action: "save-api", Token: "qa-key-right"})
+	p := preview()
+	if !p.DefaultSyncAvailable || len(p.Local.KeyConflicts) != 1 {
+		t.Fatal("expected first conflict preview")
+	}
+	testDefaultStatus(t, a, pa, "off", "off")
+	req := fixtureRequest{Action: "confirm", ID: pa, Token: p.Confirmation, EnableDefault: true}
+	if a.try(t, req).Error == "" {
+		t.Fatal("accepted unresolved conflict")
+	}
+	req.Choices = map[string]exchange.Choice{"qa": exchange.Other}
+	a.ask(t, req)
+	testDefaultStatus(t, a, pa, "on", "on")
+	b.ask(t, fixtureRequest{Action: "check-scope", Token: "global-a"})
+	a.ask(t, fixtureRequest{Action: "check-scope", Token: "global-b"})
+	a.ask(t, fixtureRequest{Action: "check-scope", ID: peerTestBook, Token: "private-book"})
+	a.ask(t, fixtureRequest{Action: "check-scope", Signal: "private-library", Token: "private-shelf"})
+	if !a.ask(t, fixtureRequest{Action: "has-selected-api", Token: "qa-key-right"}).CredentialMatches {
+		t.Fatal("key selection failed")
+	}
+	a.ask(t, fixtureRequest{Action: "confirm", ID: pa, Token: preview().Confirmation, EnableDefault: true})
+	grant(a, pa, "manual")
+	if p := preview(); p.DefaultSyncAvailable {
+		t.Fatal("default was reenabled")
+	}
+	if got := b.try(t, fixtureRequest{Action: "auto", ID: pb}); got.Error == "" {
+		t.Fatal("peer ran automatic sync")
+	}
+	grant(a, pa, "auto")
+	if p := preview(); !p.DefaultSyncAvailable {
+		t.Fatal("fresh confirmation required after disabling")
 	}
 }

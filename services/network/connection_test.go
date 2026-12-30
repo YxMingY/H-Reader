@@ -78,18 +78,18 @@ func TestPairReconnectRevoke(t *testing.T) {
 	if x.Code != y.Code || len(x.Code) != 6 {
 		t.Fatal("code mismatch")
 	}
-	a.Decide(x.Token, true)
-	b.Decide(y.Token, false)
+	a.Decide(x.Token, true, []string{"qa", "new"}, true, true)
+	b.Decide(y.Token, false, []string{"qa", "new"}, true, true)
 	await(t, a, func() bool { return a.pending == nil && len(a.cfg.Peers) == 0 })
 	if err := a.Connect("127.0.0.1", b.port); err != nil {
 		t.Fatal(err)
 	}
 	x, y = pending(t, a), pending(t, b)
-	if a.Decide("stale", true) == nil {
+	if a.Decide("stale", true, nil, true, true) == nil {
 		t.Fatal("accepted stale decision")
 	}
-	a.Decide(x.Token, true)
-	b.Decide(y.Token, true)
+	a.Decide(x.Token, true, []string{"qa", "new"}, true, true)
+	b.Decide(y.Token, true, []string{"qa", "new"}, true, true)
 	await(t, a, func() bool { return a.online[b.id] != nil })
 	await(t, b, func() bool { return b.online[a.id] != nil })
 	// Cross-dials must converge on the same direction on both sides.
@@ -149,7 +149,7 @@ func TestTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := pending(t, b)
-	if err = b.Decide(p.Token, true); err != nil {
+	if err = b.Decide(p.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, b, func() bool { return b.pending == nil && len(b.cfg.Peers) == 0 })
@@ -239,10 +239,10 @@ func TestManualAddressSavedAndReconnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })
@@ -278,10 +278,10 @@ func TestRemotePairAndVerifiedNearby(t *testing.T) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, b, func() bool { return b.online[a.id] != nil })
@@ -326,10 +326,10 @@ func TestAuthenticatedPreviewChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })
@@ -432,10 +432,10 @@ func TestPreviewTransferRoundByteAccounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })
@@ -528,10 +528,10 @@ func testPreviewStream(t *testing.T, slow bool) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if err := a.Decide(x.Token, true); err != nil {
+	if err := a.Decide(x.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Decide(y.Token, true); err != nil {
+	if err := b.Decide(y.Token, true, []string{"qa", "new"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil })
@@ -629,7 +629,7 @@ func TestNearbyRetriesTransientDialWithoutSavingPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	x, y := pending(t, a), pending(t, b)
-	if x.Code != y.Code || a.Decide(x.Token, true) != nil || b.Decide(y.Token, true) != nil {
+	if x.Code != y.Code || a.Decide(x.Token, true, []string{"qa", "new"}, true, true) != nil || b.Decide(y.Token, true, []string{"qa", "new"}, true, true) != nil {
 		t.Fatal("pairing failed")
 	}
 	await(t, a, func() bool { return a.online[b.id] != nil && a.cfg.Peers[b.id].Public == "" })

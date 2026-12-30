@@ -268,6 +268,11 @@ func (c *Channel) serveModern(handler Handler) error {
 			return
 		}
 		reply := frame{ID: f.ID, Kind: "response", Round: f.Round}
+		if !c.permits(f.Method) {
+			reply.Error = ErrSyncWriteUnavailable.Error()
+			queue(reply, nil)
+			return
+		}
 		switch f.Method {
 		case "preview.begin", "preview.end":
 			reply.Body, _ = json.Marshal(c.reservation(f.Method))

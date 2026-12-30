@@ -240,7 +240,11 @@ func New() *Service {
 }
 
 func (s *Service) Handle(ctx context.Context, secret []byte, method string, data json.RawMessage) (any, error) {
-	ctx = withSettingsProtocol(ctx, network.ChannelFromContext(ctx))
+	ch := network.ChannelFromContext(ctx)
+	if ch != nil && !ch.SyncAllowed() {
+		return nil, network.ErrSyncWriteUnavailable
+	}
+	ctx = withSettingsProtocol(ctx, ch)
 	switch method {
 	case "defaultSync.state":
 		return s.serveDefaultSync(ctx, network.ChannelFromContext(ctx), data)

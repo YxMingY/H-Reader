@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,9 @@ type TransferStats struct {
 // Each direction has one outstanding request. The read loop stays free to
 // receive replies and cancellation while an incoming request runs.
 type Channel struct {
+	syncEnabled, autoEnabled bool
+	remoteGrant              syncGrant
+
 	library           bool
 	shares            func(string) bool
 	chatMode          func(string) string
@@ -109,7 +113,34 @@ func (m *Manager) PreviewChannel(id string) (*Channel, error) {
 	return link.rpc, nil
 }
 
+func (m *Manager) SyncChannel(id string) (*Channel, error) {
+	ch, err := m.PreviewChannel(id)
+	if err != nil {
+		return nil, err
+	}
+	if !ch.SyncAllowed() {
+		return nil, errors.New("双方均需确认允许同步数据")
+	}
+	return ch, nil
+}
+
+func (c *Channel) SyncAllowed() bool {
+	return c != nil && c.syncEnabled && c.ctx.Err() == nil
+}
+
+func (c *Channel) permits(method string) bool {
+	if strings.HasPrefix(method, "library.") {
+		return c.SupportsLibraries()
+	}
+	return c.SyncAllowed()
+}
+
+func (c *Channel) AutoAllowed() bool { return c.SyncAllowed() && c.autoEnabled }
+
 func (c *Channel) BeginPreview() (func(), error) {
+	if !c.SyncAllowed() {
+		return nil, ErrSyncWriteUnavailable
+	}
 	select {
 	case c.preview <- struct{}{}:
 		return func() { <-c.preview }, nil
@@ -164,6 +195,9 @@ func (c *Channel) BeginComparison(ctx context.Context) (func(), error) {
 }
 
 func (c *Channel) BeginPreviewContext(ctx context.Context) (func(), error) {
+	if !c.SyncAllowed() {
+		return nil, ErrSyncWriteUnavailable
+	}
 	if c.previewVersion < 3 {
 		return c.BeginPreview()
 	}
@@ -495,6 +529,9 @@ func (c *Channel) Call(ctx context.Context, method string, input, output any) er
 // replies remain independent. Check runs after queueing, before dispatch, and
 // must not make network calls. Legacy links cannot issue guarded requests.
 func (c *Channel) CallChecked(ctx context.Context, method string, input, output any, check func() error) error {
+	if !c.permits(method) {
+		return ErrSyncWriteUnavailable
+	}
 	body, err := json.Marshal(input)
 	if err != nil {
 		return err
@@ -597,6 +634,12 @@ func (c *Channel) serve(handler Handler) error {
 				return errors.New("同步请求编号重复")
 			}
 			last = f.ID
+			if !c.permits(f.Method) {
+				if err := c.write(frame{ID: f.ID, Kind: "response", Round: f.Round, Error: ErrSyncWriteUnavailable.Error()}); err != nil {
+					return err
+				}
+				continue
+			}
 			if f.Method == "preview.begin" || f.Method == "preview.end" {
 				body, _ := json.Marshal(c.reservation(f.Method))
 				if err := c.write(frame{ID: f.ID, Kind: "response", Round: f.Round, Body: body}); err != nil {

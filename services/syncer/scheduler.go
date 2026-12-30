@@ -159,7 +159,7 @@ func (a *AutomaticScheduler) Close() {
 }
 
 func (a *AutomaticScheduler) Connected(ctx context.Context, ch *network.Channel) {
-	if !defaultSyncCapable(ch) {
+	if !ch.AutoAllowed() || !defaultSyncCapable(ch) {
 		return
 	}
 	_, peer := ch.PeerIdentities()

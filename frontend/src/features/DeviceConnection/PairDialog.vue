@@ -1,13 +1,35 @@
 <script setup>
 import SyncPreview from './SyncPreview.vue'
 import { Events } from '@wailsio/runtime'
-import { computed, onMounted, onUnmounted } from 'vue'
+import AccessOptions from './AccessOptions.vue'
+import { BookService } from "../../../bindings/hreader/services/book"
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
 import { api, notice, poll, run, show, state } from './devices'
 const emit = defineEmits(['auto-synced'])
 const request = computed(() => state.value.pending)
+const sources = ref([])
+const access = ref(null)
+const loadingError = ref('')
+const deciding = ref(false)
+const now = ref(Date.now())
+watch(() => request.value?.Token, async token => {
+  access.value = null
+  sources.value = []
+  loadingError.value = ''
+  if (!token) return
+  try {
+    const list = await BookService.GetLibraryList()
+    if (request.value?.Token !== token) return
+    sources.value = list.entries.filter(e => ['folder', 'zotero'].includes(e.kind))
+    access.value = { libraries: sources.value.map(e => e.id), allow: true, auto: true }
+  } catch (err) {
+    if (request.value?.Token === token) loadingError.value = String(err)
+  }
+}, { immediate: true })
 let timer, stopped = false
 async function refresh() {
   await poll()
+  now.value = Date.now()
   if (!stopped) timer = setTimeout(refresh, request.value ? 300 : 800)
 }
 let stopResults
@@ -21,8 +43,12 @@ onMounted(() => {
   })
 })
 onUnmounted(() => { stopped = true; clearTimeout(timer); stopResults?.() })
-function decide(yes) {
-  run(() => api.Decide(request.value.Token, yes))
+async function decide(yes) {
+  const token = request.value.Token
+  const { libraries, allow, auto } = access.value || {}
+  deciding.value = true
+  if (await run(() => api.Decide(token, yes, yes ? libraries : [], yes && allow, yes && auto))) await poll()
+  deciding.value = false
 }
 </script>
 <template>
@@ -33,10 +59,15 @@ function decide(yes) {
         <h3>与 {{ request.Name }} 配对</h3>
         <p>请核对两台设备上的验证码，只有完全一致时才在双方确认。</p>
         <strong>{{ request.Code }}</strong>
-        <p>配对后默认共享现有和新增书库，对方可阅读和下载 PDF。可在设备管理中取消共享。后续同步将包含 API Key，任一端均可为双方开启默认同步。</p>
+        <p v-if="!request.Consent">对方版本较旧，升级后才能使用共享和同步。</p>
+        <AccessOptions v-if="access" :sources="sources" :access="access" :disabled="request.Confirmed || deciding"
+          @change="access = $event" />
+        <p v-else role="status">{{ loadingError || '正在读取书库…' }}</p>
+        <p>配对后可在设备管理中修改授权。</p>
+        <p v-if="notice" role="alert">{{ notice }}</p>
         <footer>
           <button @click="decide(false)">拒绝</button>
-          <button :disabled="request.Confirmed" @click="decide(true)">{{ request.Confirmed ? '等待对方确认' : '确认配对' }} · {{ Math.max(0, Math.ceil((request.Expires - Date.now()) / 1000)) }} 秒</button>
+          <button :disabled="!access || request.Confirmed || deciding" @click="decide(true)">{{ request.Confirmed ? '等待对方确认' : '确认配对' }} · {{ Math.max(0, Math.ceil((request.Expires - now) / 1000)) }} 秒</button>
         </footer>
       </div>
     </div>
@@ -46,7 +77,7 @@ function decide(yes) {
 <style scoped>
 .pair-mask,.device-toast {position:fixed;z-index:100000; font:14px/1.6 system-ui;overflow-wrap:anywhere}
 .pair-mask {inset:0;background:#12233c66;display:grid;place-items:center}
-.pair-box {width:min(360px,80vw);padding:24px;border-radius:18px;background:white;color:#253550;box-shadow:0 14px 50px #152b4830}
+.pair-box {width:min(460px,80vw);max-height:84vh;overflow:auto;padding:24px;border-radius:18px;background:white;color:#253550;box-shadow:0 14px 50px #152b4830}
 h3 {margin:0}
 p {color:#52647d}
 strong {display:block;text-align:center;letter-spacing:.18em;font:600 32px monospace;letter-spacing:.18em;background:#edf4ff;padding:12px;color:#255cca;border-radius:10px}

@@ -15,12 +15,6 @@ import (
 
 var chatDenied = errors.New("对方未授权该书库会话操作，或书库已离线")
 
-func (s *NetworkService) ShareChats(peer, id, mode string) error {
-	if s.err != nil {
-		return s.err
-	}
-	return s.manager.ShareChats(peer, id, mode)
-}
 func (s *NetworkService) serveChat(ctx context.Context, data json.RawMessage) (any, error) {
 	ch := network.ChannelFromContext(ctx)
 	var r chat.RemoteRequest
@@ -39,7 +33,7 @@ func (s *NetworkService) serveChat(ctx context.Context, data json.RawMessage) (a
 		return nil, chatDenied
 	}
 	for _, entry := range list.Entries {
-		if entry.ID == r.Library && allowed() {
+		if entry.ID == r.Library && (entry.Kind == "folder" || entry.Kind == "zotero") && allowed() {
 			result, err := chat.ServeRemote(ctx, s.chats, r, allowed)
 			if !allowed() {
 				return nil, chatDenied

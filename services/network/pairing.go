@@ -17,7 +17,14 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+type syncGrant struct {
+	Confirmed           bool
+	Generation          string
+	AllowSync, AutoSync bool
+}
+
 type hello struct {
+	Consent    int `json:",omitempty"`
 	Library    int `json:",omitempty"`
 	Name       string
 	Port       int
@@ -32,14 +39,14 @@ type hello struct {
 func (m *Manager) reject() {
 	if p := m.pending; p != nil {
 		select {
-		case p.decision <- false:
+		case p.decision <- Peer{}:
 		default:
 		}
 		m.pending = nil
 	}
 }
 
-func (m *Manager) Decide(token string, yes bool) error {
+func (m *Manager) Decide(token string, yes bool, libraries []string, allow, auto bool) error {
 	m.Lock()
 	defer m.Unlock()
 	p := m.pending
@@ -49,8 +56,12 @@ func (m *Manager) Decide(token string, yes bool) error {
 	if !yes {
 		m.reject()
 	} else if !p.Confirmed {
+		grant, err := access(libraries, allow, auto)
+		if err != nil {
+			return err
+		}
 		p.Confirmed = true
-		p.decision <- true
+		p.decision <- grant
 	}
 	return nil
 }
@@ -69,7 +80,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	}
 	m.Lock()
 	saved, known := m.cfg.Peers[id]
-	me := hello{Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
+	me := hello{Consent: 1, Name: m.cfg.Name, Port: m.port, Trusted: known, PublicDial: out && (manual || a == saved.Public)}
 	if m.handler != nil {
 		me.Preview, me.PreviewMax = 1, m.previewMax
 		if m.previewMax >= 3 {
@@ -109,20 +120,41 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			pairAddress = ""
 		}
 		var generation string
-		if negotiatedWrite(me, other) > 0 {
+		if negotiatedWrite(me, other) > 0 || other.Consent == 1 {
 			tag, err := state.ExportKeyingMaterial("hreader pairing generation v1", nil, 32)
 			if err != nil {
 				return
 			}
 			generation = fmt.Sprintf("%x", tag)
 		}
-		if !m.confirm(ctx, c, state, id, other.Name, pairAddress, generation) {
+		if !m.confirm(ctx, c, state, id, other.Name, pairAddress, generation, other.Consent == 1) {
 			return
 		}
 	}
 	m.Lock()
 	p, ok := m.cfg.Peers[id]
-	if !ok || m.ctx.Err() != nil || !pair && out && p.Public != saved.Public {
+	m.Unlock()
+	if !ok || !newPair && p != saved {
+		return
+	}
+	var remote syncGrant
+	modern := other.Consent == 1
+	if modern {
+		// Exchange only after both decisions have been saved. A reconnect
+		// must prove the same pairing generation and current consent again.
+		local := syncGrant{Confirmed: p.Confirmed, Generation: p.Generation, AllowSync: p.Confirmed && p.AllowSync, AutoSync: p.Confirmed && p.AutoSync}
+		exchange, done := context.WithTimeout(ctx, 5*time.Second)
+		defer done()
+		if wsjson.Write(exchange, c, local) != nil || wsjson.Read(exchange, c, &remote) != nil {
+			return
+		}
+	}
+	m.Lock()
+	if current, exists := m.cfg.Peers[id]; !exists || current != p {
+		m.Unlock()
+		return
+	}
+	if m.ctx.Err() != nil || !pair && out && p.Public != saved.Public {
 		m.Unlock()
 		return
 	}
@@ -196,14 +228,22 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 		version := negotiatedPreview(me, other)
 		l.rpc = newChannel(ctx, c, secret, m.id < id, version)
 		l.rpc.localID, l.rpc.peerID = m.id, id
-		l.rpc.writeVersion = negotiatedWrite(me, other)
+		l.rpc.remoteGrant = remote
+		l.rpc.syncEnabled = modern && p.Confirmed && p.AllowSync && remote.Confirmed && remote.AllowSync && p.Generation != "" && p.Generation == remote.Generation
+		l.rpc.autoEnabled = l.rpc.syncEnabled && p.AutoSync && remote.AutoSync
+		if l.rpc.syncEnabled {
+			l.rpc.writeVersion = negotiatedWrite(me, other)
+		}
 		l.rpc.generation = p.Generation
-		l.rpc.library = version >= 3 && me.Library == 1 && other.Library == 1
+		l.rpc.library = (modern || !p.Confirmed) && version >= 3 && me.Library == 1 && other.Library == 1
 		l.rpc.chatMode = func(library string) string {
 			m.Lock()
 			defer m.Unlock()
 			peer, ok := m.cfg.Peers[id]
 			if ok && m.online[id] == l && peer.Generation == p.Generation && ctx.Err() == nil && peer.sharesLibrary(library) {
+				if peer.Confirmed {
+					return "write"
+				}
 				for _, grant := range strings.Split(peer.Chats, ",") {
 					key, mode, _ := strings.Cut(grant, ":")
 					if key == library {
@@ -226,7 +266,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			m.Lock()
 			defer m.Unlock()
 			peer, paired := m.cfg.Peers[id]
-			if !paired || peer.Generation != p.Generation || m.online[id] != l || ctx.Err() != nil {
+			if !l.rpc.syncEnabled || !paired || peer.Generation != p.Generation || m.online[id] != l || ctx.Err() != nil {
 				return ErrSyncWriteUnavailable
 			}
 			return apply()
@@ -242,7 +282,10 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	}
 	m.online[id] = l
 	log.Printf("network peer=%.8s connected local=%t incoming=%t", id, l.info.Local, !out)
-	if newPair && out && l.rpc != nil {
+	if m.paired != nil && m.paired.ID == id && !l.rpc.SyncAllowed() {
+		m.paired = nil
+	}
+	if l.rpc.SyncAllowed() && newPair && out {
 		m.paired = &pairPrompt{ID: id, Name: p.Name, Token: fmt.Sprintf("%x", randBytes(16))}
 	}
 	if time.Since(m.last[id]) > 8*time.Second {
@@ -253,7 +296,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	defer func() {
 		m.Lock()
 		if m.online[id] == l {
-			delete(m.online, id)
+			m.disconnect(id)
 		}
 		m.Unlock()
 	}()
@@ -268,7 +311,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 			}
 		}()
 	}
-	if l.rpc != nil && m.connected != nil {
+	if l.rpc.AutoAllowed() && m.connected != nil {
 		go m.connected(ctx, l.rpc)
 	}
 	tick := time.NewTicker(2 * time.Second)
@@ -294,7 +337,7 @@ func (m *Manager) session(c *websocket.Conn, state *tls.ConnectionState, out, pa
 	}
 }
 
-func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.ConnectionState, id, name, a, generation string) bool {
+func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.ConnectionState, id, name, a, generation string, consent bool) bool {
 	// TLS 1.3 exporter binds the code to the handshake and both authenticated keys.
 	ids := []string{m.id, id}
 	slices.Sort(ids)
@@ -305,7 +348,7 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 	ctx, cancel := context.WithTimeout(parent, m.pairTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
-	p := &pairing{ID: id, Name: name, Code: fmt.Sprintf("%06d", binary.BigEndian.Uint64(raw)%1000000), Token: fmt.Sprintf("%x", randBytes(16)), Expires: deadline.UnixMilli(), decision: make(chan bool, 1)}
+	p := &pairing{ID: id, Name: name, Code: fmt.Sprintf("%06d", binary.BigEndian.Uint64(raw)%1000000), Token: fmt.Sprintf("%x", randBytes(16)), Expires: deadline.UnixMilli(), Consent: consent, decision: make(chan Peer, 1)}
 	m.Lock()
 	if m.pending != nil || m.owner(a, id) != "" {
 		m.Unlock()
@@ -334,13 +377,14 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 		var ready string
 		remote <- (wsjson.Read(ctx, c, &ready) == nil && ready == "ready")
 	}()
-	localOK, remoteOK, ready := false, false, false
+	var peer Peer
+	localOK, remoteOK, ready, sent := false, false, false, false
 	for !localOK || !remoteOK || !ready {
 		select {
 		case <-ctx.Done():
 			return false
-		case yes := <-p.decision:
-			if !yes || wsjson.Write(ctx, c, true) != nil {
+		case peer = <-p.decision:
+			if !peer.Confirmed || wsjson.Write(ctx, c, true) != nil {
 				return false
 			}
 			localOK = true
@@ -354,7 +398,8 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 				remoteOK = true
 			}
 		}
-		if localOK && remoteOK && !ready {
+		if localOK && remoteOK && !sent {
+			sent = true
 			if wsjson.Write(ctx, c, "ready") != nil {
 				return false
 			}
@@ -370,7 +415,7 @@ func (m *Manager) confirm(parent context.Context, c *websocket.Conn, state *tls.
 		m.notify(err.Error())
 		return false
 	}
-	peer := m.cfg.Peers[id]
+	peer.Public = m.cfg.Peers[id].Public
 	peer.Name = name
 	peer.Address = a
 	peer.Generation = generation

@@ -102,7 +102,7 @@ func DefaultSyncSetting(local database.SyncDefault) string {
 
 func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) DefaultSyncStatus {
 	status := DefaultSyncStatus{Local: "unknown", Peer: "unknown"}
-	if ch == nil {
+	if !ch.SyncAllowed() {
 		status.PendingUnknown = true
 		return status
 	}
@@ -125,7 +125,7 @@ func (s *Service) DefaultSyncStatus(ctx context.Context, ch *network.Channel) De
 	}
 	status.Local = DefaultSyncSetting(local)
 	status.Peer = DefaultSyncSetting(peer)
-	if defaultSyncAgreed(local, peer) {
+	if ch.AutoAllowed() && defaultSyncAgreed(local, peer) {
 		status.Local, status.Peer = "on", "on"
 	}
 	return status
@@ -162,6 +162,9 @@ func (s *Service) NotifyDefaultSyncClosed(ch *network.Channel) {
 // defaultSyncPermission fixes the user consent version for an automatic
 // preparation. A later close or re-enable must invalidate the old permission.
 func defaultSyncPermission(ctx context.Context, ch *network.Channel) (string, error) {
+	if !ch.AutoAllowed() {
+		return "", errDefaultSyncUnavailable
+	}
 	local, peer, err := coordinateDefaultSync(ctx, ch)
 	if err != nil || !defaultSyncAgreed(local, peer) {
 		return "", errDefaultSyncUnavailable
@@ -172,6 +175,9 @@ func defaultSyncPermission(ctx context.Context, ch *network.Channel) (string, er
 // The caller must hold the channel's write authorization. Settings mutations
 // and the transition to a new commit are ordered by the same pairing lock.
 func requireDefaultSyncPermission(ctx context.Context, ch *network.Channel, manifest string) error {
+	if !ch.AutoAllowed() {
+		return errDefaultSyncUnavailable
+	}
 	if !defaultSyncCapable(ch) || manifest == "" {
 		return errDefaultSyncUnavailable
 	}

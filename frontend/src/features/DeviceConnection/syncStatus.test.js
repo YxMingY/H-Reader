@@ -8,10 +8,15 @@ import { createRenderer, nextTick, ref, shallowRef } from 'vue'
 let mountID = 0
 async function mount(t, name, api, props = {}) {
   const { descriptor } = parse(readFileSync(new URL(name, import.meta.url), 'utf8'))
+  const options = parse(readFileSync(new URL('AccessOptions.vue', import.meta.url), 'utf8')).descriptor
+  const optionsCode = compileScript(options, { id: 'access', inlineTemplate: true }).content
+    .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
+  const optionsURL = 'data:text/javascript;base64,' + Buffer.from(optionsCode).toString('base64')
   const code = compileScript(descriptor, { id: 'sync-status', inlineTemplate: true }).content
     .replaceAll(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
     .replace(/import (\{[^}]+\}) from '.\/devices'/, 'const $1 = globalThis.testDevices')
     .replace('import { BookService } from "../../../bindings/hreader/services/book"', 'const BookService = globalThis.testDevices.books')
+    .replace("import AccessOptions from './AccessOptions.vue'", `import AccessOptions from '${optionsURL}'`)
     .replace("import SyncPreview from './SyncPreview.vue'", 'const SyncPreview = { render: () => null }')
     .replace("import { Events } from '@wailsio/runtime'", 'const Events = globalThis.testDevices.events')
   const state = shallowRef({ name: 'A', peers: { b: { Name: 'B' } }, online: { b: true } })
@@ -49,7 +54,7 @@ async function mount(t, name, api, props = {}) {
   t.after(() => { app.unmount(); globalThis.document = previous })
   app.mount(body)
   const all = el => [el, ...el.children.flatMap(all)]
-  return { state, syncDevice, body, click: text => all(body).find(el => el.text === text).onClick(),
+  return { state, syncDevice, body, inputs: () => all(body).filter(el => el.onChange), click: text => all(body).find(el => el.text === text).onClick(),
     text: () => all(body).map(el => el.text).join(''),
     emit: (name, data) => listeners.get(name)({ data }) }
 }
@@ -156,24 +161,53 @@ for (const [peer, expected] of [
   })
 }
 
-test('书库授权只修改当前管理的设备和书库', async t => {
-  let grant
-  const view = await mount(t,'DevicePanel.vue',{
-    DefaultSyncStatus: async () => ({ Local:'off', Peer:'off' }),
-    ShareLibrary: async (...args) => { grant=args },
+test('旧配对须明确确认升级，后续撤权立即提交', async t => {
+  const grants = []
+  const view = await mount(t, 'DevicePanel.vue', {
+    DefaultSyncStatus: async () => ({ Local: 'off', Peer: 'off' }),
+    SetAccess: async (...args) => { grants.push(args) },
   })
+  view.state.value = { ...view.state.value, peers: { b: { Name: 'B', Chats: 'library-a:read' } } }
   await view.click('管理')
   await nextTick()
-  const walk = el => [el,...el.children.flatMap(walk)]
-  const checkbox = walk(view.body).find(el=>el.parent?.children.some(node=>node.text.includes('Test PDF')) && el.onChange)
-  assert.ok(checkbox)
-  assert.equal(grant,undefined)
-  view.state.value = {...view.state.value, peers:{b:{Name:'B',Shared:'older-library'}}}
+  assert.match(view.text(), /原先只读/)
+  const [library, allow, auto] = view.inputs().slice(-3)
+  assert.equal(library.checked, true)
+  assert.equal(allow.checked, false)
+  assert.equal(auto.disabled, true)
+  await allow.onChange({ target: { checked: true } })
+  assert.equal(grants.length, 0)
+  await view.click('确认新授权')
+  assert.deepEqual(grants[0], ['b', ['library-a'], true, false])
+  view.state.value = { ...view.state.value, peers: { b: { Name: 'B', Confirmed: true, Libraries: 'library-a', AllowSync: true } } }
   await nextTick()
-  assert.equal(checkbox.checked,true)
-  view.state.value = {...view.state.value, peers:{b:{Name:'B',Excluded:'library-a'}}}
+  await library.onChange({ target: { checked: false } })
+  assert.deepEqual(grants[1], ['b', [], true, false])
+})
+
+test('首次配对仅在确认时提交所选授权，新验证码重新全选', async t => {
+  const choices = []
+  const view = await mount(t, 'PairDialog.vue', { Decide: async (...args) => choices.push(args) })
+  const pending = { Token: 'first', Name: 'B', Code: '123456', Consent: true, Expires: Date.now() + 60000 }
+  view.state.value = { ...view.state.value, pending }
   await nextTick()
-  assert.equal(checkbox.checked,false)
-  await checkbox.onChange({target:{checked:true}})
-  assert.deepEqual(grant,['b','library-a',true])
+  await nextTick()
+  assert.match(view.text(), /123456/)
+  assert.match(view.text(), /API Key/)
+  const [library, allow, auto] = view.inputs()
+  assert.deepEqual([library.checked, allow.checked, auto.checked], [true, true, true])
+  await library.onChange({ target: { checked: false } })
+  await allow.onChange({ target: { checked: false } })
+  await nextTick()
+  assert.equal(auto.disabled, true)
+  assert.equal(choices.length, 0)
+  const walk = el => [el, ...el.children.flatMap(walk)]
+  await walk(view.body).find(el => el.text.startsWith('确认配对')).onClick()
+  assert.deepEqual(choices[0], ['first', true, [], false, false])
+  view.state.value = { ...view.state.value, pending: { ...pending, Token: 'second' } }
+  await nextTick()
+  await nextTick()
+  assert.deepEqual(view.inputs().map(el => el.checked), [true, true, true])
+  await view.click('拒绝')
+  assert.deepEqual(choices[1], ['second', false, [], false, false])
 })

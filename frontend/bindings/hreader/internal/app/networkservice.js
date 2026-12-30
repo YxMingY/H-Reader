@@ -45,11 +45,10 @@ export function ConfigurePeriodicSyncChecks(enabled) {
  * @param {string} id
  * @param {string} confirmation
  * @param {{ [_ in string]?: string }} selections
- * @param {boolean} enableDefault
  * @returns {$CancellablePromise<$models.SyncWriteResponse>}
  */
-export function ConfirmSync(id, confirmation, selections, enableDefault) {
-    return $Call.ByID(3171516106, id, confirmation, selections, enableDefault).then(/** @type {($result: any) => any} */(($result) => {
+export function ConfirmSync(id, confirmation, selections) {
+    return $Call.ByID(3171516106, id, confirmation, selections).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }
@@ -75,10 +74,13 @@ export function ConnectManual(host, port) {
 /**
  * @param {string} token
  * @param {boolean} yes
+ * @param {string[]} libraries
+ * @param {boolean} allow
+ * @param {boolean} auto
  * @returns {$CancellablePromise<void>}
  */
-export function Decide(token, yes) {
-    return $Call.ByID(2857693675, token, yes);
+export function Decide(token, yes, libraries, allow, auto) {
+    return $Call.ByID(2857693675, token, yes, libraries, allow, auto);
 }
 
 /**
@@ -89,14 +91,6 @@ export function DefaultSyncStatus(id) {
     return $Call.ByID(4089170353, id).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType1($result);
     }));
-}
-
-/**
- * @param {string} id
- * @returns {$CancellablePromise<void>}
- */
-export function DisableDefaultSync(id) {
-    return $Call.ByID(3160888013, id);
 }
 
 /**
@@ -201,23 +195,14 @@ export function ResumeSync(id) {
 }
 
 /**
- * @param {string} peer
  * @param {string} id
- * @param {string} mode
+ * @param {string[]} libraries
+ * @param {boolean} allow
+ * @param {boolean} auto
  * @returns {$CancellablePromise<void>}
  */
-export function ShareChats(peer, id, mode) {
-    return $Call.ByID(1581999141, peer, id, mode);
-}
-
-/**
- * @param {string} peer
- * @param {string} id
- * @param {boolean} enable
- * @returns {$CancellablePromise<void>}
- */
-export function ShareLibrary(peer, id, enable) {
-    return $Call.ByID(1512473901, peer, id, enable);
+export function SetAccess(id, libraries, allow, auto) {
+    return $Call.ByID(2023830815, id, libraries, allow, auto);
 }
 
 /**

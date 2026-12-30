@@ -122,11 +122,16 @@ func (s *NetworkService) ConnectManual(host string, port int) error {
 	return s.manager.ConnectManual(host, port)
 }
 
-func (s *NetworkService) Decide(token string, yes bool) error {
+func (s *NetworkService) Decide(token string, yes bool, libraries []string, allow, auto bool) error {
 	if s.err != nil {
 		return s.err
 	}
-	return s.manager.Decide(token, yes)
+	if yes {
+		if err := s.validateLibraries(libraries); err != nil {
+			return err
+		}
+	}
+	return s.manager.Decide(token, yes, libraries, allow, auto)
 }
 
 func (s *NetworkService) Update(id, host string, port int, remove bool) error {
@@ -146,7 +151,7 @@ func (s *NetworkService) PreviewSync(ctx context.Context, id string) (string, er
 	if s.err != nil {
 		return "", s.err
 	}
-	ch, err := s.manager.PreviewChannel(id)
+	ch, err := s.manager.SyncChannel(id)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +167,7 @@ func (s *NetworkService) SyncPreviewCurrent(ctx context.Context, id, local, remo
 	if s.err != nil {
 		return false, s.err
 	}
-	ch, err := s.manager.PreviewChannel(id)
+	ch, err := s.manager.SyncChannel(id)
 	if err != nil {
 		return false, err
 	}
@@ -174,11 +179,11 @@ type SyncWriteResponse struct {
 	Error  string
 }
 
-func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation string, selections map[string]string, enableDefault bool) (SyncWriteResponse, error) {
+func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation string, selections map[string]string) (SyncWriteResponse, error) {
 	if s.err != nil {
 		return SyncWriteResponse{}, s.err
 	}
-	ch, err := s.manager.PreviewChannel(id)
+	ch, err := s.manager.SyncChannel(id)
 	if err != nil {
 		return SyncWriteResponse{}, err
 	}
@@ -186,7 +191,7 @@ func (s *NetworkService) ConfirmSync(ctx context.Context, id, confirmation strin
 	for profile, selection := range selections {
 		choices[profile] = exchange.Choice(selection)
 	}
-	result, err := s.sync.ConfirmWrite(ctx, ch, confirmation, choices, enableDefault)
+	result, err := s.sync.ConfirmWrite(ctx, ch, confirmation, choices, ch.AutoAllowed())
 	return syncWriteResponse(result, err), nil
 }
 
@@ -194,7 +199,7 @@ func (s *NetworkService) ResumeSync(ctx context.Context, id string) (SyncWriteRe
 	if s.err != nil {
 		return SyncWriteResponse{}, s.err
 	}
-	ch, err := s.manager.PreviewChannel(id)
+	ch, err := s.manager.SyncChannel(id)
 	if err != nil {
 		return SyncWriteResponse{}, err
 	}
@@ -206,7 +211,7 @@ func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (sync
 	if s.err != nil {
 		return syncer.DefaultSyncStatus{}, s.err
 	}
-	ch, connectionErr := s.manager.PreviewChannel(id)
+	ch, connectionErr := s.manager.SyncChannel(id)
 	if connectionErr == nil {
 		return s.sync.DefaultSyncStatus(ctx, ch), nil
 	}
@@ -229,28 +234,24 @@ func (s *NetworkService) DefaultSyncStatus(ctx context.Context, id string) (sync
 	return status, err
 }
 
-func (s *NetworkService) DisableDefaultSync(ctx context.Context, id string) error {
+func (s *NetworkService) SetAccess(id string, libraries []string, allow, auto bool) error {
 	if s.err != nil {
 		return s.err
 	}
-	if err := s.manager.WithPairedPeer(id, func(local, generation string) error {
-		_, err := database.CoordinateSyncDefault(ctx, database.SyncRoundKey{Local: local, Peer: id, Generation: generation}, 0, true)
-		return err
-	}); err != nil {
+	if err := s.validateLibraries(libraries); err != nil {
 		return err
 	}
-	if ch, err := s.manager.PreviewChannel(id); err == nil {
-		s.automatic.SettingClosed(ch)
-		s.sync.NotifyDefaultSyncClosed(ch)
-	}
-	return nil
+	return s.manager.SetAccess(id, libraries, allow, auto, func(local, generation string) error {
+		_, err := database.CoordinateSyncDefault(context.Background(), database.SyncRoundKey{Local: local, Peer: id, Generation: generation}, 0, true)
+		return err
+	})
 }
 
 func (s *NetworkService) PendingSync(ctx context.Context, id string) (syncer.WriteResult, error) {
 	if s.err != nil {
 		return syncer.WriteResult{}, s.err
 	}
-	ch, err := s.manager.PreviewChannel(id)
+	ch, err := s.manager.SyncChannel(id)
 	if err != nil {
 		return syncer.WriteResult{}, err
 	}
@@ -259,7 +260,7 @@ func (s *NetworkService) PendingSync(ctx context.Context, id string) (syncer.Wri
 
 func (s *NetworkService) CancelSyncPreview(id, confirmation string) {
 	if s.manager != nil {
-		if ch, err := s.manager.PreviewChannel(id); err == nil {
+		if ch, err := s.manager.SyncChannel(id); err == nil {
 			s.sync.CancelWritePreview(ch, confirmation)
 		}
 	}

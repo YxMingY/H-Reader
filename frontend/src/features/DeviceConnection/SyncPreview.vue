@@ -9,7 +9,6 @@ const updating = ref(false)
 const committing = ref(false)
 const receipt = ref(null)
 const selections = ref({})
-const enableDefault = ref(false)
 function promptLabel(id) {
   if (id === 'prompts:sidebar') return '右侧栏 AI';
   if (id === 'prompts:inline') return '原地问 AI';
@@ -87,7 +86,6 @@ watch(syncDevice, (id, prior) => {
   result.value = null
   receipt.value = null
   selections.value = {}
-  enableDefault.value = false
   failure.value = ''
   busy.value = false
   updating.value = false
@@ -96,7 +94,10 @@ watch(syncDevice, (id, prior) => {
     void load(id, generation)
   }
 })
-watch(() => state.value.online?.[syncDevice.value], online => {
+watch(() => state.value.preview?.[prompt.value?.ID], enabled => {
+  if (!enabled) prompt.value = null
+})
+watch(() => state.value.preview?.[syncDevice.value] ?? state.value.online?.[syncDevice.value], online => {
   if (!syncDevice.value || committing.value) return
   if (!online) {
     generation++
@@ -105,7 +106,7 @@ watch(() => state.value.online?.[syncDevice.value], online => {
     busy.value = false
     updating.value = false
     result.value = null
-    failure.value = '设备已离线，重新连接后可再次预览。'
+    failure.value = '连接或授权已变更，请重新检查。'
   }
 })
 onUnmounted(() => {
@@ -137,7 +138,6 @@ async function load(id, request) {
   failure.value = ''
   receipt.value = null
   selections.value = {}
-  enableDefault.value = false
   try {
     pending = api.PendingSync(id)
     const prior = await pending
@@ -201,7 +201,7 @@ async function write(resume = false) {
   try {
     const response = resume
       ? await api.ResumeSync(id)
-      : await api.ConfirmSync(id, result.value.Confirmation, selections.value, enableDefault.value)
+      : await api.ConfirmSync(id, result.value.Confirmation, selections.value)
     result.value = null
     receipt.value = response.Result?.ID ? response.Result : null
     failure.value = response.Error || ''
@@ -326,11 +326,7 @@ function close() {
               <small v-if="result.ChoiceDetails?.[profile]?.RemoteEndpoint">{{ result.ChoiceDetails[profile].RemoteEndpoint }}</small>
             </label>
           </fieldset>
-          <label v-if="result.DefaultSyncAvailable">
-            <input v-model="enableDefault" type="checkbox">
-            以后默认与此设备同步
-            <small>适用于两台设备，双向同步包含自定义提示词、供应商配置和 API Key。可在任一端关闭。</small>
-          </label>
+          <p v-if="result.DefaultSyncAvailable">双方已开启默认同步。确认首次同步后将自动同步，包括供应商配置和 API Key。</p>
           <p v-if="!result.Confirmation">此连接支持只读预览。</p>
           <template v-for="(direction, side) in { 本机: result.Local, 对方: result.Remote }" :key="side">
             <ul v-if="direction.KeyConflicts?.length" :aria-label="`${side} 配置冲突`">
@@ -342,8 +338,8 @@ function close() {
           </template>
         </template>
         <footer>
-          <button v-if="failure && state.online?.[syncDevice]" :disabled="busy || committing" @click="load(syncDevice, generation)">重新检查</button>
-          <button v-if="receipt && !complete && receipt.Local !== 'abandoned'" :disabled="committing || !state.online?.[syncDevice]" @click="write(true)">继续未完成的同步</button>
+          <button v-if="failure && state.preview?.[syncDevice]" :disabled="busy || committing" @click="load(syncDevice, generation)">重新检查</button>
+          <button v-if="receipt && !complete && receipt.Local !== 'abandoned'" :disabled="committing || !state.preview?.[syncDevice]" @click="write(true)">继续未完成的同步</button>
           <button v-if="result?.Confirmation" :disabled="busy || updating || committing || unresolved" @click="write()">确认并同步</button>
           <button :disabled="committing" @click="close">{{ busy || result ? '取消' : '关闭' }}</button>
         </footer>

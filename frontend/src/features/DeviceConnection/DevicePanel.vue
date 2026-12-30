@@ -1,7 +1,8 @@
 <script setup>
+import AccessOptions from './AccessOptions.vue'
 import { ref, watch, computed } from 'vue'
 import { BookService } from "../../../bindings/hreader/services/book"
-import { state, error, api, run, syncDevice } from './devices'
+import { state, error, api, run, poll, syncDevice } from './devices'
 const name = ref(''), port = ref(0), publicAccess = ref(false)
 const host = ref(''), target = ref(19132), editing = ref('')
 const connecting = ref(false)
@@ -39,12 +40,34 @@ watch([editing, () => state.value.online?.[editing.value], syncDevice], ([id], [
   void checkDefault(id)
 })
 watch(state, () => { void checkDefault(editing.value) })
-async function disableDefault(id) {
+const access = ref(null)
+async function saveAccess(id, next) {
+  if (updatingDefault.value) return
   updatingDefault.value = true
   invalidateDefault()
-  await run(() => api.DisableDefaultSync(id), '已关闭本机默认同步')
+  if (await run(() => api.SetAccess(id, next.libraries, next.allow, next.auto), '已保存授权')) {
+    if (editing.value === id) access.value = next
+    await poll()
+  } else if (editing.value === id) {
+    access.value = { ...access.value }
+  }
   updatingDefault.value = false
-  await checkDefault(editing.value)
+  await checkDefault(id)
+}
+function changeAccess(id, next) {
+  if (state.value.peers[id]?.Confirmed) return saveAccess(id, next)
+  access.value = next
+}
+async function loadAccess(id) {
+  const list = await BookService.GetLibraryList()
+  if (editing.value !== id) return
+  const peer = state.value.peers[id]
+  if (!peer) return
+  sources.value = list.entries.filter(e => ['folder', 'zotero'].includes(e.kind))
+  const libraries = sources.value.map(e => e.id).filter(key => peer.Confirmed
+    ? peer.Libraries?.split(',').includes(key)
+    : !peer.Excluded?.split(',').includes(key))
+  access.value = { libraries, allow: !!peer.AllowSync, auto: !!peer.AutoSync }
 }
 watch(() => state.value.name, () => {
   name.value = state.value.name
@@ -70,7 +93,8 @@ const sources = ref([])
 async function manage(id) {
   editing.value = editing.value === id ? '' : id
   sources.value=[]
-  if(editing.value) await run(async()=>{sources.value=(await BookService.GetLibraryList()).entries.filter(e=>e.kind!=='pending')})
+  access.value = null
+  if (editing.value) await run(() => loadAccess(id))
 }
 async function remove(id) {
   if (await run(() => api.Update(id,'',0,true),'已解除配对')) editing.value = ''
@@ -112,30 +136,27 @@ async function remove(id) {
           <button @click="manage(id)">管理</button>
         </div>
         <template v-if="editing===id">
-          <p>共享给此设备的书库 · 对方可阅读和下载 PDF，已下载的副本会保留。</p>
           <p v-if="state.online[id] && !state.libraries?.[id]">对方需升级 H-Reader 才能访问书库。</p>
-          <div v-for="entry in sources" :key="entry.id">
-          <label style="display:block" :title="entry.path">
-            <input type="checkbox" :checked="!peer.Excluded?.split(',').includes(entry.id)"
-              @change="run(()=>api.ShareLibrary(id,entry.id,$event.target.checked))">
-            {{entry.name}} · {{entry.kind==='zotero'?'Zotero':entry.path}}
-          </label>
-          <label v-if="!peer.Excluded?.split(',').includes(entry.id)">AI 会话
-            <select :value="peer.Chats?.split(',').find(x=>x.startsWith(entry.id+':'))?.split(':')[1] || ''"
-              @change="run(()=>api.ShareChats(id,entry.id,$event.target.value))">
-              <option value="">不共享</option><option value="read">只读</option><option value="write">查看与续聊</option>
-            </select>
-          </label>
-          </div>
-          <p>允许续聊后，对方可将历史和资料发送给其所选模型，并可新建会话、追加回答和改标题。</p>
-          <p v-if="defaults">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
+          <p v-if="!peer.Confirmed">旧配对保留原有书库和会话权限。确认新授权后，选中的书库将允许查看和续聊，包括原先只读或未共享的会话。</p>
+          <template v-if="access">
+            <AccessOptions :sources="sources" :access="access" :disabled="updatingDefault"
+              @change="changeAccess(id, $event)" />
+            <button v-if="!peer.Confirmed" :disabled="updatingDefault" @click="saveAccess(id, access)">确认新授权</button>
+          </template>
+          <p v-if="peer.Confirmed && state.online[id] && !state.preview?.[id] && peer.Generation">
+            {{ state.permissions?.[id]?.Confirmed
+              ? (state.permissions[id].AllowSync ? '对方已允许同步数据' : '对方已关闭数据同步')
+              : '对方需确认新授权或升级 H-Reader' }}。双方均需允许同步数据，才能预览和同步。
+          </p>
+          <p v-if="peer.Confirmed && state.online[id] && !peer.Generation">配对记录较旧，请重新配对以启用同步。</p>
+          <p v-if="state.preview?.[id] && peer.AutoSync && state.permissions?.[id]?.AutoSync && defaults?.Local !== 'on'">请先预览并确认首次同步。</p>
+          <p v-if="defaults && (!peer.Confirmed || state.preview?.[id])">默认同步 · 本机{{ defaultLabel[defaults.Local] }} · 对方{{ defaultLabel[defaults.Peer] }}</p>
           <p v-if="defaults?.Peer === 'repair'">配对记录较旧，请重新配对以启用默认同步。</p>
           <p v-if="defaults?.PendingUnknown">暂时无法核对待处理配置，稍后自动重试。</p>
           <p v-else-if="defaults?.Pending">
             {{ defaults.Pending }} 项配置待处理
             <button :disabled="!state.preview?.[id]" @click="syncDevice = id">处理配置冲突</button>
           </p>
-          <button v-if="defaults && defaults.Local !== 'off'" :disabled="updatingDefault" @click="disableDefault(id)">关闭默认同步</button>
           <p v-if="peer.Public">已保存的公网入口　{{ peer.Public }}（{{ state.publicStatus?.[id] || '本次启动尚无连接结果' }}）</p>
           <p v-if="peer.Address">已保存的局域网地址　{{ peer.Address }}</p>
           <button class="danger" @click="remove(id)">解除配对</button>

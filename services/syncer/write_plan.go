@@ -118,7 +118,7 @@ func (s *Service) rememberWritePreview(ctx context.Context, ch *network.Channel,
 		allowed[choiceID(conflict.ProfileID, aliases)] = true
 	}
 	var intent *database.SyncDefaultIntent
-	if !automatic && defaultSyncCapable(ch) {
+	if !automatic && ch.AutoAllowed() && defaultSyncCapable(ch) {
 		if local, peer, err := coordinateDefaultSync(ctx, ch); err == nil && local.LocalClose == peer.PeerClose && local.PeerClose == peer.LocalClose && !defaultSyncAgreed(local, peer) {
 			intent = &database.SyncDefaultIntent{SourceClose: local.LocalClose, TargetClose: local.PeerClose}
 		}
@@ -218,14 +218,25 @@ func (s *Service) prepareWrite(ctx context.Context, ch *network.Channel, id stri
 	request := writeRequest{Offer: preview.offer, Choices: choices}
 	request.Offer.Automatic = automatic
 	if enableDefault {
-		if preview.defaultSync == nil {
+		if !ch.AutoAllowed() {
 			return preparedWrite{}, errDefaultSyncUnavailable
 		}
 		local, peer, err := coordinateDefaultSync(ctx, ch)
-		if err != nil || local.LocalClose != preview.defaultSync.SourceClose || peer.LocalClose != preview.defaultSync.TargetClose || local.LocalClose != peer.PeerClose || local.PeerClose != peer.LocalClose {
+		if err != nil || local.LocalClose != peer.PeerClose || local.PeerClose != peer.LocalClose {
 			return preparedWrite{}, database.ErrPreviewStale
 		}
-		request.Offer.DefaultSync = preview.defaultSync
+		// An ordinary manual sync must keep an existing agreement without
+		// issuing another opt-in. A new agreement needs the preview's counters.
+		if preview.defaultSync == nil {
+			if !defaultSyncAgreed(local, peer) {
+				return preparedWrite{}, errDefaultSyncUnavailable
+			}
+		} else {
+			if local.LocalClose != preview.defaultSync.SourceClose || peer.LocalClose != preview.defaultSync.TargetClose {
+				return preparedWrite{}, database.ErrPreviewStale
+			}
+			request.Offer.DefaultSync = preview.defaultSync
+		}
 	}
 	if preview.confirmed != nil && maps.Equal(preview.confirmed.Choices, choices) && preview.confirmed.Offer.DefaultSync == request.Offer.DefaultSync && preview.confirmed.Offer.Automatic == automatic {
 		request = *preview.confirmed
@@ -327,7 +338,7 @@ func (s *Service) serveWritePlan(ctx context.Context, ch *network.Channel, reque
 		}
 	}
 	if o.DefaultSync != nil {
-		if !defaultSyncCapable(ch) {
+		if !ch.AutoAllowed() || !defaultSyncCapable(ch) {
 			return "", errDefaultSyncUnavailable
 		}
 		local, err := readDefaultSync(ctx, ch)

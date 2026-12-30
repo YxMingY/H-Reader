@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +26,8 @@ type pairing struct {
 	ID, Name, Code, Token string
 	Expires               int64
 	Confirmed             bool
-	decision              chan bool
+	decision              chan Peer
+	Consent               bool
 }
 
 type connectionInfo struct {
@@ -147,17 +149,23 @@ func (m *Manager) Status() string {
 	libraries := map[string]bool{}
 	capable := map[string]bool{}
 	connections := map[string]connectionInfo{}
+	permissions := map[string]syncGrant{}
 	for id, link := range m.online {
 		connections[id] = link.info
-		capable[id] = link.rpc != nil
-		libraries[id] = link.rpc != nil && link.rpc.library
+		if link.rpc != nil {
+			grant := link.rpc.remoteGrant
+			grant.Generation = ""
+			permissions[id] = grant
+		}
+		capable[id] = link.rpc.SyncAllowed()
+		libraries[id] = link.rpc.SupportsLibraries()
 		online[id] = true
 	}
 	b, _ := json.Marshal(map[string]any{
 		"name": m.cfg.Name, "port": m.port, "public": m.cfg.Public,
 		"peers": m.cfg.Peers, "online": online, "nearby": m.nearby, "pending": m.pending,
 		"connections": connections, "publicStatus": m.publicStatus,
-		"libraries": libraries, "preview": capable, "paired": m.paired,
+		"permissions": permissions, "libraries": libraries, "preview": capable, "paired": m.paired,
 		"periodicSyncChecks": !m.cfg.SkipSyncChecks,
 		"notice":             m.notice, "serial": m.serial, "warning": m.warning,
 	})
@@ -253,8 +261,22 @@ func (m *Manager) savePeer(id string, p Peer) error {
 	if p.Public != m.cfg.Peers[id].Public || p.Name == "" {
 		delete(m.publicStatus, id)
 	}
+	old := m.cfg.Peers[id]
 	m.cfg = next
+	if p.Name == "" || p.Generation != old.Generation || p.Confirmed != old.Confirmed || p.Libraries != old.Libraries || p.AllowSync != old.AllowSync || p.AutoSync != old.AutoSync {
+		m.disconnect(id)
+	}
 	return nil
+}
+
+func (m *Manager) disconnect(id string) {
+	if m.paired != nil && m.paired.ID == id {
+		m.paired = nil
+	}
+	if l := m.online[id]; l != nil {
+		l.cancel()
+		delete(m.online, id)
+	}
 }
 
 func (m *Manager) revokeSync(id string) error {
@@ -299,10 +321,7 @@ func (m *Manager) Update(id, host string, port int, remove bool) error {
 	if err := m.savePeer(id, p); err != nil {
 		return err
 	}
-	if l := m.online[id]; l != nil {
-		l.cancel()
-		delete(m.online, id)
-	}
+	m.disconnect(id)
 	if m.pending != nil && m.pending.ID == id {
 		m.reject()
 	}
@@ -386,28 +405,48 @@ func (l *filteredListener) Accept() (net.Conn, error) {
 	}
 }
 
-func (m *Manager) ShareLibrary(id, library string, enabled bool) error {
+// SetAccess replaces the complete grant. A link is bound to the choices
+// exchanged at its handshake, so even an in-flight preview must reconnect.
+func (m *Manager) SetAccess(id string, libraries []string, allow, auto bool, closeDefault func(local, generation string) error) error {
 	m.Lock()
 	defer m.Unlock()
-	p, ok := m.cfg.Peers[id]
-	if !ok || library == "" || strings.Contains(library, ",") {
-		return errors.New("设备或书库不存在")
+	old, ok := m.cfg.Peers[id]
+	if !ok || (m.pending != nil && m.pending.ID == id) {
+		return errors.New("设备未配对或正在配对")
 	}
-	var ids []string
-	for _, x := range strings.Split(p.Excluded, ",") {
-		if x != "" && x != library {
-			ids = append(ids, x)
+	p, err := access(libraries, allow, auto)
+	if err != nil {
+		return err
+	}
+	p.Name, p.Address, p.Public, p.Generation = old.Name, old.Address, old.Public, old.Generation
+	if old == p {
+		return nil
+	}
+	if p.Generation != "" && (!old.Confirmed || old.AutoSync && !p.AutoSync) && closeDefault != nil {
+		if err := closeDefault(m.id, p.Generation); err != nil {
+			return err
 		}
 	}
-	if !enabled {
-		ids = append(ids, library)
-		p.Chats = chatGrants(p.Chats, library, "")
+	if err := m.savePeer(id, p); err != nil {
+		return err
 	}
-	p.Excluded = strings.Join(ids, ",")
-	return m.savePeer(id, p)
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
-func (c *Channel) SupportsLibraries() bool { return c != nil && c.library }
+func access(libraries []string, allow, auto bool) (Peer, error) {
+	for _, id := range libraries {
+		if id == "" || strings.ContainsAny(id, ",:/") {
+			return Peer{}, errors.New("无效的书库")
+		}
+	}
+	return Peer{Confirmed: true, Libraries: strings.Join(libraries, ","), AllowSync: allow, AutoSync: allow && auto}, nil
+}
+
+func (c *Channel) SupportsLibraries() bool { return c != nil && c.library && c.ctx.Err() == nil }
 func (c *Channel) Shares(id string) bool {
 	if id == "" || !c.SupportsLibraries() || c.shares == nil {
 		return false
@@ -418,6 +457,9 @@ func (c *Channel) Shares(id string) bool {
 // Old identity files only stored Shared. Ignoring that field defaults all
 // existing peers to sharing, while subsequent opt-outs survive restarts.
 func (p Peer) sharesLibrary(id string) bool {
+	if p.Confirmed {
+		return id != "" && slices.Contains(strings.Split(p.Libraries, ","), id)
+	}
 	for _, x := range strings.Split(p.Excluded, ",") {
 		if x == id {
 			return false
@@ -426,28 +468,6 @@ func (p Peer) sharesLibrary(id string) bool {
 	return true
 }
 
-func (m *Manager) ShareChats(peer, library, mode string) error {
-	m.Lock()
-	defer m.Unlock()
-	p, ok := m.cfg.Peers[peer]
-	if !ok || !p.sharesLibrary(library) || library == "" || strings.ContainsAny(library, ",:/") || (mode != "read" && mode != "write" && mode != "") {
-		return errors.New("无效的书库会话权限")
-	}
-	p.Chats = chatGrants(p.Chats, library, mode)
-	return m.savePeer(peer, p)
-}
-func chatGrants(value, id, mode string) string {
-	var grants []string
-	for _, entry := range strings.Split(value, ",") {
-		if entry != "" && !strings.HasPrefix(entry, id+":") {
-			grants = append(grants, entry)
-		}
-	}
-	if mode != "" {
-		grants = append(grants, id+":"+mode)
-	}
-	return strings.Join(grants, ",")
-}
 func (c *Channel) ChatMode(id string) string {
 	if !c.Shares(id) || c.chatMode == nil {
 		return ""

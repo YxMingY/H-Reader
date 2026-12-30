@@ -17,6 +17,11 @@ import (
 )
 
 type Peer struct {
+	Confirmed bool   `json:",omitempty"`
+	Libraries string `json:",omitempty"`
+	AllowSync bool   `json:",omitempty"`
+	AutoSync  bool   `json:",omitempty"`
+
 	Chats                 string `json:",omitempty"`
 	Excluded              string `json:",omitempty"` // Comma-separated library UUIDs. Keep Peer comparable.
 	Name, Address, Public string

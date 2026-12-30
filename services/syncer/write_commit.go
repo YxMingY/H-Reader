@@ -246,7 +246,7 @@ func (d diskWrite) changedSessions() []string {
 }
 
 func (s *Service) PendingWrite(ctx context.Context, ch *network.Channel) (WriteResult, error) {
-	if ch.WriteVersion() == 0 {
+	if !ch.SyncAllowed() || ch.WriteVersion() == 0 {
 		return WriteResult{}, nil
 	}
 	r, err := database.LookupSyncRound(ctx, roundKey(ch, writeRef{}))
@@ -422,7 +422,7 @@ func (s *Service) ConfirmWrite(ctx context.Context, ch *network.Channel, confirm
 
 func (s *Service) confirmWrite(ctx context.Context, ch *network.Channel, confirmation string, choices map[string]exchange.Choice, enableDefault bool, permission string) (result WriteResult, resultErr error) {
 	defer func() { resultErr = safeWriteError(resultErr) }()
-	if ch.WriteVersion() == 0 {
+	if !ch.SyncAllowed() || ch.WriteVersion() == 0 {
 		return WriteResult{}, network.ErrSyncWriteUnavailable
 	}
 	ctx, stop := context.WithTimeout(ctx, 5*time.Minute)
@@ -461,7 +461,7 @@ func (s *Service) confirmWrite(ctx context.Context, ch *network.Channel, confirm
 // committing other changes.
 func (s *Service) ResumeWrite(ctx context.Context, ch *network.Channel) (result WriteResult, resultErr error) {
 	defer func() { resultErr = safeWriteError(resultErr) }()
-	if ch.WriteVersion() == 0 {
+	if !ch.SyncAllowed() || ch.WriteVersion() == 0 {
 		return WriteResult{}, network.ErrSyncWriteUnavailable
 	}
 	ctx, stop := context.WithTimeout(ctx, 5*time.Minute)

@@ -19,7 +19,7 @@ func (a *AutomaticScheduler) runRound(ctx context.Context, ch *network.Channel, 
 	if err != nil {
 		return false, err
 	}
-	enabled := defaultSyncAgreed(local, peer)
+	enabled := ch.AutoAllowed() && defaultSyncAgreed(local, peer)
 	a.recordPermission(ch, enabled)
 	if a.service.hasManualWritePreview(ch) {
 		return enabled, database.ErrSyncRoundBusy

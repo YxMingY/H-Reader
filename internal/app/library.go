@@ -23,28 +23,26 @@ func (s *NetworkService) handle(ctx context.Context, secret []byte, method strin
 	return s.sync.Handle(ctx, secret, method, data)
 }
 
-func (s *NetworkService) ShareLibrary(peer, id string, enable bool) error {
-	if s.err != nil {
-		return s.err
+func (s *NetworkService) validateLibraries(ids []string) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	if enable {
-		l, err := s.shelf.Books.GetLibraryList()
-		if err != nil {
-			return err
-		}
-		for _, e := range l.Entries {
-			if e.ID == id && (e.Kind == "folder" || e.Kind == "zotero") {
-				if e.Kind == "folder" {
-					if _, err := book.DownloadFolder(e.Path); err != nil {
-						return err
-					}
-				}
-				return s.manager.ShareLibrary(peer, id, true)
-			}
-		}
-		return errors.New("没有找到书库")
+	list, err := s.shelf.Books.GetLibraryList()
+	if err != nil {
+		return err
 	}
-	return s.manager.ShareLibrary(peer, id, false)
+	valid := map[string]bool{}
+	for _, e := range list.Entries {
+		if e.Kind == "folder" || e.Kind == "zotero" {
+			valid[e.ID] = true
+		}
+	}
+	for _, id := range ids {
+		if !valid[id] {
+			return errors.New("书库已变更，请重新选择")
+		}
+	}
+	return nil
 }
 
 func (s *NetworkService) libraryChannel(id string) (*network.Channel, error) {
