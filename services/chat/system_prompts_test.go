@@ -149,7 +149,7 @@ func TestCustomPDFRoleAndPreview(t *testing.T) {
 
 func TestDefaultVisualExplanation(t *testing.T) {
 	for _, prompt := range []string{defaultSidebarPrompt, defaultInlinePrompt} {
-		for _, term := range []string{"主动选择", "LaTeX", "xmlns", "viewBox", "mermaid", "引用文档时标明来源"} {
+		for _, term := range []string{"讲解原理、结构、空间关系和函数曲线时，默认主动用 SVG 配图，不必等待用户要求。图能降低理解难度就画图；流程用 Mermaid，对比用表格。", "LaTeX", "xmlns", "viewBox", "mermaid", "引用文档时标明来源"} {
 			if !strings.Contains(prompt, term) {
 				t.Errorf("missing %s", term)
 			}
