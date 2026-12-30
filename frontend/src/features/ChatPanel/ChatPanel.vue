@@ -84,7 +84,7 @@
         :reader-ref="scopeType === 'book' ? readerRef : null" :open-shelf-source="followShelfSource"
         :shelf-reading="scopeType === 'library' && shelfAllowed && (globalChats || !!shelfId)"
         :can-replace="!remoteChat" :staging="!!staging" :error="inlineError" :stream-answer="inlineAnswer" :stream-text="inlineAnswer?.content || ''"
-        @ask="askInline" @stop="stopMessage(true)" @delete-round="removeInlineRound" @close="closeInline" @open="openInline" @promote="promoteInline" @delete="remove" />
+        @ask="askInline" @stop="stopMessage(true)" @delete-round="removeInlineRound" @close="closeInline" @open="openInline" @locate="setReadingPosition" @jump="jump" @promote="promoteInline" @delete="remove" />
       <!-- 消息滚动容器：包含所有对话消息 -->
       <MessageDisplay
         ref="messageDisplayRef"

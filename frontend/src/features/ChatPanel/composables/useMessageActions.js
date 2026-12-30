@@ -71,7 +71,28 @@ export function useMessageActions({
   let previousMessages;
   const blocked = () => busy.value || changingPath.value || !activeSessionId.value;
   const parentId = computed(() => staging.value?.parent || activeId.value || '$root');
-  const siblings = computed(() => tree.value.ordinary);
+  // Project promoted paths onto the source answer without changing stored parents.
+  const siblings = computed(() => {
+    const { nodes, ordinary, source } = tree.value;
+    const choices = new Map(ordinary);
+    const visible = new Set(messages.value.map(m => m.nodeId));
+    for (const child of nodes.values()) {
+      if (child.kind === 'inline' || nodes.get(child.parentId)?.kind !== 'inline') continue;
+      const id = source(child.parentId);
+      if (!id) continue;
+      if (choices.get(id) === ordinary.get(id)) {
+        const original = ordinary.get(id) || [];
+        choices.set(id, original.length ? original.map((turn, i) => ({
+          ...turn, label: i ? '分支 ' + i : '原对话', selected: visible.has(turn.nodeId),
+        })) : [{ nodeId: id, label: '原对话' }]);
+      }
+      let root = nodes.get(child.parentId);
+      while (root.parentId !== id) root = nodes.get(root.parentId);
+      choices.get(id).push({ nodeId: child.nodeId, label: '原地问分支',
+        content: root.content || root.quote || '图片附件', selected: visible.has(child.nodeId), start: root.nodeId });
+    }
+    return choices;
+  });
   const isLastRound = index => {
     const id = messages.value[index]?.nodeId;
     return !!id && !staging.value && id === activeId.value && !tree.value.children.has(id);
@@ -129,13 +150,13 @@ export function useMessageActions({
     return true;
   }
 
-  async function locate(id, role = 'user', questionId = '') {
+  async function locate(id, role = 'user', questionId = '', target = '') {
     if (!id || blocked() || !tree.value.nodes.has(id)) return false;
     changingPath.value = true;
     try {
-      if (!messages.value.some(m => m.nodeId === id)) {
+      if (target ? activeId.value !== target : !messages.value.some(m => m.nodeId === id)) {
         if (staging.value) return false;
-        if (!await selectPath(tree.value.tip(id))) return false;
+        if (!await selectPath(target || tree.value.tip(id))) return false;
       }
       await nextTick();
       const index = messages.value.findIndex(m => m.nodeId === id && m.role === role);
@@ -145,18 +166,18 @@ export function useMessageActions({
       openId.value = tip;
       inlineJump.value = questionId ? { questionId } : null;
       currentId.value = id;
-      scrollToMessage(index);
+      if (!questionId) scrollToMessage(index);
       return true;
     } finally {
       changingPath.value = false;
     }
   }
-  function jump(id) {
+  function jump(request) {
+    const id = request.nodeId || request;
     const source = tree.value.source(id);
-    // Promoted inline turns live in the transcript. Their markers can still
-    // reopen the original popup using source(), independent of index navigation.
-    if (source === id || tree.value.promoted.has(id) || !source) return locate(id);
-    return locate(source, 'assistant', id);
+    if (request.start) return locate(request.start, 'user', '', tree.value.tip(id));
+    if (source && source !== id) return locate(source, 'assistant', id, tree.value.tip(source));
+    return locate(id, 'user', '', tree.value.tip(id));
   }
   function scrollToNode(id, index) {
     return locate(id, index % 2 === 1 ? 'assistant' : 'user');
@@ -287,7 +308,10 @@ export function useMessageActions({
     if (!turn || blocked() || staging.value) return;
     const session = activeSessionId.value;
     const affectsPath = messages.value.some(m => m.nodeId === id);
-    const next = affectsPath ? tree.value.tip(turn.parentId || '', id) : activeId.value;
+    const parent = tree.value.nodes.get(turn.parentId);
+    const origin = parent?.kind === 'inline' && turn.kind !== 'inline'
+      ? tree.value.source(parent.nodeId) : turn.parentId;
+    const next = affectsPath ? tree.value.tip(origin || '', id) : activeId.value;
     changingPath.value = true;
     try {
       await deleteBranch(session, id);

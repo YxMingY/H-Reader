@@ -29,23 +29,23 @@
             <span class="count">{{ row.node.count }} 轮</span>
           </button>
           <div v-else class="index-row"
-            :class="{ main: row.number, active: path.has(row.node.id), current: row.node.id === currentId,
-              inline: row.node.inline, terminal: row.node.id === activeId }">
+            :class="{ main: row.number, active: path.has(row.branchId || row.node.id), current: isCurrent(row),
+              inline: row.node.inline && !row.branchId, terminal: row.node.id === activeId }">
             <button type="button" class="question" :title="row.node.question"
-              :aria-current="row.node.id === currentId ? 'location' : undefined"
+              :aria-current="isCurrent(row) ? 'location' : undefined"
               :aria-label="(row.number ? '主线第 ' + row.number + ' 轮' : row.kind) + '：' + row.node.question"
-              @click="select('jump', row.node.id)">
+              @click="select('jump', row.branchId ? { nodeId: row.branchId, start: row.node.id } : row.node.id)">
               <span class="marker" aria-hidden="true">
                 <span v-if="row.number" class="marker-number">{{ row.number }}</span>
               </span>
               <span class="label">{{ row.node.question }}</span>
             </button>
-            <button v-if="!readOnly" type="button" class="action" title="从此处分支" aria-label="从此处分支"
+            <button v-if="!readOnly && !row.branchId" type="button" class="action" title="从此处分支" aria-label="从此处分支"
               @click="select('branch', row.node.id)">
               <span class="tree-icon" aria-hidden="true"></span>
             </button>
-            <button v-if="!remote && (row.node.parentId || tree.roots.length > 1)" type="button" class="action remove"
-              title="删除分支" aria-label="删除分支" @click="remove(row.node, $event)">×</button>
+            <button v-if="!row.branchId && !remote && (row.node.parentId || tree.roots.length > 1)" type="button" class="action remove"
+              :title="row.node.inline ? '删除原地问' : '删除分支'" :aria-label="row.node.inline ? '删除原地问' : '删除分支'" @click="remove(row.node, $event)">×</button>
           </div>
         </div>
       </div>
@@ -106,6 +106,22 @@ const tree = computed(() => {
     node.next = node.children.find(child => child.inline === node.inline);
     for (const child of node.children) pending.push(child);
   }
+  // 分支在来源回答下与原地问并列。共享的前缀只作为跳转入口，不能从这里删除原地问。
+  for (const node of reachable.values()) {
+    const parent = reachable.get(node.parentId);
+    if (node.inline || !parent?.inline) continue;
+    node.prefix = [];
+    let source = parent;
+    while (source?.inline) {
+      node.prefix.unshift(source);
+      source = reachable.get(source.parentId);
+    }
+    if (!source) continue;
+    parent.children = parent.children.filter(child => child !== node);
+    node.parentId = source.id;
+    source.children.push(node);
+    node.count += node.prefix.length;
+  }
   // 逆序累计整组轮数，包括收起的嵌套分支。
   for (const node of [...reachable.values()].reverse()) {
     if (node.parentId) reachable.get(node.parentId).count += node.count;
@@ -151,7 +167,7 @@ const rows = computed(() => {
     const kind = node.inline ? '原地问' : '分支';
     if (group) {
       const expanded = folds.value.get(node.id) ?? path.value.has(node.id);
-      const preview = node.inline && node.quote ? node.quote : node.question;
+      const preview = node.inline && node.quote ? node.quote : node.prefix?.[0]?.question || node.question;
       let heading = preview;
       if (expanded && !node.inline) {
         const parent = tree.value.nodes.get(node.parentId);
@@ -160,6 +176,10 @@ const rows = computed(() => {
       }
       result.push({ key: 'group:' + node.id, node, depth, kind, rail, group, expanded, preview, heading });
       if (!expanded) continue;
+      for (const shared of node.prefix || []) {
+        result.push({ key: 'shared:' + node.id + ':' + shared.id, depth, rail, kind,
+          node: shared, branchId: node.id });
+      }
     }
     result.push({ key: 'turn:' + node.id, node, depth, kind, rail, number: node.number });
     // 连续原地问共享一个标题；转为普通对话、同级分叉则各开一组。
@@ -173,6 +193,12 @@ const rows = computed(() => {
   }
   return result;
 });
+
+function isCurrent(row) {
+  if (row.node.id !== props.currentId) return false;
+  if (row.branchId) return path.value.has(row.branchId);
+  return !row.node.inline || path.value.has(row.node.id);
+}
 
 function toggleFold(row) {
   folds.value.set(row.node.id, !row.expanded);
@@ -238,7 +264,9 @@ async function remove(row, event) {
     trigger: event.currentTarget,
     pointer: event.detail ? { x: event.clientX, y: event.clientY } : null,
   };
-  const confirmed = await confirmDelete(`分支「${row.question}」及其后续对话`, true, anchor);
+  const description = row.inline ? `原地问「${row.question}」及其所有追问和关联分支`
+    : `分支「${row.question}」及其后续对话`;
+  const confirmed = await confirmDelete(description, true, anchor);
   if (confirmed && container.value && tree.value.nodes.has(row.id)) select('remove', row.id);
 }
 

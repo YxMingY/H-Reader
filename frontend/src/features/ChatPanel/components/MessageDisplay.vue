@@ -21,7 +21,7 @@
     <template v-else>
       <template v-for="(message, index) in messages" :key="`${sessionId}-${index}-${message.role}`">
       <BranchSwitcher
-        v-if="message.role === 'user' && message.nodeId && message.kind !== 'inline' && siblings.get(message.parentId || '')?.length > 1"
+        v-if="message.role === 'user' && message.nodeId && !message.parentId && siblings.get('')?.length > 1"
         :turns="siblings.get(message.parentId || '')" :node-id="message.nodeId"
         :disabled="continuationDisabled" @jump="emit('jump', $event)" />
       <div
@@ -147,6 +147,9 @@
           </button>
         </div>
       </div>
+      <BranchSwitcher v-if="message.role === 'assistant' && message.nodeId && message.kind !== 'inline' && siblings.get(message.nodeId)?.length > 1"
+        :turns="siblings.get(message.nodeId)" :node-id="messages[index + 1]?.nodeId || message.nodeId"
+        :disabled="continuationDisabled" @jump="emit('jump', $event)" />
       </template>
     </template>
     <div v-if="interrupted" class="chat-message assistant">

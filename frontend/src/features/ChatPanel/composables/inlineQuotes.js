@@ -68,7 +68,7 @@ export function inlineThreads(tree) {
 }
 
 // Keep the selected path when it contains the question. Otherwise use the
-// same leaf order as the quote picker, skipping paths promoted to the transcript.
+// same leaf order as the quote picker, including promoted threads.
 export function inlineTipFor(tree, target, selected) {
   const contains = id => {
     while (tree.nodes.get(id)?.kind === 'inline') {
@@ -77,8 +77,7 @@ export function inlineTipFor(tree, target, selected) {
     }
     return false;
   };
-  const choices = inlineThreads(tree).get(tree.source(target)) || [];
-  const leaves = choices.filter(({ id }) => !tree.promoted.has(id));
+  const leaves = inlineThreads(tree).get(tree.source(target)) || [];
   if (leaves.some(({ id }) => id === selected) && contains(selected)) return selected;
   return leaves.findLast(({ id }) => contains(id))?.id;
 }

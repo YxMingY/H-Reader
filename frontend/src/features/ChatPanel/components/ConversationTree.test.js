@@ -270,3 +270,21 @@ test('main numbering resizes the whole column at digit boundaries, ignoring side
     assert.equal(view.byClass('marker-number').at(-1).text, String(count));
   }
 });
+
+test('promoted inline question has distinct source and branch entries sharing one record', async t => {
+  const view = mount(t, { messages: [question('A'), question('I', 'A', { kind: 'inline' }),
+    question('B', 'I')], activeId: 'B', currentId: 'B' });
+  view.trigger().props.onClick();
+  await nextTick();
+  assert.deepEqual(view.byClass('fold').map(n => n.props['aria-expanded']), [false, true]);
+  view.byClass('fold')[0].props.onClick();
+  await nextTick();
+  assert.deepEqual(view.byClass('question').map(n => n.props.title), ['A','I','I','B']);
+  assert.equal(view.byClass('remove').length, 2);
+  view.byClass('question')[2].props.onClick();
+  assert.deepEqual(view.events.at(-1), ['jump', { nodeId: 'B', start: 'I' }]);
+  view.trigger().props.onClick();
+  await nextTick();
+  view.byClass('question')[1].props.onClick();
+  assert.deepEqual(view.events.at(-1), ['jump', 'I']);
+});

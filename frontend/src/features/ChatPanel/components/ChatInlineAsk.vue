@@ -18,6 +18,8 @@
       <PanelHandles @resize="panel.start" />
       <header class="panel-grip" title="拖动移动，双击恢复默认大小和位置" @pointerdown="panel.start($event)" @dblclick="panel.reset">
         <strong>原地问</strong>
+        <button v-if="existingBranch" type="button" :disabled="blocked || staging"
+          @click="emit('jump', { nodeId: existingBranch.nodeId, start: context.root })">进入已有分支</button>
         <button v-if="context.tip" type="button" :disabled="blocked || staging"
           :title="staging ? '请先发送或取消当前分支草稿' : undefined"
           @click="emit('promote', context.tip)">转为分支</button>
@@ -165,7 +167,7 @@ const props = defineProps({
   streamText: String,
   streamAnswer: Object,
 });
-const emit = defineEmits(['select-model', 'change-reasoning', 'ask', 'close', 'promote', 'open', 'delete', 'stop', 'delete-round']);
+const emit = defineEmits(['locate', 'jump', 'select-model', 'change-reasoning', 'ask', 'close', 'promote', 'open', 'delete', 'stop', 'delete-round']);
 const partial = ref('');
 const toolbar = ref(null);
 const popup = ref(null);
@@ -194,6 +196,12 @@ const assistantSelector = '[data-role="assistant"][data-node-id]';
 
 // 同轮的两条消息共享节点，追问链只沿父节点回溯。
 const tree = computed(() => indexTurns(props.treeMessages));
+const existingBranch = computed(() => {
+  for (const turn of [...(context.value?.turns || [])].reverse()) {
+    const branch = tree.value.ordinary.get(turn.id)?.[0];
+    if (branch) return branch;
+  }
+});
 const answers = computed(() => new Map(
   props.treeMessages.filter(m => m.role === 'assistant').map(m => [m.nodeId, m])
 ));
@@ -599,6 +607,19 @@ watch(context, (current, previous) => {
 watch(() => props.inlineJump, request => {
   const viewport = history.value;
   if (!request || !viewport) return;
+  updateTargets();
+  syncHighlight();
+  const mark = activeMark.value;
+  const target = mark || targets.value.get(context.value?.source);
+  if (target && props.container) {
+    const rect = target.getBoundingClientRect();
+    const box = props.container.getBoundingClientRect();
+    const top = props.container.scrollTop + rect.top - box.top - (mark ? (box.height - rect.height) / 2 : 0);
+    emit('locate', props.container, top);
+    mark?.animate?.([{ backgroundColor: '#ffcf54' }, { backgroundColor: 'transparent' }],
+      { duration: 550, iterations: 2 });
+    nextTick(panel.placePopup);
+  }
   const question = [...messageContent.value.querySelectorAll('.inline-question')]
     .find(el => el.dataset.questionId === request.questionId);
   if (!question) return;

@@ -106,7 +106,7 @@ test('inline follow-ups jump to the source answer, not to a path containing the 
   await view.jump('g');
   assert.equal(view.openId.value, 'g');
   assert.equal(view.activeId.value, 'c');
-  assert.deepEqual(view.calls, [['scroll', 3]]);
+  assert.deepEqual(view.calls, []);
   assert.deepEqual(view.siblings.value.get('b').map(m => m.nodeId), ['c']);
   await view.stage('g');
   assert.equal(view.parentId.value, 'g');
@@ -140,9 +140,9 @@ test('inline jumps keep the selected descendant, otherwise use the latest valid 
   await view.jump('a');
   assert.equal(view.inlineJump.value, null);
   await view.jump('promoted');
-  assert.equal(view.openId.value, '');
-  assert.equal(view.inlineJump.value, null);
-  assert.equal(view.activeId.value, 'ordinary');
+  assert.equal(view.openId.value, 'promoted');
+  assert.equal(view.inlineJump.value.questionId, 'promoted');
+  assert.equal(view.activeId.value, 'c');
 });
 
 test('pins use a node to choose the path and an old index only to distinguish question from answer', async () => {
@@ -237,14 +237,16 @@ test('an inline chain with an ordinary child is navigable, including each inline
   assert.equal(graph.source('f'), 'b');
   assert.equal(graph.source('g'), 'b');
   assert.equal(graph.tip('a'), 'c');
-  await view.jump('f');
+  const branch = view.siblings.value.get('b')[1];
+  assert.equal(branch.start, 'f');
+  await view.jump(branch);
   assert.deepEqual(view.calls, [['load', 'one', 'promoted'], ['scroll', 4]]);
-  await view.jump('g');
+  await view.jump({ nodeId: 'promoted', start: 'g' });
   assert.deepEqual(view.calls.at(-1), ['scroll', 6]);
   assert.equal(view.openId.value, '');
   await view.jump('b');
   assert.deepEqual(view.calls.at(-1), ['scroll', 2]);
-  assert.equal(view.parentId.value, 'promoted');
+  assert.equal(view.parentId.value, 'c');
 });
 
 test('cancelling after a stopped fork at the active tip never resurrects optimistic rows', async () => {
@@ -273,4 +275,31 @@ test('inline deletion returns to the parent or closes without changing the main 
   assert.equal(view.draft.value, 'unsent');
   assert.ok(view.treeMessages.value.some(m => m.nodeId === 'other'));
   assert.deepEqual(view.calls, [['round', 'one', 'g'], ['load', 'one', 'c'], ['round', 'one', 'f'], ['load', 'one', 'c']]);
+});
+
+test('a promoted thread retains an empty original path, even after nested navigation and branch deletion', async () => {
+  const view = setup();
+  view.treeMessages.value.push(...turn('x', 'c', 'inline'), ...turn('y', 'x'),
+    ...turn('z', 'y', 'inline'), ...turn('w', 'z'));
+  const [original, branch] = view.siblings.value.get('c');
+  assert.equal(original.nodeId, 'c');
+  await view.jump(branch);
+  assert.equal(view.parentId.value, 'y');
+  await view.jump(view.siblings.value.get('y')[1]);
+  assert.equal(view.parentId.value, 'w');
+  await view.jump('z');
+  assert.equal(view.parentId.value, 'y');
+  assert.equal(view.openId.value, 'z');
+  await view.jump(original.nodeId);
+  assert.equal(view.parentId.value, 'c');
+  assert.equal(view.draft.value, 'unsent');
+  await view.jump(branch);
+  await view.jump('x');
+  assert.equal(view.openId.value, 'x');
+  assert.equal(view.parentId.value, 'c');
+  await view.jump(branch);
+  await view.remove('y');
+  assert.equal(view.parentId.value, 'c');
+  assert.ok(view.treeMessages.value.some(m => m.nodeId === 'x'));
+  assert.ok(!view.treeMessages.value.some(m => m.nodeId === 'y'));
 });

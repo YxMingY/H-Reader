@@ -526,3 +526,31 @@ test('late diagram layout follows while at the bottom, pauses on upward scroll a
   resize();
   assert.equal(history.scrollTop, 500);
 });
+
+test('index navigation centers and flashes the original quote and keeps branch replies out of the popup', async t => {
+  let position, jump, flashed = false;
+  const view = mount(t, {
+    treeMessages: [...rootMessages, ...turn('a', 'root', '第一问', '回答'),
+      ...turn('b', 'a', '分支追问', '分支回答').map(row => ({ ...row, kind: '' }))],
+    onLocate: (_, top) => { position = top; },
+    onJump: target => { jump = target; },
+  });
+  await nextTick();
+  const rect = { top: 800, bottom: 820, height: 20, width: 60, left: 120 };
+  const mark = {
+    dataset: { askRoots: '["a"]' }, isConnected: true,
+    classList: { toggle() {}, contains: () => true },
+    getClientRects: () => [rect], getBoundingClientRect: () => rect,
+    animate() { flashed = true; },
+  };
+  view.props.container.scrollTop = 50;
+  view.source.querySelectorAll = () => [mark];
+  Object.assign(view.props, { openId: 'a', inlineJump: { questionId: 'a' } });
+  await nextTick();
+  assert.equal(position, 510);
+  assert.ok(flashed);
+  assert.ok(view.byText('第一问'));
+  assert.equal(view.byText('分支追问'), undefined);
+  view.byText('进入已有分支').props.onClick();
+  assert.deepEqual(jump, { nodeId: 'b', start: 'a' });
+});
