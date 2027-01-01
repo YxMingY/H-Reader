@@ -539,3 +539,53 @@ func TestReasoningSettingsAreValidatedAndPersisted(t *testing.T) {
 		t.Fatalf("provider error changed the saved selections: %+v", got)
 	}
 }
+
+func TestDeleteAPIProfile(t *testing.T) {
+	legacyAPIConfig(t)
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := newChatService(cfg, llmkit.NewClient)
+	add := func(name string) config.APISelection {
+		t.Helper()
+		view, err := service.SaveAPIProfile(APIProfileInput{
+			Name: name, Provider: "aliyun", APIKey: name, Models: []string{"vendor/model"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return config.APISelection{ProfileID: view.Profiles[len(view.Profiles)-1].ID, Model: "vendor/model", OutputLimit: 128}
+	}
+	first, second := add("first"), add("second")
+	if _, err := service.SaveAPISelections(APISelections{Sidebar: first, Inline: second}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := service.DeleteAPIProfile(first.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Profiles) != 1 || view.Selections != (APISelections{Inline: second}) ||
+		service.sidebar.client != nil || service.inline.client == nil ||
+		len(view.Preferences) != 1 || view.Preferences["inline/"+second.ProfileID+"/"+second.Model] != second {
+		t.Fatalf("unexpected settings after deletion: %+v", view)
+	}
+	if _, err := service.DeleteAPIProfile(first.ProfileID); err == nil {
+		t.Fatal("accepted stale profile ID")
+	}
+	if _, err := service.SaveAPISelections(APISelections{Sidebar: second, Inline: second}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.DeleteAPIProfile(second.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reloaded.ReadAPISettings()
+	if len(got.Profiles) != 0 || len(got.Preferences) != 0 || got.Sidebar != (config.APISelection{}) ||
+		got.Inline != (config.APISelection{}) || service.sidebar.client != nil || service.inline.client != nil {
+		t.Fatal("last profile or its routes survived deletion")
+	}
+}

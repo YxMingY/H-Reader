@@ -153,6 +153,35 @@ func (c *ChatService) SaveAPIProfile(input APIProfileInput) (APISettingsView, er
 	return c.refreshAPISettingsLocked(), nil
 }
 
+func (c *ChatService) DeleteAPIProfile(id string) (APISettingsView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := c.config.UpdateAPISettings(func(settings *config.APISettings) error {
+		index := slices.IndexFunc(settings.Profiles, func(profile config.APIProfile) bool {
+			return profile.ID == id
+		})
+		if id == "" || index < 0 {
+			return errors.New("此供应商配置已不存在，请重新打开设置")
+		}
+		settings.Profiles = slices.Delete(settings.Profiles, index, index+1)
+		for _, selection := range []*config.APISelection{&settings.Sidebar, &settings.Inline} {
+			if selection.ProfileID == id {
+				*selection = config.APISelection{}
+			}
+		}
+		for key, preference := range settings.Preferences {
+			if preference.ProfileID == id {
+				delete(settings.Preferences, key)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return APISettingsView{}, err
+	}
+	return c.refreshAPISettingsLocked(), nil
+}
+
 func customAPIBaseURL(input string) (string, error) {
 	addr, err := url.Parse(strings.TrimSpace(input))
 	if err != nil || (addr.Scheme != "http" && addr.Scheme != "https") || addr.Hostname() == "" ||

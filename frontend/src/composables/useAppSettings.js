@@ -78,6 +78,7 @@ export function useAppSettings({ chatService }) {
     }
   };
 
+  const deleteApiProfile = (id) => save(() => chatService.DeleteAPIProfile(id));
   const saveApiProfile = (profile) => save(() => chatService.SaveAPIProfile(profile));
 
   const saveReasoningLevel = (route, reasoningLevel) => save(() => {
@@ -111,6 +112,7 @@ export function useAppSettings({ chatService }) {
     loadApiSettings,
     toggleSettings,
     saveApiProfile,
+    deleteApiProfile,
     saveApiSelections,
     saveReasoningLevel,
     saveSidebarModel: selection => saveModel('sidebar', selection),

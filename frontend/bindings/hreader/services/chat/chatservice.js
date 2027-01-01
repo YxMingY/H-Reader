@@ -67,6 +67,16 @@ export function CreateSession(scopeType, bookPath, title) {
 }
 
 /**
+ * @param {string} id
+ * @returns {$CancellablePromise<$models.APISettingsView>}
+ */
+export function DeleteAPIProfile(id) {
+    return $Call.ByID(1105904845, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType2($result);
+    }));
+}
+
+/**
  * DeleteEmptySession discards a draft only if no messages have been saved.
  * @param {string} scopeType
  * @param {string} bookPath

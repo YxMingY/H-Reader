@@ -191,7 +191,19 @@
                     <strong>{{ profile.name }}</strong>
                     <small>{{ providers[profile.provider] || profile.provider }} · {{ profile.models.length }} 个模型 · {{ profile.hasKey ? '已设置 Key' : '未设置 Key' }}</small>
                   </div>
-                  <button class="settings-button secondary" type="button" :disabled="saving" @click="editProfile(profile)" :aria-label="`编辑 ${profile.name}`">编辑</button>
+                  <div class="profile-actions">
+                    <button type="button" title="编辑" :aria-label="`编辑 ${profile.name}`" :disabled="saving" @click="editProfile(profile)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M15 5l4 4M3 21l5-1L21 7a2.8 2.8 0 0 0-4-4L4 16z" />
+                      </svg>
+                    </button>
+                    <button type="button" class="delete-profile" title="删除" :aria-label="`删除 ${profile.name}`"
+                      :disabled="saving || editing || selectionChanged" @click="confirmDeleteProfile(profile)">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7" />
+                      </svg>
+                    </button>
+                  </div>
                 </li>
               </ul>
               <button v-if="!editing" class="settings-button secondary" type="button" :disabled="saving" @click="editProfile()">新增供应商</button>
@@ -359,6 +371,7 @@ const props = defineProps({
   loading: Boolean,
   saving: Boolean,
   error: String,
+  deleteProfile: { type: Function, required: true },
   saveProfile: { type: Function, required: true },
 });
 
@@ -653,6 +666,17 @@ async function close() {
 
 defineExpose({ close });
 
+async function confirmDeleteProfile(profile) {
+  const affected = routes.filter(({ id }) => props.settings.selections[id].profileId === profile.id);
+  const warning = affected.length ? `同时将清空${affected.map(route => route.label).join('和')}的供应商选择。` : '';
+  if (await confirm({
+    title: '删除供应商',
+    message: `确定删除「${profile.name}」及其保存的 API Key 和模型列表吗？${warning}聊天记录将保留。`,
+    confirmText: '删除',
+    cancelText: '取消',
+  })) await props.deleteProfile(profile.id);
+}
+
 async function submitProfile() {
   if (props.saving || draft.value.loadingKey) return;
   addModel();
@@ -933,6 +957,46 @@ const answerSizes = [
   border: 1px solid var(--border-color);
   border-radius: 10px;
   padding: 8px 10px;
+}
+
+.profile-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.profile-actions button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.profile-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.profile-actions button:enabled:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.profile-actions .delete-profile:enabled:hover {
+  color: #dc4545;
+}
+
+.profile-actions svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .profile-row strong, .profile-row small {

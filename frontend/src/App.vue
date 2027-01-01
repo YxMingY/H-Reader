@@ -28,6 +28,7 @@
               :saving="settingsSaving"
               :error="settingsError"
               :save-profile="saveApiProfile"
+              :delete-profile="deleteApiProfile"
               :before-import="beforeImport"
               :before-update="beforeUpdate"
               :after-import="afterImport"
@@ -307,6 +308,7 @@ const {
   loadApiSettings,
   toggleSettings: toggleAppSettings,
   saveApiProfile,
+  deleteApiProfile,
   saveApiSelections,
   saveSidebarModel,
   saveInlineModel,
