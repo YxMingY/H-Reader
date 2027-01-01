@@ -98,10 +98,10 @@ const {
   GoToPage,          // 跳转到指定页
   GoToNextPage,      // 下一页
   GoToPrevPage,      // 上一页
-  ResetLastScrollTop,// 重置滚动位置记录
+  resetPageTracking,// 重置滚动位置记录
   getReadingPosition,
   restoreReadingPosition,
-} = useScrollPage({ readerContainer, totalPages, pdfCanvas, pageContainerRefs, emit });
+} = useScrollPage({ readerContainer, totalPages, pdfCanvas, pageContainerRefs, currentPages, emit });
 
 const {
   open: pdfFindOpen, input: pdfFindInput, query: pdfFindQuery,
@@ -539,7 +539,7 @@ watch([pageWidth, autoFit, currentPage], scheduleViewport, { flush: 'post' });
  * 1. 清除之前的页面数据（ClearPages）
  * 2. 加载新的 PDF 文档（LoadPdfDocument）
  * 3. 等待 Vue 更新 DOM（nextTick）
- * 4. 重置滚动位置记录（ResetLastScrollTop）
+ * 4. 重置滚动位置记录（resetPageTracking）
  * 5. 自适应宽度（FitWidth）
  * 6. 初始化所有页面容器高度（InitPageGeometry）
  *    - 按各页的实际宽高比确定占位，绘制时保持布局稳定
@@ -565,7 +565,7 @@ const loadPdf = async (source) => {
     await nextTick();
     
     // 步骤 3-7: 初始化和布局
-    ResetLastScrollTop();
+    resetPageTracking();
     FitWidth();
     if (!await InitPageGeometry()) return;
     SetupIntersectionObserver();
