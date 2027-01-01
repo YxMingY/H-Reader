@@ -11,8 +11,12 @@
     </div>
     <div v-else-if="selection" ref="toolbar" class="inline-tools" role="toolbar" aria-label="选中文字"
       @pointerdown.prevent>
-      <button type="button" @click="copySelection">复制</button>
-      <button type="button" :disabled="blocked" @click="startAsk">原地问</button>
+      <button type="button" aria-label="复制" title="复制" @click="copySelection">
+        <SelectionActionIcon name="copy" />
+      </button>
+      <button type="button" :disabled="blocked" aria-label="原地问" title="原地问" @click="startAsk">
+        <SelectionActionIcon name="ask-in-place" />
+      </button>
     </div>
     <section v-if="context" ref="popup" class="inline-popup" :style="panel.position.value" v-on="panel.panelEvents" role="dialog" aria-label="原地问">
       <PanelHandles @resize="panel.start" />

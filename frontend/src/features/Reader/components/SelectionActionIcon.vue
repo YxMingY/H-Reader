@@ -5,7 +5,11 @@ defineProps({ name: { type: String, required: true } });
 <template>
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <g v-if="name === 'highlight'">
+    <g v-if="name === 'copy'">
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2" />
+    </g>
+    <g v-else-if="name === 'highlight'">
       <path d="m4 16 3 3 3-1 10-10-5-5L5 13zM12 6l5 5" />
       <path d="M3 22h18" stroke="#d9a921" stroke-width="2.5" />
     </g>

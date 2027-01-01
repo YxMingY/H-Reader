@@ -738,6 +738,7 @@ const handleReaderContextMenu = (event) => {
   const point = { x: event.clientX, y: event.clientY };
   actions.unshift({
     id: 'pdf-sidebar-ask',
+    icon: 'sidebar-chat',
     label: '在侧栏提问',
     run: async () => {
       const pdfAnchor = await pdfEvidence.captureLocation('', point);

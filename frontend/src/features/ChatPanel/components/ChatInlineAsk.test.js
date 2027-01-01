@@ -129,6 +129,7 @@ function mount(t, initial = {}) {
     .filter(Boolean)
     .map(row => row.children.filter(node => node.type === 'button'));
   const byType = type => find(node => node.type === type);
+  const tool = label => find(node => node.type === 'button' && node.props['aria-label'] === label);
   const byText = text => find(node => node.text === text);
   function select(end = source) {
     const range = {
@@ -157,7 +158,7 @@ function mount(t, initial = {}) {
   }
   const clickQuote = (...ids) => quoteEvent('click', ids);
   const rightClick = (...ids) => quoteEvent('contextmenu', ids);
-  return { byType, byText, actionRows, source, props, calls, select, ask, find, clickQuote, rightClick, observers };
+  return { byType, tool, byText, actionRows, source, props, calls, select, ask, find, clickQuote, rightClick, observers };
 }
 
 test('right click offers only the trash icon and deletes the whole thread after confirmation', async t => {
@@ -209,12 +210,18 @@ test('overlapping marks require choosing a root and busy chats block deletion', 
 test('only a selection inside one answer offers copy and inline ask', async t => {
   const view = mount(t);
   await view.select({ closest: () => null });
-  assert.equal(view.byText('原地问'), undefined);
+  assert.equal(view.tool('原地问'), undefined);
   await view.select();
-  view.byText('复制').props.onClick();
+  for (const [label, icon] of [['复制', 'copy'], ['原地问', 'ask-in-place']]) {
+    const button = view.tool(label);
+    assert.equal(button.props.title, label);
+    assert.equal(button.text, '');
+    assert.equal(button.children[0].props.name, icon);
+  }
+  view.tool('复制').props.onClick();
   assert.equal(window.copied, '权重');
   await view.select();
-  view.byText('原地问').props.onClick();
+  view.tool('原地问').props.onClick();
   await nextTick();
   assert.equal(view.byType('blockquote').text, '权重');
   await view.ask(' 什么意思？ ');
@@ -269,7 +276,7 @@ test('markers reopen the last inline turn, excluding siblings and tombstones', a
 test('a saved turn replaces the streaming placeholder and becomes the next parent', async t => {
   const view = mount(t);
   await view.select();
-  view.byText('原地问').props.onClick();
+  view.tool('原地问').props.onClick();
   await nextTick();
   await view.ask('权重是什么？');
   Object.assign(view.props, { sending: true, streamText: '部分回答' });
@@ -287,7 +294,7 @@ test('a saved turn replaces the streaming placeholder and becomes the next paren
 test('switching paths discards a draft anchored to a hidden answer', async t => {
   const view = mount(t);
   await view.select();
-  view.byText('原地问').props.onClick();
+  view.tool('原地问').props.onClick();
   await nextTick();
   view.props.messages = [];
   await nextTick();
@@ -369,7 +376,7 @@ test('only the inline stream can stop, continuation preserves a separate draft',
 test('drag and resize stay fixed during streaming and reset to the selection', async t => {
   const view = mount(t);
   await view.select();
-  view.byText('原地问').props.onClick();
+  view.tool('原地问').props.onClick();
   await nextTick();
   const panel = view.byType('section');
   const grip = view.byType('header');
