@@ -408,33 +408,6 @@ export function SetInlineUnderlineHidden(bookPath, id, hidden) {
 }
 
 /**
- * @param {string} scopeType
- * @param {string} bookPath
- * @param {string} sessionID
- * @param {number} budget
- * @returns {$CancellablePromise<$models.SessionContext>}
- */
-export function SetSessionContextBudget(scopeType, bookPath, sessionID, budget) {
-    return $Call.ByID(965985315, scopeType, bookPath, sessionID, budget).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType11($result);
-    }));
-}
-
-/**
- * @param {string} scopeType
- * @param {string} bookPath
- * @param {string} sessionID
- * @param {number} input
- * @param {number} output
- * @returns {$CancellablePromise<$models.SessionContext>}
- */
-export function SetSessionLimits(scopeType, bookPath, sessionID, input, output) {
-    return $Call.ByID(622294575, scopeType, bookPath, sessionID, input, output).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType11($result);
-    }));
-}
-
-/**
  * StartInlineQuestion acknowledges registration before the frontend can
  * request cancellation and reports the result on request-specific events.
  * @param {string} bookPath
@@ -562,4 +535,3 @@ const $$createType7 = $Create.Array($$createType1);
 const $$createType8 = $models.ChatSessionDetail.createFrom;
 const $$createType9 = llmkit$0.ContextPreview.createFrom;
 const $$createType10 = book$0.BookInfo.createFrom;
-const $$createType11 = $models.SessionContext.createFrom;

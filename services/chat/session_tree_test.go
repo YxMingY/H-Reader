@@ -334,12 +334,7 @@ func TestTreeCompactionAcrossReloadAndBranchSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := session.SessionID
-	budget := func(limit int) {
-		t.Helper()
-		if _, err := svc.SetSessionContextBudget("library", "", id, limit); err != nil {
-			t.Fatal(err)
-		}
-	}
+	budget := func(limit int) { svc.sidebar.input = limit - sidebarOutputReserve }
 	send := func(q PDFQuestion, forbidden, wantSummary string, requireCompression bool) string {
 		t.Helper()
 		q.SessionID = id

@@ -258,8 +258,8 @@ func (c *ChatService) sendInlineQuestionWithPDF(ctx context.Context, bookPath, i
 	if route.output == 0 {
 		route.output = inlineMaxOutputTokens
 	}
-	conv.SetContextBudget(effectiveSidebarBudget(route, nil))
-	conv.SetMaxTokens(outputLimit(route, nil))
+	conv.SetContextBudget(effectiveSidebarBudget(route))
+	conv.SetMaxTokens(outputLimit(route))
 	prompts, err := c.systemPrompts()
 	if err != nil {
 		return InlineConversation{}, err

@@ -83,7 +83,7 @@ func (c *ChatService) SendMessageInSession(scopeType, bookPath, sessionID, messa
 		return "", err
 	}
 	conv.SetSystemPrompt(prompts.Sidebar)
-	configureConversationBudget(conv, c.sidebar, stored)
+	configureConversationBudget(conv, c.sidebar)
 
 	for _, imgPath := range imagePaths {
 		conv.AddImage(imgPath)
@@ -238,7 +238,7 @@ func (c *ChatService) runSessionQuestion(parent context.Context, scopeType, book
 	if !pdf {
 		conv.SetSystemPrompt(prompts.Sidebar)
 	}
-	configureConversationBudget(conv, c.sidebar, stored)
+	configureConversationBudget(conv, c.sidebar)
 
 	for _, imgPath := range q.Images {
 		conv.AddImage(imgPath)

@@ -182,7 +182,7 @@ func (s *storedChatSession) detail(c *ChatService, tip string) (ChatSessionDetai
 		path[i].ModelTurn = nil
 	}
 	return ChatSessionDetail{
-		Context: c.sessionContext(s), Summary: summaryFromStoredSession(s),
+		Context: c.sessionContext(), Summary: summaryFromStoredSession(s),
 		Messages: path, TreeMessages: visible, LLMState: view.LLMStateJSON,
 	}, nil
 }

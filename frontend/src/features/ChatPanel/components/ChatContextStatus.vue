@@ -1,5 +1,4 @@
 <script setup>
-import TokenLimit from '../../../components/TokenLimit.vue';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -12,14 +11,11 @@ const props = defineProps({
   usage: { type: Array, default: () => [] },
   busy: Boolean,
 });
-const emit = defineEmits(['change-budget']);
 
 const bar = ref(null);
-const budgetButton = ref(null);
+const contextButton = ref(null);
 let leaveTimer;
 const open = ref('');
-const input = ref(0);
-const output = ref(0);
 const format = new Intl.NumberFormat('zh-CN');
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -81,10 +77,6 @@ watch(open, (mode, previous, cleanup) => {
 function showPanel(mode) {
   clearTimeout(leaveTimer);
   if (props.busy || open.value === 'pinned') return;
-  if (!open.value) {
-    input.value = props.settings.inputOverride || 0;
-    output.value = props.settings.outputOverride || 0;
-  }
   open.value = mode;
 }
 
@@ -104,13 +96,6 @@ function togglePanel() {
   else showPanel('pinned');
 }
 
-function applyLimits() {
-  if (props.busy) return;
-  open.value = '';
-  budgetButton.value?.focus();
-  emit('change-budget', { input: input.value, output: output.value });
-}
-
 function closeOnOutside(event) {
   if (open.value && !bar.value?.contains(event.target)) open.value = '';
 }
@@ -118,7 +103,7 @@ function closeOnOutside(event) {
 function closeOnEscape(event) {
   if (!open.value || event.key !== 'Escape') return;
   open.value = '';
-  budgetButton.value?.focus();
+  contextButton.value?.focus();
 }
 
 watch(() => props.settings.sessionId, () => { open.value = ''; });
@@ -132,7 +117,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="bar" class="chat-context-status" @keydown="closeOnEscape">
     <button
-      ref="budgetButton"
+      ref="contextButton"
       type="button"
       class="context-trigger context-size"
       :class="{ 'context-warning': mayCompact }"
@@ -183,12 +168,6 @@ onBeforeUnmount(() => {
         <div v-if="timing.firstTextMs != null">首字等待（最后一次请求）<span>{{ duration(timing.firstTextMs) }}</span></div>
         <div v-if="timing.textSpanMs != null">正文输出<span>{{ duration(timing.textSpanMs) }}</span></div>
       </section>
-      <form @submit.prevent="applyLimits">
-        <strong>本会话额度</strong>
-        <TokenLimit label="本会话输入上限" hint="跟随模型设置" input :value="input" @change="input = $event" />
-        <TokenLimit label="本会话输出上限" hint="跟随模型设置" :max="settings.maxOutputLimit" :value="output" @change="output = $event" />
-        <button type="submit" :disabled="busy" class="apply">应用</button>
-      </form>
     </div>
   </div>
 </template>
@@ -284,10 +263,9 @@ onBeforeUnmount(() => {
 .usage-details .capacity, .usage-details .actual { padding-left: 0; }
 .usage-details .capacity { margin-bottom: 8px; }
 .usage-details .actual { margin-top: 8px; }
-.usage-details + .usage-details, .context-popover form { border-top: 1px solid var(--reader-line); margin-top: 10px; padding-top: 10px; }
+.usage-details + .usage-details { border-top: 1px solid var(--reader-line); margin-top: 10px; padding-top: 10px; }
 
 
-.apply { background: var(--reader-accent); color: white; padding: 5px 14px; margin-top: 10px; border: 0; border-radius: 6px; cursor: pointer; }
 
 ol {
   margin: 4px 0 0;

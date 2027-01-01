@@ -8,25 +8,23 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"hreader/llmkit"
 )
 
-func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) {
+func TestSidebarContextReportsModelCapacity(t *testing.T) {
 	routes := []struct {
 		config llmkit.Config
 		max    int
-		large  bool
 	}{
-		{llmkit.Config{Provider: llmkit.ProviderDeepSeek, Model: "deepseek-flash"}, 1_048_576, true},
-		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini"}, 128_000, true},
-		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini", BaseURL: "https://example.test/v1"}, customSidebarBudget, true},
-		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "custom-model", BaseURL: "https://example.test/v1"}, customSidebarBudget, true},
-		{llmkit.Config{Provider: llmkit.ProviderDeepSeek, Model: "custom-model", BaseURL: "https://example.test/v1"}, customSidebarBudget, true},
-		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "unknown-model"}, customSidebarBudget, true},
+		{llmkit.Config{Provider: llmkit.ProviderDeepSeek, Model: "deepseek-flash"}, 1_048_576},
+		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini"}, 128_000},
+		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini", BaseURL: "https://example.test/v1"}, customSidebarBudget},
+		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "custom-model", BaseURL: "https://example.test/v1"}, customSidebarBudget},
+		{llmkit.Config{Provider: llmkit.ProviderDeepSeek, Model: "custom-model", BaseURL: "https://example.test/v1"}, customSidebarBudget},
+		{llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "unknown-model"}, customSidebarBudget},
 	}
 	for _, tc := range routes {
 		route := apiRoute{config: tc.config}
@@ -34,70 +32,24 @@ func TestSidebarContextAllowsCustomLimitsWithinKnownModelCapacity(t *testing.T) 
 		if maximum != tc.max {
 			t.Fatalf("%+v: got maximum %d, want %d", tc.config, maximum, tc.max)
 		}
-		custom := outputLimit(route, nil) + 7001
 		service := &ChatService{sidebar: route}
 		wantCapacity := maximum
 		if maximum == customSidebarBudget {
 			wantCapacity = 0
 		}
-		for _, session := range []*storedChatSession{nil, {ContextBudget: custom, ContextOutputReserve: outputLimit(route, nil), OutputOverride: 8192}} {
-			if got := service.sessionContext(session).ModelCapacity; got != wantCapacity {
-				t.Fatalf("%+v: model capacity %d, want %d", tc.config, got, wantCapacity)
-			}
-		}
-		if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: custom, ContextOutputReserve: outputLimit(route, nil)}); got != custom {
-			t.Fatalf("custom limit changed from %d to %d", custom, got)
-		}
-		for _, invalid := range []int{8191, maximum + 1} {
-			if got := effectiveSidebarBudget(route, &storedChatSession{ContextBudget: invalid}); got != min(defaultSidebarBudget, maximum) {
-				t.Fatalf("invalid total %d should fall back to default, got %d", invalid, got)
-			}
-		}
-		if slices.Contains(sidebarBudgets(maximum, sidebarOutputReserve), sidebarOutputReserve+65_536) != tc.large {
-			t.Fatalf("unexpected 64K input preset for %+v", tc.config)
+		if got := service.sessionContext().ModelCapacity; got != wantCapacity {
+			t.Fatalf("model capacity %d, want %d", got, wantCapacity)
 		}
 	}
 }
 
-func TestCustomProviderContextSupportsLargeLimitsAndPersistence(t *testing.T) {
-	isolatedAPIConfig(t)
-	service := &ChatService{sidebar: apiRoute{config: llmkit.Config{
-		Provider: llmkit.ProviderOpenAI, BaseURL: "https://example.test/v1", Model: "custom-model",
-	}}}
-	session, err := service.CreateSession("library", "", "Large context")
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope, err := service.resolveScope("library", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored, err := service.loadStoredSession(scope, session.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := service.sessionContext(stored); !got.Unlimited || got.MaxInputLimit < 1_048_576 {
-		t.Fatalf("unexpected default or maximum: %+v", got)
-	}
+func TestCustomProviderContextSupportsLargeLimits(t *testing.T) {
+	service := &ChatService{}
 	for _, input := range []int{65_536, 131_072, 262_144, 524_288, 1_048_576, 200_000} {
-		got, err := service.SetSessionContextBudget("library", "", session.SessionID, input+sidebarOutputReserve)
-		if err != nil || got.InputLimit != input {
-			t.Fatalf("set input limit %d: %+v, %v", input, got, err)
+		service.sidebar.input = input
+		if got := service.sessionContext().InputLimit; got != input {
+			t.Fatalf("model input limit %d, want %d", got, input)
 		}
-		restarted := &ChatService{sidebar: service.sidebar}
-		restored, err := restarted.loadStoredSession(scope, session.SessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := restarted.sessionContext(restored).InputLimit; got != input {
-			t.Fatalf("restored limit %d, want %d", got, input)
-		}
-	}
-	if !slices.Contains(sidebarBudgets(customSidebarBudget, sidebarOutputReserve), 1_048_576+sidebarOutputReserve) {
-		t.Fatal("1M input preset missing")
-	}
-	if _, err := service.SetSessionContextBudget("library", "", session.SessionID, customSidebarBudget+1); err == nil {
-		t.Fatal("accepted input beyond custom maximum")
 	}
 }
 
@@ -129,7 +81,8 @@ func TestSessionPreviewUsesSavedHistoryAndCurrentPDFWithoutWriting(t *testing.T)
 	}
 	state, _ := json.Marshal(map[string]any{"turns": turns})
 	stored.LLMStateJSON = string(state)
-	stored.ContextBudget = 12_288 + sidebarOutputReserve
+	service.sidebar.input = 12_288
+	stored.ContextBudget = 1_048_576 + sidebarOutputReserve
 	stored.ContextOutputReserve = sidebarOutputReserve
 	if err := service.persistSession(scope, stored); err != nil {
 		t.Fatal(err)
@@ -200,19 +153,14 @@ func TestEmptySessionPreviewDoesNotInventImageQuestion(t *testing.T) {
 
 func TestSidebarDefaultInputHasNoAppLimit(t *testing.T) {
 	service := &ChatService{}
-	settings := service.sessionContext(&storedChatSession{})
+	settings := service.sessionContext()
 	if !settings.Unlimited || settings.OutputLimit != 32_768 {
 		t.Fatalf("unexpected default context: %+v", settings)
 	}
 
-	// A previously chosen limit remains a per-session preference.
-	settings = service.sessionContext(&storedChatSession{ContextBudget: 12_288 + 4096})
-	if settings.InputLimit != 12_288 {
-		t.Fatalf("saved input limit changed: %+v", settings)
-	}
 }
 
-func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
+func TestSidebarOutputReserve(t *testing.T) {
 	for _, tc := range []struct {
 		level   string
 		reserve int
@@ -225,25 +173,8 @@ func TestSidebarOutputReserveAndSavedInput(t *testing.T) {
 			t.Fatal(err)
 		}
 		service := &ChatService{sidebar: apiRoute{config: cfg, client: client}}
-		for _, saved := range []struct {
-			session storedChatSession
-			input   int
-		}{
-			{storedChatSession{}, customSidebarBudget - 32768},
-			{storedChatSession{ContextBudget: 8192}, 4096},
-			{storedChatSession{ContextBudget: 32_768 + 8192, ContextOutputReserve: 8192}, 32_768},
-		} {
-			got := service.sessionContext(&saved.session)
-			if got.InputLimit != saved.input || got.Budget != saved.input+tc.reserve || got.MinInputLimit != 4096 {
-				t.Fatalf("%q: unexpected context %+v", tc.level, got)
-			}
-		}
-	}
-	service := &ChatService{sidebar: apiRoute{config: llmkit.Config{Provider: llmkit.ProviderOpenAI, Model: "gpt-4o-mini"}}}
-	for total, input := range map[int]int{8192: 4096, 32_768: 28_672, 128_000: 111_616} {
-		got := service.sessionContext(&storedChatSession{ContextBudget: total})
-		if got.InputLimit != input || got.Budget != input+16384 {
-			t.Fatalf("legacy total %d: unexpected context %+v", total, got)
+		if got := service.sessionContext(); got.OutputLimit != tc.reserve || !got.Unlimited {
+			t.Fatalf("%q: unexpected context %+v", tc.level, got)
 		}
 	}
 }
@@ -314,8 +245,8 @@ func TestSelectionPreviewMatchesPreparedUserMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		conv := (&llmkit.Client{}).NewBudgetConversation()
-		configureConversationBudget(conv, apiRoute{}, nil)
-		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar, nil), sidebarProtectedRounds)
+		configureConversationBudget(conv, apiRoute{})
+		conv.SetContextBudget(effectiveSidebarBudget(service.sidebar), sidebarProtectedRounds)
 		conv.SetSystemPrompt(pdfSystemPrompt(defaultSidebarPrompt, request))
 		conv.AddText(pdfSelectionMessage(request))
 		evidence, _, _ := preparePDFQuestion(request)
@@ -365,7 +296,7 @@ func TestPDFPreviewCountsScreenshotCoordinates(t *testing.T) {
 	}
 }
 
-func TestSessionOverridesAndRestoringModelSettings(t *testing.T) {
+func TestHistoricalSessionUsesCurrentModelLimits(t *testing.T) {
 	isolatedAPIConfig(t)
 	svc := &ChatService{sidebar: apiRoute{output: 50000}}
 	session, err := svc.CreateSession("library", "", "limits")
@@ -373,21 +304,26 @@ func TestSessionOverridesAndRestoringModelSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := session.SessionID
-	ctx, err := svc.SetSessionLimits("library", "", id, 0, 12345)
-	if err != nil || !ctx.Unlimited || ctx.OutputLimit != 12345 {
-		t.Fatalf("%+v %v", ctx, err)
+	scope, err := svc.resolveScope("library", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	scope, _ := svc.resolveScope("library", "")
 	saved, err := svc.loadStoredSession(scope, id)
-	if err != nil || svc.sessionContext(saved).OutputLimit != 12345 {
-		t.Fatal("override not restored", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx, err = svc.SetSessionLimits("library", "", id, 65536, 0)
-	if err != nil || ctx.InputLimit != 65536 || ctx.OutputLimit != 50000 {
-		t.Fatalf("%+v %v", ctx, err)
+	saved.ContextBudget, saved.ContextOutputReserve, saved.OutputOverride = 20480, 8192, 8192
+	if err := svc.persistSession(scope, saved); err != nil {
+		t.Fatal(err)
 	}
-	ctx, err = svc.SetSessionLimits("library", "", id, 0, 0)
-	if err != nil || !ctx.Unlimited || ctx.OutputOverride != 0 {
-		t.Fatalf("%+v %v", ctx, err)
+	for _, input := range []int{65536, 131072} {
+		svc.sidebar.input = input
+		detail, err := svc.LoadSessionPath("library", "", id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := detail.Context; got.InputLimit != input || got.OutputLimit != 50000 {
+			t.Fatalf("legacy session ignored model limits: %+v", got)
+		}
 	}
 }

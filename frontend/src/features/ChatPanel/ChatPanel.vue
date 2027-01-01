@@ -119,8 +119,7 @@
         :usage="lastAnswer?.modelUsage || []"
         :timing="lastTiming?.nodeId === lastAnswer?.nodeId ? lastTiming : null"
         :preview="contextPreview"
-        :busy="sending || changingContextBudget || switchingModel"
-        @change-budget="updateContextBudget"
+        :busy="sending || switchingModel"
       >
         <PdfReadingMode v-if="scopeType === 'book' && readerRef" />
         <ShelfReadingMode v-else-if="scopeType === 'library' && (shelfId || globalChats) && !readOnly" :global-chats="globalChats" :allowed="shelfAllowed" @change="shelfAllowed = $event" />
@@ -478,7 +477,6 @@ const {
 } = useChatStream(activeSessionId, sending, messages, errorMessage, loadSessionKeepingScroll, refreshSessions, scrollToBottom, createSession, props, draft, attachments, pdfDraftAnchors, pdfToolsEnabled, pdfVisionEnabled, shelfAllowed);
 
 
-const changingContextBudget = ref(false);
 const switchingModel = ref(false);
 
 const viewport = computed(() => messageDisplayRef.value?.messageViewportRef || null);
@@ -486,7 +484,7 @@ watch([viewport, () => messageDisplayRef.value?.messageContentRef], ([container,
   const disconnect = observeSize(container, content);
   if (disconnect) onCleanup(disconnect);
 }, { flush: 'post' });
-const contextBusy = computed(() => sending.value || changingContextBudget.value || returningToSessions.value || loadingMessages.value);
+const contextBusy = computed(() => sending.value || returningToSessions.value || loadingMessages.value);
 const busy = computed(() => contextBusy.value || switchingModel.value || props.savingApiSettings);
 const {
   activeId, currentId, parentId, openId, inlineJump, staging, changingPath, siblings, trackReading,
@@ -596,7 +594,7 @@ async function changeReasoning(level) {
 
 async function selectModel(selection) {
   if (sending.value || switchingModel.value || props.savingApiSettings ||
-      changingContextBudget.value || returningToSessions.value) return;
+      returningToSessions.value) return;
   switchingModel.value = true;
   try {
     if (!await props.saveSidebarModel(selection)) {
@@ -666,27 +664,6 @@ const contextEstimate = computed(() => {
 });
 const mayCompactContext = computed(() => !sending.value && !!(draft.value.trim() || attachments.value.length) && !!contextPreview.value?.willCompact);
 const inputTooLarge = computed(() => !sending.value && !!contextPreview.value?.inputTooLarge);
-
-async function updateContextBudget({ input, output }) {
-  const sessionId = activeSessionId.value;
-  const scope = scopeKey.value;
-  if (!sessionId || sending.value || changingContextBudget.value || switchingModel.value) return;
-  changingContextBudget.value = true;
-  try {
-    const context = await ChatService.SetSessionLimits(props.scopeType, scopeBookPath.value, sessionId, input, output);
-    if (scope === scopeKey.value && sessionId === activeSessionId.value) {
-      sessionContext.value = { sessionId, ...context };
-    }
-  } catch (error) {
-    if (scope === scopeKey.value && sessionId === activeSessionId.value) {
-      errorMessage.value = error?.message || String(error);
-    }
-  } finally {
-    changingContextBudget.value = false;
-  }
-}
-
-
 
 // ========================================
 // 生命周期和监听器

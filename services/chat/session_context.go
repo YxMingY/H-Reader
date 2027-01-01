@@ -12,8 +12,6 @@ import (
 
 const (
 	sidebarProtectedRounds = 6
-	defaultSidebarBudget   = customSidebarBudget
-	legacyOutputReserve    = 4096
 	sidebarOutputReserve   = 32_768
 	minimumSidebarInput    = 4096
 	minimumSidebarBudget   = minimumSidebarInput + sidebarOutputReserve
@@ -21,17 +19,11 @@ const (
 )
 
 type SessionContext struct {
-	ModelCapacity  int   `json:"modelCapacity"` // Zero when the provider's context window is unknown.
-	Unlimited      bool  `json:"unlimited"`
-	OutputLimit    int   `json:"outputLimit"`
-	OutputOverride int   `json:"outputOverride"`
-	MaxOutputLimit int   `json:"maxOutputLimit"`
-	InputOverride  int   `json:"inputOverride"`
-	Budget         int   `json:"budget"`
-	InputLimit     int   `json:"inputLimit"`
-	MinInputLimit  int   `json:"minInputLimit"`
-	MaxInputLimit  int   `json:"maxInputLimit"`
-	Budgets        []int `json:"budgets"`
+	ModelCapacity int  `json:"modelCapacity"` // Zero when the provider's context window is unknown.
+	Unlimited     bool `json:"unlimited"`
+	OutputLimit   int  `json:"outputLimit"`
+	Budget        int  `json:"budget"`
+	InputLimit    int  `json:"inputLimit"`
 }
 
 type ModelRequestUsage struct {
@@ -76,17 +68,6 @@ func maximumSidebarBudget(route apiRoute) int {
 	return customSidebarBudget
 }
 
-func sidebarBudgets(maximum, outputReserve int) []int {
-	var budgets []int
-	for _, input := range []int{4096, 8192, 12_288, 16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576} {
-		budget := input + outputReserve
-		if budget <= maximum {
-			budgets = append(budgets, budget)
-		}
-	}
-	return budgets
-}
-
 func maximumOutput(route apiRoute) int {
 	if maximumSidebarBudget(route) == 128_000 {
 		return 16_384
@@ -94,112 +75,35 @@ func maximumOutput(route apiRoute) int {
 	return maximumSidebarBudget(route) - minimumSidebarInput
 }
 
-func outputLimit(route apiRoute, stored *storedChatSession) int {
+func outputLimit(route apiRoute) int {
 	output := route.output
-	if stored != nil && stored.OutputOverride > 0 {
-		output = stored.OutputOverride
-	}
 	if output <= 0 {
 		output = sidebarOutputReserve
 	}
 	return min(output, maximumOutput(route))
 }
 
-// Old sessions stored input and output as one number.
-func inputOverride(route apiRoute, stored *storedChatSession) int {
-	if stored == nil || stored.ContextBudget <= 0 || stored.ContextBudget > customSidebarBudget {
-		return 0
-	}
-	previous := stored.ContextOutputReserve
-	if previous <= 0 {
-		if stored.ContextBudget < minimumSidebarInput+legacyOutputReserve || stored.ContextBudget > maximumSidebarBudget(route) {
-			return 0
-		}
-		previous = route.client.AnswerMaxTokens(legacyOutputReserve)
-	}
-	return max(minimumSidebarInput, stored.ContextBudget-previous)
-}
-
-func effectiveSidebarBudget(route apiRoute, stored *storedChatSession) int {
+func effectiveSidebarBudget(route apiRoute) int {
 	maximum := maximumSidebarBudget(route)
-	input := inputOverride(route, stored)
-	if input == 0 {
-		input = route.input
-	}
+	input := route.input
 	if input < minimumSidebarInput || input >= maximum {
 		return maximum
 	}
-	return min(input+outputLimit(route, stored), maximum)
+	return min(input+outputLimit(route), maximum)
 }
 
-func (c *ChatService) sessionContext(stored *storedChatSession) SessionContext {
-	budget := effectiveSidebarBudget(c.sidebar, stored)
+func (c *ChatService) sessionContext() SessionContext {
+	budget := effectiveSidebarBudget(c.sidebar)
 	maximum := maximumSidebarBudget(c.sidebar)
-	reserve := outputLimit(c.sidebar, stored)
-	result := SessionContext{Budget: budget, InputLimit: budget - reserve, OutputLimit: reserve, MaxOutputLimit: maximumOutput(c.sidebar),
-		Unlimited: budget == customSidebarBudget, InputOverride: inputOverride(c.sidebar, stored),
-		MinInputLimit: minimumSidebarInput, MaxInputLimit: maximum - reserve, Budgets: sidebarBudgets(maximum, reserve)}
+	reserve := outputLimit(c.sidebar)
+	result := SessionContext{
+		Budget: budget, InputLimit: budget - reserve, OutputLimit: reserve,
+		Unlimited: budget == customSidebarBudget,
+	}
 	if maximum != customSidebarBudget {
 		result.ModelCapacity = maximum
 	}
-	if stored != nil {
-		result.OutputOverride = stored.OutputOverride
-	}
 	return result
-}
-
-func (c *ChatService) SetSessionContextBudget(scopeType, bookPath, sessionID string, budget int) (SessionContext, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.saveLimits(scopeType, bookPath, sessionID, budget, 0, true)
-}
-
-func (c *ChatService) SetSessionLimits(scopeType, bookPath, sessionID string, input, output int) (SessionContext, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.saveLimits(scopeType, bookPath, sessionID, input, output, false)
-}
-
-func (c *ChatService) saveLimits(scopeType, bookPath, sessionID string, input, output int, legacy bool) (SessionContext, error) {
-	scope, err := c.resolveScope(scopeType, bookPath)
-	if err != nil {
-		return SessionContext{}, err
-	}
-	release, err := scope.session(sessionID).BeginActivity()
-	if err != nil {
-		return SessionContext{}, err
-	}
-	defer release()
-	stored, err := c.loadStoredSession(scope, sessionID)
-	if err != nil {
-		return SessionContext{}, err
-	}
-	if legacy {
-		output = stored.OutputOverride
-		reserve := outputLimit(c.sidebar, stored)
-		if input < minimumSidebarInput+reserve {
-			return SessionContext{}, fmt.Errorf("输入上限至少为 %d", minimumSidebarInput)
-		}
-		input -= reserve
-	}
-	if output < 0 || output > maximumOutput(c.sidebar) {
-		return SessionContext{}, fmt.Errorf("输出上限应在 1 到 %d token 之间", maximumOutput(c.sidebar))
-	}
-	stored.OutputOverride = output
-	reserve := outputLimit(c.sidebar, stored)
-	maximum := maximumSidebarBudget(c.sidebar) - reserve
-	if input != 0 && (input < minimumSidebarInput || input > maximum) {
-		return SessionContext{}, fmt.Errorf("输入上限应在 %d 到 %d token 之间", minimumSidebarInput, maximum)
-	}
-	stored.ContextBudget, stored.ContextOutputReserve = 0, 0
-	if input != 0 {
-		stored.ContextBudget = input + reserve
-		stored.ContextOutputReserve = reserve
-	}
-	if err := c.persistSession(scope, stored); err != nil {
-		return SessionContext{}, err
-	}
-	return c.sessionContext(stored), nil
 }
 
 // PreviewSessionQuestion estimates a draft using the same history, PDF evidence
@@ -239,7 +143,7 @@ func (c *ChatService) PreviewSessionQuestion(scopeType, bookPath, sessionID, mes
 			return llmkit.ContextPreview{}, err
 		}
 	}
-	configureConversationBudget(conv, c.sidebar, stored)
+	configureConversationBudget(conv, c.sidebar)
 	prompts, err := c.systemPrompts()
 	if err != nil {
 		return llmkit.ContextPreview{}, err

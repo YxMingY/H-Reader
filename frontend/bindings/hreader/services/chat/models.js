@@ -1770,27 +1770,6 @@ export class SessionContext {
              */
             this["outputLimit"] = 0;
         }
-        if (!("outputOverride" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["outputOverride"] = 0;
-        }
-        if (!("maxOutputLimit" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["maxOutputLimit"] = 0;
-        }
-        if (!("inputOverride" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["inputOverride"] = 0;
-        }
         if (!("budget" in $$source)) {
             /**
              * @member
@@ -1805,27 +1784,6 @@ export class SessionContext {
              */
             this["inputLimit"] = 0;
         }
-        if (!("minInputLimit" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["minInputLimit"] = 0;
-        }
-        if (!("maxInputLimit" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["maxInputLimit"] = 0;
-        }
-        if (!("budgets" in $$source)) {
-            /**
-             * @member
-             * @type {number[]}
-             */
-            this["budgets"] = [];
-        }
 
         Object.assign(this, $$source);
     }
@@ -1836,11 +1794,7 @@ export class SessionContext {
      * @returns {SessionContext}
      */
     static createFrom($$source = {}) {
-        const $$createField10_0 = $$createType34;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("budgets" in $$parsedSource) {
-            $$parsedSource["budgets"] = $$createField10_0($$parsedSource["budgets"]);
-        }
         return new SessionContext(/** @type {Partial<SessionContext>} */($$parsedSource));
     }
 }
