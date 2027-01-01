@@ -808,6 +808,26 @@ blockquote {
 .inline-error {
   color: #b43838;
 }
+.markdown-body :deep(h1) {
+  font-size: 1.35em;
+}
+
+.markdown-body :deep(h2) {
+  font-size: 1.2em;
+}
+
+.markdown-body :deep(h3) {
+  font-size: 1.1em;
+}
+
+.markdown-body :deep(h4) {
+  font-size: 1.05em;
+}
+
+.markdown-body :deep(:is(h5, h6)) {
+  font-size: 1em;
+}
+
 .markdown-body :deep(p) {
   margin: 6px 0;
 }

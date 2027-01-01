@@ -562,15 +562,23 @@ blockquote {
 }
 
 .inline-markdown :deep(h1) {
-  font-size: 1.5em;
+  font-size: 1.35em;
 }
 
 .inline-markdown :deep(h2) {
-  font-size: 1.3em;
+  font-size: 1.2em;
 }
 
 .inline-markdown :deep(h3) {
-  font-size: 1.15em;
+  font-size: 1.1em;
+}
+
+.inline-markdown :deep(h4) {
+  font-size: 1.05em;
+}
+
+.inline-markdown :deep(:is(h5, h6)) {
+  font-size: 1em;
 }
 
 .inline-markdown :deep(p) {
