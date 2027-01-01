@@ -57,6 +57,17 @@ const settle = async () => {
 function mount(t, content = '') {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const frames = new Map();
+  const painted = new WeakMap();
+  t.mock.method(window.HTMLCanvasElement.prototype, 'getContext', function () {
+    const canvas = this;
+    return {
+      drawImage(image, x, y, width, height) {
+        assert.equal(this.globalCompositeOperation, 'copy');
+        assert.deepEqual([x, y, width, height], [0, 0, canvas.width, canvas.height]);
+        painted.set(canvas, image);
+      },
+    };
+  });
   const decode = [];
   t.mock.method(URL, 'createObjectURL', blob => {
     const url = 'blob:test/' + decode.length;
@@ -88,7 +99,7 @@ function mount(t, content = '') {
       await settle();
     },
     frame: () => document.querySelector('.drawing'),
-    image: () => document.querySelector('.drawing img'),
+    image: () => painted.get(document.querySelector('.drawing canvas')) ?? document.querySelector('.drawing img'),
   };
 }
 
@@ -104,6 +115,8 @@ test('a stable frame reserves the root ratio and retains each decoded image thro
   await view.feed('0"/>');
   await view.finish(0);
   const first = view.image();
+  const canvas = frame.querySelector('canvas');
+  assert.deepEqual([canvas.width, canvas.height], [2400, 900]);
   await view.feed('<circ');
   await view.feed('le r="5');
   assert.equal(view.image(), first);
@@ -112,6 +125,7 @@ test('a stable frame reserves the root ratio and retains each decoded image thro
   await view.finish(1);
   const second = view.image();
   assert.notEqual(second, first);
+  assert.equal(frame.firstElementChild, canvas);
   await view.feed(end);
   assert.equal(view.frame(), frame);
   assert.equal(view.image(), second);
@@ -184,7 +198,7 @@ test('independent diagrams survive trailing Markdown and restored history', asyn
   await view.feed(' **说明**\n\n' + start + '<circle/>');
   await view.finish(1);
   assert.equal(view.image(), image);
-  assert.equal(document.querySelectorAll('.drawing img').length, 2);
+  assert.equal(document.querySelectorAll('.drawing canvas').length, 2);
   assert.equal(document.querySelector('strong').textContent, '说明');
   await view.feed(end);
   view.props.streamingMessageIndex = -1;

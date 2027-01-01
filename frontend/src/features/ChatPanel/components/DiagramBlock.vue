@@ -115,6 +115,25 @@ function reset() {
 
 onBeforeUnmount(reset);
 
+function paint(decoded, width, height) {
+  const frame = drawing.value;
+  if (props.language !== 'svg') {
+    frame.replaceChildren(decoded);
+    return;
+  }
+  let canvas = frame.firstElementChild;
+  if (!canvas || canvas.width !== width || canvas.height !== height) {
+    canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+  }
+  // Replace transparent pixels too, without clearing the visible frame first.
+  const ctx = canvas.getContext('2d');
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(decoded, 0, 0, width, height);
+  if (!canvas.parentNode) frame.replaceChildren(canvas);
+}
+
 async function draw(source, preview) {
   // Let the current decode finish. Only the newest waiting frame is useful.
   if (active) {
@@ -134,10 +153,10 @@ async function draw(source, preview) {
       decoded.src = next;
       await decoded.decode();
       if (current !== revision) return;
+      paint(decoded, width, height);
       size = { width, height };
       ratio.value = width + ' / ' + height;
       image = decoded;
-      drawing.value.replaceChildren(decoded);
       renderedSvg = svg;
       replaceImage(next);
       next = undefined;
@@ -270,7 +289,7 @@ async function save() {
 button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; padding: 4px 6px; }
 .drawing { display: block; width: 100%; max-height: 65vh; padding: 0; cursor: zoom-in; background: white; }
 .drawing:disabled { cursor: default; }
-.drawing :deep(img) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.drawing :deep(img), .drawing :deep(canvas) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .more {
   position: absolute; top: 4px; right: 4px; width: 24px; height: 24px;
   display: grid; place-items: center; padding: 0; font: bold 18px/1 system-ui;
