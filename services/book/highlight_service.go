@@ -18,6 +18,7 @@ type HighlightRect struct {
 }
 
 type Highlight struct {
+	Text      string          `json:"text,omitempty"`
 	ID        string          `json:"id"`
 	Color     string          `json:"color"`
 	CreatedAt int64           `json:"createdAt"`
@@ -34,7 +35,7 @@ func (s *HighlightService) GetHighlights(bookPath string) ([]Highlight, error) {
 	return database.Records[Highlight](database.Highlights, hash)
 }
 
-func (s *HighlightService) AddHighlight(bookPath string, rects []HighlightRect) (Highlight, error) {
+func (s *HighlightService) AddHighlight(bookPath string, rects []HighlightRect, text string) (Highlight, error) {
 	if len(rects) == 0 {
 		return Highlight{}, errors.New("没有可高亮的文本")
 	}
@@ -49,7 +50,7 @@ func (s *HighlightService) AddHighlight(bookPath string, rects []HighlightRect) 
 	if err != nil {
 		return Highlight{}, err
 	}
-	highlight := Highlight{ID: uuid.NewString(), Color: "yellow", CreatedAt: time.Now().UnixMilli(), Rects: rects}
+	highlight := Highlight{ID: uuid.NewString(), Color: "yellow", CreatedAt: time.Now().UnixMilli(), Rects: rects, Text: text}
 	if err := database.ChangeRecord(database.Highlights, hash, highlight.ID, func([]byte) (any, error) { return highlight, nil }); err != nil {
 		return Highlight{}, err
 	}

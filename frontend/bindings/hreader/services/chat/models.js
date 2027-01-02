@@ -780,6 +780,20 @@ export class InlineConversationMarker {
         if (/** @type {any} */(false)) {
             /**
              * @member
+             * @type {string | undefined}
+             */
+            this["quote"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["questions"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
              * @type {PDFAnchor | null | undefined}
              */
             this["selection"] = undefined;
@@ -829,10 +843,14 @@ export class InlineConversationMarker {
      * @returns {InlineConversationMarker}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType13;
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("questions" in $$parsedSource) {
+            $$parsedSource["questions"] = $$createField1_0($$parsedSource["questions"]);
+        }
         if ("selection" in $$parsedSource) {
-            $$parsedSource["selection"] = $$createField0_0($$parsedSource["selection"]);
+            $$parsedSource["selection"] = $$createField2_0($$parsedSource["selection"]);
         }
         return new InlineConversationMarker(/** @type {Partial<InlineConversationMarker>} */($$parsedSource));
     }

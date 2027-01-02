@@ -33,6 +33,8 @@ type InlineAnchor struct {
 }
 
 type InlineConversationMarker struct {
+	Quote           string     `json:"quote,omitempty"`
+	Questions       []string   `json:"questions,omitempty"`
 	Selection       *PDFAnchor `json:"selection,omitempty"`
 	UnderlineHidden bool       `json:"underlineHidden,omitempty"`
 	ID              string     `json:"id"`
@@ -80,14 +82,18 @@ func (c *ChatService) ListInlineConversations(bookPath string) ([]InlineConversa
 	if err != nil {
 		return nil, err
 	}
-	headers, err := database.Headers[InlineConversation](scope.BookHash, true)
+	headers, err := database.Headers[struct {
+		ID        string       `json:"id"`
+		Anchor    InlineAnchor `json:"anchor"`
+		Questions []string     `json:"questions"`
+	}](scope.BookHash, true)
 	if err != nil {
 		return nil, err
 	}
 	markers := make([]InlineConversationMarker, 0, len(headers))
 	for _, header := range headers {
 		anchor := header.Anchor
-		markers = append(markers, InlineConversationMarker{ID: header.ID, PageNum: anchor.PageNum, X: anchor.X, Y: anchor.Y, Selection: anchor.Selection, UnderlineHidden: anchor.UnderlineHidden})
+		markers = append(markers, InlineConversationMarker{ID: header.ID, Quote: anchor.Quote, Questions: header.Questions, PageNum: anchor.PageNum, X: anchor.X, Y: anchor.Y, Selection: anchor.Selection, UnderlineHidden: anchor.UnderlineHidden})
 	}
 	return markers, nil
 }

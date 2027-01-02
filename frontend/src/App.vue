@@ -64,6 +64,14 @@
               </button>
             </div>
 
+            <button @click="readerRef?.markerIndex?.toggle()" type="button" class="nav-btn screenshot-btn"
+              title="标记索引（⌘ / Ctrl + K）" aria-label="标记索引" :aria-pressed="readerRef?.markerIndex?.opened">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 3h14v18l-7-5-7 5z M9 7h6m-6 4h4"/>
+              </svg>
+            </button>
+
             <button @click="readerRef?.openPdfFind()" type="button" class="nav-btn screenshot-btn"
               title="搜索 PDF（⌘ / Ctrl + F）" aria-label="搜索 PDF">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -145,6 +153,7 @@
           ref="readerRef"
           :key="currentBookPath"
           :pdf-source="pdfSource"
+          :index-width="chatOpen ? Math.min(440, Math.max(260, chatPanelWidth - 24)) : 380"
           :insert-selection-into-chat="insertSelectionIntoChat"
           :model-profiles="apiSettings.profiles"
           :save-inline-model="saveInlineModel"
@@ -510,10 +519,14 @@ onMounted(() => {
 const handleKeyDown = (event) => {
   if (view.value === 'reader' && !settingsOpen.value &&
       (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
-      event.key.toLowerCase() === 'f' && !event.isComposing) {
+      ['f', 'k'].includes(event.key.toLowerCase()) && !event.isComposing) {
     event.preventDefault();
-    void readerRef.value?.openPdfFind();
+    if (event.key.toLowerCase() === 'k') readerRef.value?.markerIndex?.toggle();
+    else void readerRef.value?.openPdfFind();
     return;
+  }
+  if (event.key === 'Escape' && !event.isComposing && !settingsOpen.value && !event.defaultPrevented) {
+    readerRef.value?.markerIndex?.close();
   }
   // macOS 上将 Command+Q 留给应用退出。
   if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'q') {

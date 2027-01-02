@@ -188,6 +188,13 @@ export class Highlight {
      * @param {Partial<Highlight>} [$$source = {}] - The source object to create the Highlight.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["text"] = undefined;
+        }
         if (!("id" in $$source)) {
             /**
              * @member
@@ -226,10 +233,10 @@ export class Highlight {
      * @returns {Highlight}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType3;
+        const $$createField4_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rects" in $$parsedSource) {
-            $$parsedSource["rects"] = $$createField3_0($$parsedSource["rects"]);
+            $$parsedSource["rects"] = $$createField4_0($$parsedSource["rects"]);
         }
         return new Highlight(/** @type {Partial<Highlight>} */($$parsedSource));
     }

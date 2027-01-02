@@ -9,6 +9,7 @@
  * - 滚动和页面导航
  * - 截图功能
  */
+import MarkerIndex from './components/MarkerIndex.vue';
 import { fittedWidth, restoredWidth } from './composables/readingViewport.js';
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch, markRaw } from 'vue';
 import { showNotice } from '../../composables/useNotice';
@@ -43,6 +44,7 @@ import { useNotes } from './composables/useNotes';
 
 // 定义组件属性
 const props = defineProps({
+  indexWidth: Number,
   insertSelectionIntoChat: { type: Function, required: true },
   inlineSelection: { type: Object, required: true },
   modelProfiles: Array,
@@ -377,7 +379,7 @@ watch([selectedText, showFormulaPopup, selectedIsFormulaNumber], async ([text, o
   }
 });
 
-const { highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights } =
+const { highlights, highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights } =
   useHighlights(bookPathRef, readerContainer, importRevision);
 
 const selectionActions = computed(() => {
@@ -781,8 +783,39 @@ const selectionUnderlines = computed(() => groupSelectionUnderlines({
   pin: annotations.value,
 }));
 
+const markerIndex = ref(null);
+const flash = ref(null);
+let flashTimer;
+onBeforeUnmount(() => clearTimeout(flashTimer));
+
+function jumpToMarker(point, panel) {
+  const page = pageContainerRefs[point.pageNum];
+  const reader = readerContainer.value;
+  if (!page || !reader) return;
+  const bounds = reader.getBoundingClientRect();
+  const box = page.getBoundingClientRect();
+  const x = point.x + (point.width || 0) / 2;
+  const y = point.y + (point.height || 0) / 2;
+  restoreReadingPosition({
+    page: point.pageNum,
+    top: reader.scrollTop + box.top + box.height * y - bounds.top - reader.clientHeight / 2,
+    left: reader.scrollLeft + box.left + box.width * x - bounds.left - reader.clientWidth / 2,
+  });
+  const target = page.getBoundingClientRect();
+  if (target.left + (point.x + (point.width || 0)) * target.width + 16 > panel.left &&
+      target.top + y * target.height + 16 > panel.top &&
+      target.top + y * target.height - 16 < panel.bottom) markerIndex.value.close();
+  clearTimeout(flashTimer);
+  flash.value = { page: markRaw(page), style: {
+    left: x * 100 + '%', top: y * 100 + '%',
+    width: (point.width || 0) * 100 + '%', height: (point.height || 0) * 100 + '%',
+  } };
+  flashTimer = setTimeout(() => { flash.value = null; }, 1400);
+}
+
 // 暴露给父组件的方法和属性
 defineExpose({
+  markerIndex,
   async prepareImport() {
     if (hasPendingInlineWork()) throw new Error('请先处理原地问中的回答或草稿。');
     if (!await flushNote()) throw new Error('笔记尚未保存，请先保存笔记。');
@@ -841,6 +874,12 @@ defineExpose({
 
 </script>
 <template>
+  <MarkerIndex ref="markerIndex" :width="indexWidth" :notes="notes" :markers="inlineMarkers"
+    :pins="annotations" @open-pin="handlePinDoubleClick"
+    :highlights="highlights" :page="currentPage" :pdf="pdfDoc" @jump="jumpToMarker" />
+  <Teleport v-if="flash" :to="flash.page">
+    <div class="marker-flash" :style="flash.style" aria-hidden="true"></div>
+  </Teleport>
   <div 
     class="reader-view" 
     ref="readerContainer"
@@ -1127,6 +1166,17 @@ defineExpose({
   cursor: pointer;
 }
 
+.marker-flash {
+  position: absolute;
+  pointer-events: none;
+  z-index: 9;
+  min-width: 32px;
+  min-height: 24px;
+  transform: translate(-50%, -50%);
+  outline: 2px solid var(--reader-accent);
+  border-radius: 6px;
+  background: var(--reader-flash-fill);
+}
 .pdf-find-bar {
   position: absolute;
   z-index: 10;

@@ -13,10 +13,11 @@ import * as $models from "./models.js";
 /**
  * @param {string} bookPath
  * @param {$models.HighlightRect[]} rects
+ * @param {string} text
  * @returns {$CancellablePromise<$models.Highlight>}
  */
-export function AddHighlight(bookPath, rects) {
-    return $Call.ByID(792779647, bookPath, rects).then(/** @type {($result: any) => any} */(($result) => {
+export function AddHighlight(bookPath, rects, text) {
+    return $Call.ByID(792779647, bookPath, rects, text).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
     }));
 }

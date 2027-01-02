@@ -96,6 +96,9 @@ func TestInlineConversationPersistsFullHistoryAndSendsWindow(t *testing.T) {
 	if err != nil || len(markers) != 1 || markers[0].ID != thread.ID || markers[0].PageNum != anchor.PageNum || !markers[0].UnderlineHidden || markers[0].Selection == nil || len(markers[0].Selection.Regions) != 1 {
 		t.Fatalf("marker not recovered: %+v, %v", markers, err)
 	}
+	if markers[0].Quote != anchor.Quote || len(markers[0].Questions) != 8 || markers[0].Questions[7] != "question 8" {
+		t.Fatalf("incorrect marker search content: %+v", markers[0])
+	}
 	saved, err := reopened.LoadInlineConversation(bookPath, thread.ID)
 	if err != nil || !saved.Anchor.UnderlineHidden || saved.Anchor.Quote != anchor.Quote || len(saved.Messages) != 16 || saved.Messages[0].Content != "question 1" {
 		t.Fatalf("full transcript not recovered: %+v, %v", saved, err)

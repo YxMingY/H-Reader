@@ -267,8 +267,8 @@ onBeforeUnmount(() => {
   padding: 4px;
   border: 1px solid var(--reader-line);
   border-radius: 8px;
-  background: white;
-  color: #222;
+  background: var(--reader-surface);
+  color: var(--reader-ink);
   box-shadow: var(--reader-popover-shadow);
   font-size: 13px;
 }
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
 
 .dictionary-phonetic {
   margin-left: 8px;
-  color: #586574;
+  color: var(--reader-muted);
 }
 
 .dictionary-translation {
@@ -315,7 +315,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   padding: 6px 9px;
-  border: 1px solid #d4e0ea;
+  border: 1px solid var(--reader-line);
   border-radius: 5px;
   font: inherit;
 }
@@ -349,7 +349,7 @@ onBeforeUnmount(() => {
   padding: 3px;
   border: 1px solid var(--reader-line);
   border-radius: 7px;
-  background: white;
+  background: var(--reader-surface);
   box-shadow: var(--reader-popover-shadow);
 }
 
@@ -364,7 +364,7 @@ onBeforeUnmount(() => {
   width: 32px;
   height: 32px;
   padding: 0;
-  color: #314963;
+  color: var(--reader-ink);
 }
 
 .selection-actions button {
@@ -387,7 +387,7 @@ onBeforeUnmount(() => {
 }
 
 .selection-error {
-  color: #a12622;
+  color: var(--reader-danger);
   overflow-wrap: anywhere;
 }
 </style>

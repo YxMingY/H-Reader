@@ -212,7 +212,10 @@ func Headers[T any](hash string, inline bool) ([]T, error) {
  FROM chat_sessions s LEFT JOIN branches b ON b.branch_key=s.key
  WHERE s.book_hash IS ? AND s.inline=0 ORDER BY s.updated_at DESC,s.rowid`
 	if inline {
-		query = `SELECT json_object('id',s.id,'anchor',json(a.payload)) FROM chat_sessions s JOIN inline_anchors a ON s.key=a.session_key WHERE s.book_hash IS ? AND inline=1 ORDER BY s.id`
+		query = `SELECT json_object('id',s.id,'anchor',json(a.payload),
+ 'questions',(SELECT json_group_array(json_extract(payload,'$.content') ORDER BY position)
+ FROM chat_messages WHERE session_key=s.key AND json_extract(payload,'$.role')='user'
+ AND NOT coalesce(json_extract(payload,'$.deleted'),0))) FROM chat_sessions s JOIN inline_anchors a ON s.key=a.session_key WHERE s.book_hash IS ? AND inline=1 ORDER BY s.id`
 	}
 	rows, err := store.db.Query(query, Session{Book: hash}.book())
 	if err != nil {

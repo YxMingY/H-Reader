@@ -16,6 +16,11 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
   const recoveredDrafts = ref([]);
   const unsaved = view => view?.question || view?.attachments.length || view?.processingPaste;
   const markers = ref([]);
+  function updateQuestions(view) {
+    if (view.version !== bookVersion) return;
+    const marker = markers.value.find(item => item.id === view.id);
+    if (marker) marker.questions = view.messages.filter(m => m.role === 'user').map(m => m.content);
+  }
   let initialized = false;
   let refreshTail = Promise.resolve();
   const loadError = ref('');
@@ -172,6 +177,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       if (!current()) return;
       view.anchor = saved.anchor;
       view.messages = saved.messages;
+      updateQuestions(view);
       view.loaded = true;
     } catch (error) {
       if (!current()) return;
@@ -251,6 +257,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
       })),
       Events.On(`inline_chat_done:${requestID}`, onCurrent(updated => {
         view.messages = updated.messages;
+        updateQuestions(view);
         if (!reuseContext) {
           view.question = '';
           view.attachments = [];
@@ -297,6 +304,7 @@ export function useInlineAsk(bookPath, getPdfEvidence, revision = ref(0)) {
     try {
       const saved = await ChatService.RollbackInlineRound(view.path, view.id, n, view.messages[n - 1].created_at);
       view.messages = saved.messages;
+      updateQuestions(view);
       if (edit) {
         view.question = question.content;
         view.attachments = (question.attachments || []).map((compressedDataUrl, index) => ({

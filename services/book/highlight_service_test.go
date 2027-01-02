@@ -32,11 +32,11 @@ func TestHighlightPersistenceByPDFContent(t *testing.T) {
 		{PageNum: 1, X: 0.2, Y: 0.8, Width: 0.3, Height: 0.02},
 		{PageNum: 2, X: 0.1, Y: 0.2, Width: 0.4, Height: 0.02},
 	}
-	saved, err := service.AddHighlight(original, rects)
+	saved, err := service.AddHighlight(original, rects, "sample")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.ID == "" || saved.Color != "yellow" || saved.CreatedAt <= 0 {
+	if saved.Text != "sample" || saved.ID == "" || saved.Color != "yellow" || saved.CreatedAt <= 0 {
 		t.Fatalf("missing highlight metadata: %+v", saved)
 	}
 	data, err := os.ReadFile(original)

@@ -86,7 +86,7 @@ export function useHighlights(bookPath, readerContainer, revision = ref(0)) {
     if (!rects.length) throw new Error('没有可高亮的文本');
     await book.ready;
     if (book !== activeBook) return false;
-    const saved = await HighlightService.AddHighlight(book.path, rects);
+    const saved = await HighlightService.AddHighlight(book.path, rects, range.toString().trim());
     if (book !== activeBook) return false;
     highlights.value = [...highlights.value, saved];
     if (selection.rangeCount && selection.getRangeAt(0) === range) selection.removeAllRanges();
@@ -103,5 +103,5 @@ export function useHighlights(bookPath, readerContainer, revision = ref(0)) {
     return true;
   }
 
-  return { highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights };
+  return { highlights, highlightsByPage, highlightLoadError, addHighlight, removeHighlight, refreshHighlights };
 }
