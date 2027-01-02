@@ -2,16 +2,40 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mermaidTheme } from '../features/ChatPanel/diagrams/mermaidTheme.js';
-import { initializePreferences } from '../preferences.js';
+import { readingThemes, themeFor } from './themes.js';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
-test('all selectable palettes provide the same tokens and readable text', async () => {
-  Object.defineProperty(globalThis, "localStorage", { value: {} });
-  await initializePreferences({ Initialize: () => ({}), Save() {} });
-  const { readingThemes } = await import('../composables/useReadingTheme.js');
-  const tokens = css => Object.fromEntries([...css.matchAll(/(--[\w-]+|color-scheme): ([^;]+);/g)]
+// Public palette contract, independent of any specific theme.
+const required = [
+  'desk', 'surface', 'ink', 'accent', 'active', 'tint', 'group', 'line', 'muted',
+  'note', 'pin', 'highlight-ink', 'highlight-fill', 'highlight-line', 'danger',
+  'flash-fill', 'bubble', 'field', 'paper', 'mark',
+].map(name => '--reader-' + name).concat([
+  '--title-font', '--on-accent', '--search-on-light', '--search-on-dark', '--success', '--warning',
+  '--syntax-ink', '--syntax-comment', '--syntax-keyword', '--syntax-title', '--syntax-string', '--syntax-literal',
+]);
+
+test('the registry and bundled palettes agree in both directions', () => {
+  const ids = readingThemes.map(theme => theme.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(themeFor('unknown').id, 'mist');
+  const files = readdirSync(new URL('themes/', import.meta.url)).filter(file => file.endsWith('.css'));
+  assert.deepEqual(files.sort(), ids.map(id => id + '.css').sort());
+  const paperStyles = read('paper.css');
+  for (const { id, scheme, paper, label } of readingThemes) {
+    assert.match(id, /^[a-z][a-z0-9-]*$/);
+    assert.ok(label.trim());
+    assert.ok(['light', 'dark'].includes(scheme), id);
+    assert.ok(paperStyles.includes('[data-pdf-paper="' + paper + '"]'), id + ' ' + paper);
+  }
+  for (const file of ['controls.css', 'tokens.css', 'paper.css', 'syntax.css']) {
+    assert.doesNotMatch(read(file), /\[data-reading-theme\s*=/, file);
+  }
+});
+
+test('all selectable palettes provide the required tokens and readable text', () => {
+  const tokens = css => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)]
     .map(([, name, value]) => [name, value]));
-  const required = Object.keys(tokens(read('themes/mist.css'))).sort();
   function luminance(hex) {
     const rgb = hex.slice(1).match(/../g).map(channel => {
       const x = parseInt(channel, 16) / 255;
@@ -19,17 +43,19 @@ test('all selectable palettes provide the same tokens and readable text', async 
     });
     return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
   }
-  for (const { id } of readingThemes) {
-    assert.ok(read('index.css').includes('./themes/' + id + '.css'));
+  for (const { id, scheme } of readingThemes) {
     const css = read('themes/' + id + '.css');
     assert.ok(css.includes('[data-reading-theme="' + id + '"]'));
     const palette = tokens(css);
-    assert.deepEqual(Object.keys(palette).sort(), required, id);
+    for (const key of required) assert.ok(palette[key]?.trim(), id + ' ' + key);
+    for (const key of ['--reader-surface', '--reader-ink']) {
+      assert.match(palette[key], /^#[0-9a-f]{6}$/i, id + ' Windows caption ' + key);
+    }
     const diagram = mermaidTheme({
-      colorScheme: palette['color-scheme'],
+      colorScheme: scheme,
       getPropertyValue: name => palette[name],
     });
-    assert.equal(diagram.darkMode, palette['color-scheme'] === 'dark');
+    assert.equal(diagram.darkMode, scheme === 'dark');
     assert.equal(diagram.background, palette['--reader-surface']);
     for (const key of ['lineColor', 'defaultLinkColor', 'arrowheadColor', 'signalColor']) {
       assert.equal(diagram[key], palette['--reader-muted'], id + ' ' + key);

@@ -1,0 +1,18 @@
+/* Blend and search contrast follow the displayed paper, including temporary overrides. */
+[data-pdf-paper="original"], [data-pdf-paper="jade"] {
+  --paper-match: var(--search-on-light);
+}
+[data-pdf-paper="jade"] {
+  --paper-bg: var(--reader-paper);
+  --paper-blend: multiply;
+}
+[data-pdf-paper="dark"], [data-pdf-paper="violet"] {
+  --paper-blend: screen;
+  --paper-match: var(--search-on-dark);
+  --paper-bg: #272b29;
+  --paper-filter: invert(1) hue-rotate(180deg) brightness(.88) sepia(.16);
+}
+[data-pdf-paper="violet"] {
+  --paper-bg: var(--reader-paper);
+  --paper-filter: invert(1) hue-rotate(180deg) brightness(.91) sepia(.07);
+}

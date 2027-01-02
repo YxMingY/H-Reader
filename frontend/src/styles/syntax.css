@@ -1,0 +1,6 @@
+.hljs { color: var(--syntax-ink); }
+.hljs-comment, .hljs-quote { color: var(--syntax-comment); }
+.hljs-keyword, .hljs-selector-tag, .hljs-deletion { color: var(--syntax-keyword); }
+.hljs-title, .hljs-built_in, .hljs-type { color: var(--syntax-title); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--syntax-string); }
+.hljs-literal, .hljs-number, .hljs-attr, .hljs-variable { color: var(--syntax-literal); }

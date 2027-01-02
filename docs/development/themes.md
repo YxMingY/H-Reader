@@ -43,15 +43,20 @@
 | 已连接、同步动画 | `--device-connected`、`--device-sync` |
 | 笔记、图钉、高亮工具图标、PDF 高亮矩形 | `--reader-note`、`--reader-pin`、`--reader-highlight-fill`、`--reader-mark` |
 
-同色不一定同用途。例如果要修改用户气泡，只调整 `--reader-bubble`，不要顺手修改菜单悬停使用的 `--reader-tint`。遇到现有变量无法表达的用途，先判断能否在 [tokens.css](../../frontend/src/styles/tokens.css) 中派生；确实需要各主题独立设计时，再给全部色板加同名变量，并补充前景与背景的对比度测试。
+同色不一定同用途。例如，要修改用户气泡，只调整 `--reader-bubble`，不要顺手修改菜单悬停使用的 `--reader-tint`。遇到现有变量无法表达的用途，先判断能否在 [tokens.css](../../frontend/src/styles/tokens.css) 中派生。确实需要各主题独立设计时，再给全部色板加同名变量，并补充前景与背景的对比度测试。
 
 ## 新增一套主题
 
-1. 在 [styles/themes](../../frontend/src/styles/themes/) 复制一份接近的色板。文件名和 `data-reading-theme` 选择器使用相同的稳定 ID。设置 `color-scheme`、字体及全部颜色。供 Windows 读取的 `--reader-surface`、`--reader-ink` 使用六位十六进制颜色。
-2. 在 [styles/index.css](../../frontend/src/styles/index.css) 静态导入，放在 tokens.css 和 controls.css 之前。在 [useReadingTheme.js](../../frontend/src/composables/useReadingTheme.js) 的 `readingThemes` 中添加条目，例如 `{ id: 'slate', label: '岩灰', paper: 'dark' }`。设置卡片由列表生成，无需手写新卡片。已有主题改显示名时保留 ID。
-3. 检查纸张映射。当前 `original` 保留原色，`jade` 正片叠底，`violet` 使用色板纸色和深色滤镜，`dark` 使用公共深色底。仅设置 `--reader-paper` 不会改变固定深色底。新增纸张规则时同时检查加载占位、Canvas、搜索、高亮和链接。
-4. 当前仍需核对 [tokens.css](../../frontend/src/styles/tokens.css) 的深色设备状态，以及 [controls.css](../../frontend/src/styles/controls.css) 的搜索色。需要特殊配色时在公共样式处理，避免在多个业务组件里写主题名分支。
-5. 更新 [纸张映射测试](../../frontend/src/composables/usePdfAppearance.test.js) 和[色板测试](../../frontend/src/styles/themes.test.js)。核对 [设计说明](../themes.md) 中的配色意图，确保切换后无需重启。
+复用现有纸张时，运行代码只需改两处。
+
+1. 在 [styles/themes](../../frontend/src/styles/themes/) 复制一份接近的色板。例如创建 `slate.css`，将选择器改为 `[data-reading-theme="slate"]`。更新字体、界面、阅读标记、状态、搜索和语法高亮颜色。供 Windows 读取的 `--reader-surface` 与 `--reader-ink` 使用六位十六进制颜色。
+2. 在 [styles/themes.js](../../frontend/src/styles/themes.js) 的 `readingThemes` 添加 `{ id: 'slate', scheme: 'dark', label: '岩灰', paper: 'dark' }`。列表顺序决定卡片顺序，首项是默认主题。已有主题改显示名时保留 ID。明暗填 `light` 或 `dark`，设置预览和主窗口共用这个字段。
+
+[样式入口](../../frontend/src/styles/index.js)通过 Vite 自动打包目录中的 CSS。不要再手工导入，也不要在公共样式中判断主题名。给预览组件绑定 `data-reading-theme` 时一并绑定 `data-scheme`。
+
+- **纸张**。在 [paper.css](../../frontend/src/styles/paper.css) 中，`original` 保留原色，`jade` 正片叠底，`violet` 使用色板纸色和深色滤镜，`dark` 使用公共深色底。仅设置 `--reader-paper` 不会改变固定深色底。调整 `--search-on-light` 和 `--search-on-dark` 时分别检查原色与深色纸面。
+- **颜色用途**。笔记使用 `--reader-note`，成功提示使用 `--success`，代码字符串使用 `--syntax-string`。需要新的通用变量时同步维护 [必需变量清单](../../frontend/src/styles/themes.test.js)。普通控件、纸张和语法高亮规则分别放在 `controls.css`、`paper.css` 和 `syntax.css`。
+- **验证与记录**。运行下方测试，检查 [纸张映射用例](../../frontend/src/composables/usePdfAppearance.test.js)，更新[设计说明](../themes.md)。引入新的纸张模式时，补充临时切换与恢复用例。
 
 ## 排查切换后没有更新的颜色
 
@@ -61,17 +66,17 @@
 | 只有齿轮不对 | 检查已连接设备数、SVG 的 currentColor、动画结束时的描边和设备状态变量 |
 | 只有 PDF 不对 | 检查实际 `data-pdf-paper`、工具栏临时值、[页面混合模式](../../frontend/src/features/Reader/components/PdfPageShell.vue)和页面隔离。不要直接改写截图用的 Canvas |
 | Mermaid 节点正常但箭头不清 | 检查 [mermaidTheme.js](../../frontend/src/features/ChatPanel/diagrams/mermaidTheme.js) 的 lineColor、defaultLinkColor、arrowheadColor 与 signalColor。主题更新后再读取 CSS，保留沙箱、消息端口和 SVG 校验 |
-| Windows 标题栏不变 | 检查 [App.vue](../../frontend/src/App.vue) 的平台检测和事件数据，再查 [Windows 处理器](../../internal/app/window_theme_windows.go) 的窗口句柄、高对比度分支和颜色解析 |
+| Windows 标题栏不变 | 检查 [useThemeSync.js](../../frontend/src/composables/useThemeSync.js) 的平台检测和事件数据，再查 [Windows 处理器](../../internal/app/window_theme_windows.go) 的窗口句柄、高对比度分支和颜色解析 |
 
 ## 验证
 
 ```sh
-node --test frontend/src/styles/themes.test.js frontend/src/composables/useReadingTheme.test.js frontend/src/composables/usePdfAppearance.test.js
+node --test frontend/src/styles/themes.test.js frontend/src/composables/useThemeSync.test.js frontend/src/composables/useReadingTheme.test.js frontend/src/composables/usePdfAppearance.test.js
 node --test $(rg --files frontend/src -g '*.test.js')
 npm --prefix frontend run build
 ```
 
-色板测试检查已注册主题的导入、与雾蓝一致的变量名、Mermaid 映射及指定文字组合至少 4.5:1 的对比度。组件扫描只匹配部分硬编码写法，排除了迁移页、图片预览、PDF 页面和阴影。它无法验证透明叠加、滤镜结果、平台原生控件或全部运行时样式。
+色板测试检查注册表与色板目录双向一致、必需变量、纸张规则、Mermaid 映射及指定文字组合至少 4.5:1 的对比度。主题同步测试使用模拟窗口事件，不能替代 Windows 真机测试。组件扫描只匹配部分硬编码写法，排除了迁移页、图片预览、PDF 页面和阴影。它无法验证透明叠加、滤镜结果、平台原生控件或全部运行时样式。
 
 手工检查建议使用同一份合成 PDF 和预置的历史问答。
 

@@ -25,11 +25,11 @@
 
 | 变化 | 谁负责 | 需要注意的边界 |
 | --- | --- | --- |
-| 用户切换外观 | [主题状态](../frontend/src/composables/useReadingTheme.js)保存 ID，[App.vue](../frontend/src/App.vue) 更新根元素的 `data-reading-theme` | 挂到 body 的弹窗也会继承主题。设置卡片用局部同名属性展示各自色板 |
+| 用户切换外观 | [主题状态](../frontend/src/composables/useReadingTheme.js)保存 ID，[主题同步](../frontend/src/composables/useThemeSync.js)更新根元素的 `data-reading-theme` 和 `data-scheme` | 挂到 body 的弹窗也会继承主题。设置卡片用局部同名属性展示各自色板 |
 | 普通控件变色 | [色板](../frontend/src/styles/themes/)提供值，[tokens.css](../frontend/src/styles/tokens.css)定义别名和派生色 | 别名在每个主题作用域内重新计算，否则预览卡会混入当前主题的值 |
 | 纸张变色 | [纸张状态](../frontend/src/composables/usePdfAppearance.js)解析模式，根元素的 `data-pdf-paper` 驱动 [PDF 页面](../frontend/src/features/Reader/components/PdfPageShell.vue) | Canvas 只在显示时混色。插图也可能变色，截图读取原始像素。高亮和搜索在独立覆盖层上 |
 | Mermaid 重绘 | [图表组件](../frontend/src/features/ChatPanel/components/DiagramBlock.vue)在主题更新后重绘，[适配函数](../frontend/src/features/ChatPanel/diagrams/mermaidTheme.js)读取计算后的 CSS | 沙箱无法继承页面样式。图像和底色配对使用，普通 SVG 保留原图配色 |
-| Windows 标题栏变色 | App.vue 发送 `reader:window-theme`，[Windows 适配器](../internal/app/window_theme_windows.go)在 UI 线程更新窗口 | 使用系统支持的标题栏能力，跳过高对比度模式。非 Windows 使用空实现 |
+| Windows 标题栏变色 | 主题同步仅在 Windows 上发送 `reader:window-theme`，[Windows 适配器](../internal/app/window_theme_windows.go)在 UI 线程更新窗口 | 使用系统支持的标题栏能力，跳过高对比度模式。非 Windows 使用空实现 |
 
 ### 两个独立的偏好
 
@@ -37,13 +37,17 @@
 
 例如，选择藤灰并固定「原始颜色」，界面仍应呈灰紫，PDF 保持原色。选择暮瓷并固定「深色纸张」，纸面需要深色混合规则，即使应用界面是浅色。判断标记的混合模式应看实际纸张，判断 Windows 标题栏明暗应看界面。
 
-## 建议的改进顺序（尚未实施）
+## 如何控制主题之间的依赖
 
-| 优先级 | 当前耦合及后果 | 建议改法与验收条件 |
+[注册表](../frontend/src/styles/themes.js)定义顺序、ID、名称、明暗和默认纸张。[样式入口](../frontend/src/styles/index.js)在构建时收集色板，浏览器切换主题时无需再加载文件。普通组件通过 CSS 继承颜色，不需要访问注册表。
+
+| 设计问题 | 当前做法 | 避免的连带影响 |
 | --- | --- | --- |
-| 1 | tokens.css 枚举藤灰、墨茶来决定齿轮颜色。controls.css 枚举暮瓷、藤灰来决定搜索色。新增主题可能遗漏这些规则 | 将设备状态按明暗提供默认值，搜索色按色板提供浅纸和深纸两种值。用一个新暗色样例验证，无需在公共样式中追加主题名 |
-| 2 | 成功色借用笔记色，警告色借用高亮文字色，代码高亮也复用这些状态色。调整笔记会连带改变成功提示与代码字符串 | 先保持渲染值不变，将状态、阅读标记、语法高亮分为可独立覆盖的变量。修改笔记色后，成功提示与代码截图应无差异 |
-| 3 | 注册列表、CSS 导入、色板文件、纸张映射测试分别维护，变量清单又以雾蓝为参照 | 先加双向检查，发现漏注册、漏导入、重复 ID 和未知纸张。将必需变量清单独立于任一具体色板。保留静态 CSS，等重复维护确有成本再引入生成步骤 |
-| 4 | controls.css 同时包含控件、PDF 滤镜和代码着色。App.vue 还要理解 Windows 消息格式 | 按职责拆出纸张和代码样式，将原生窗口同步移到单独的适配函数。保持样式加载顺序和事件格式，逐项对照五套主题 |
+| 新暗色主题的连接提示 | [公共变量](../frontend/src/styles/tokens.css)按 `data-scheme` 提供两组设备颜色 | 无需在齿轮组件或公共样式中列举主题名 |
+| 深浅纸面与高亮 | 色板分别给出两种搜索色，[纸张样式](../frontend/src/styles/paper.css)按实际纸面选择 | 只切换纸面时不改变界面明暗或标题栏 |
+| 笔记、提示、代码 | 色板分别给出阅读标记、状态色和[代码高亮](../frontend/src/styles/syntax.css)颜色，即使初始色值相同 | 调整笔记色不会同步改变成功提示与代码字符串 |
+| 新增或删除主题 | [色板测试](../frontend/src/styles/themes.test.js)对照注册表、目录和独立的必需变量清单 | 任一色板误删变量都能被发现，包括默认主题 |
 
-保留 PDF、Mermaid、原生窗口各自的适配逻辑。三者分别处理像素合成、离线图像和系统窗口，统一它们需要共享的是颜色来源和切换时机。普通 Vue 组件继续使用 CSS 继承即可。
+仍需人工决定哪些颜色应当彼此呼应。比如设置预览展示跟随主题的纸色，即使用户当前固定了原色纸张。主题卡片不读取当前 PDF 的临时状态。
+
+PDF、Mermaid 和原生窗口分别处理像素合成、离线图像和系统窗口。它们共享颜色来源和切换时机，各自保留显示规则。新增相似功能时，只有在 CSS 无法跨越渲染边界时才需要单独的适配逻辑。

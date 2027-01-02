@@ -1,5 +1,6 @@
 /* Resolve aliases on previews too, so they never inherit the current palette. */
 [data-reading-theme] {
+  color-scheme: light;
   --bg-color: var(--reader-group);
   --header-bg: var(--reader-surface);
   --surface: var(--reader-surface);
@@ -9,10 +10,8 @@
   --accent-color: var(--reader-accent);
   --border-color: var(--reader-line);
   --focus-halo: color-mix(in srgb, var(--reader-accent) 18%, transparent);
-  --success: var(--reader-note);
   --device-connected: #087557;
   --device-sync: #2563eb;
-  --warning: var(--reader-highlight-ink);
   --danger: var(--reader-danger);
   --danger-tint: color-mix(in srgb, var(--danger) 13%, var(--surface));
   --overlay: rgb(14 20 28 / 45%);
@@ -20,8 +19,8 @@
   --reader-popover-shadow: 0 2px 5px rgb(29 38 50 / 7%), 0 10px 30px rgb(0 0 0 / 15%);
 }
 
-[data-reading-theme="wisteria"],
-[data-reading-theme="ink"] {
+[data-reading-theme][data-scheme="dark"] {
+  color-scheme: dark;
   --device-connected: #78e2bb;
   --device-sync: #91c5ff;
 }

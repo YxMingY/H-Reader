@@ -204,7 +204,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Events, System, Window as WailsWindow } from '@wailsio/runtime';
 import { isMacPlatform } from './composables/keyboardPlatform.js';
 
@@ -221,9 +221,9 @@ import { sidebarSendShortcut } from './composables/useChatShortcut.js';
 import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
-import { readingTheme } from './composables/useReadingTheme.js';
-import './styles/index.css';
-import { displayedPaper, paperAction, resetPaper, togglePaper } from './composables/usePdfAppearance.js';
+import { useThemeSync } from './composables/useThemeSync.js';
+import './styles/index.js';
+import { paperAction, resetPaper, togglePaper } from './composables/usePdfAppearance.js';
 import * as updateService from '../bindings/hreader/services/update/service.js';
 import { createUpdates } from './composables/useAppUpdate.js';
 import SettingsMenu from './features/SettingsMenu.vue';
@@ -255,25 +255,7 @@ import { BookService } from '../bindings/hreader/services/book';
 // ========================================
 
 const view = ref('library');
-// Menus and popups teleported to body also need the active palette.
-watchEffect(() => {
-  document.documentElement.dataset.pdfPaper = displayedPaper.value;
-  document.documentElement.dataset.readingTheme = readingTheme.value;
-});
-
-watch(readingTheme, async () => {
-  if (!System.IsWindows()) return;
-  const style = getComputedStyle(document.documentElement);
-  try {
-    await Events.Emit('reader:window-theme', {
-      dark: style.colorScheme === 'dark',
-      background: style.getPropertyValue('--reader-surface').trim(),
-      text: style.getPropertyValue('--reader-ink').trim(),
-    });
-  } catch (error) {
-    console.warn('无法更新 Windows 标题栏', error);
-  }
-}, { immediate: true, flush: 'post' });
+useThemeSync({ System, Events });
 
 const syncFeedback = ref(false);
 const currentBookTitle = ref('');

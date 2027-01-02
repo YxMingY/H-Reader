@@ -20,7 +20,7 @@
           <h4 id="theme-heading">外观主题</h4>
           <div class="theme-options" role="radiogroup" aria-labelledby="theme-heading">
             <label v-for="theme in readingThemes" :key="theme.id" class="theme-card"
-              :data-reading-theme="theme.id" :class="{ selected: readingTheme === theme.id }">
+              :data-reading-theme="theme.id" :data-scheme="theme.scheme" :class="{ selected: readingTheme === theme.id }">
               <span class="theme-preview" aria-hidden="true"><span></span></span>
               <input v-model="readingTheme" type="radio" name="reading-theme" :value="theme.id" />
               {{ theme.label }}
@@ -361,7 +361,8 @@ import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
 import TokenLimit from '../components/TokenLimit.vue';
 import { pdfAppearance, pdfAppearances } from '../composables/usePdfAppearance.js';
-import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
+import { readingThemes } from '../styles/themes.js';
+import { readingTheme } from '../composables/useReadingTheme.js';
 import { pdfToolLimit, pdfToolLimits } from '../composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
 import { ChatService } from '../../bindings/hreader/services/chat';

@@ -302,7 +302,7 @@ const handlePinDoubleClick = (annotation) => {
 .pdf-find-rect {
   position: absolute;
   border-radius: 2px;
-  background: var(--paper-match, #ffd0e1);
+  background: var(--paper-match);
 }
 
 .pdf-source-layer {

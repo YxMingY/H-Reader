@@ -195,7 +195,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding-left: 6px;
-  color: var(--warning);
+  color: var(--reader-highlight-ink);
   font-size: 13px;
 }
 .panel-grip button {
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--reader-highlight-line);
   border-radius: 5px;
   background: var(--reader-tint);
-  color: var(--warning);
+  color: var(--reader-highlight-ink);
   cursor: pointer;
 }
 

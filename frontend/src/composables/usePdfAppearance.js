@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue';
 import { preferences } from '../preferences.js';
-import { readingTheme, readingThemes } from './useReadingTheme.js';
+import { readingTheme, currentTheme } from './useReadingTheme.js';
 
 const key = 'hreader.pdfAppearance';
 export const pdfAppearances = [
@@ -12,7 +12,7 @@ const saved = preferences.getItem(key);
 export const pdfAppearance = ref(pdfAppearances.find(item => item.id === saved)?.id ?? 'auto');
 const temporary = ref(null);
 const preferredPaper = computed(() => pdfAppearance.value === 'auto'
-  ? readingThemes.find(theme => theme.id === readingTheme.value)?.paper ?? 'original'
+  ? currentTheme.value.paper
   : pdfAppearance.value);
 export const displayedPaper = computed(() => temporary.value ?? preferredPaper.value);
 

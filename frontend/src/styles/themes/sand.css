@@ -20,6 +20,17 @@
   --reader-field: #fffdfa;
   --reader-paper: #fffdfa;
   --reader-mark: #ffdb28;
-  color-scheme: light;
   --on-accent: #ffffff;
+
+  --search-on-light: #ffd0e1;
+  --search-on-dark: rgb(255 117 166 / 47%);
+
+  --success: #54733e;
+  --warning: #805d22;
+  --syntax-ink: #353e39;
+  --syntax-comment: #616b61;
+  --syntax-keyword: #973f35;
+  --syntax-title: #805d22;
+  --syntax-string: #54733e;
+  --syntax-literal: #346c65;
 }

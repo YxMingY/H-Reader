@@ -8,31 +8,3 @@
 .library-view :is(h1, h2), .sources-panel h2 {
   font-family: var(--title-font);
 }
-
-/* Rose highlights need a separate search color, even on original PDF paper. */
-[data-reading-theme="celadon"], [data-reading-theme="wisteria"] {
-  --paper-match: #ffe08b;
-  --dark-match: rgb(246 195 86 / 45%);
-}
-[data-pdf-paper="jade"] {
-  --paper-bg: var(--reader-paper);
-  --paper-blend: multiply;
-}
-[data-pdf-paper="dark"], [data-pdf-paper="violet"] {
-  --paper-blend: screen;
-  --paper-match: var(--dark-match, rgb(255 117 166 / 47%));
-  --paper-bg: #272b29;
-  --paper-filter: invert(1) hue-rotate(180deg) brightness(.88) sepia(.16);
-}
-[data-pdf-paper="violet"] {
-  --paper-bg: var(--reader-paper);
-  --paper-filter: invert(1) hue-rotate(180deg) brightness(.91) sepia(.07);
-}
-
-/* Syntax highlighting follows the same palette as prose in both chat views. */
-.hljs { color: var(--text-primary); }
-.hljs-comment, .hljs-quote { color: var(--text-secondary); }
-.hljs-keyword, .hljs-selector-tag, .hljs-deletion { color: var(--danger); }
-.hljs-title, .hljs-built_in, .hljs-type { color: var(--warning); }
-.hljs-string, .hljs-regexp, .hljs-addition { color: var(--success); }
-.hljs-literal, .hljs-number, .hljs-attr, .hljs-variable { color: var(--accent-color); }
