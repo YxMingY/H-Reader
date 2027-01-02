@@ -297,3 +297,27 @@ func TestMultipleSelectionsKeepTheirOwnQuotesAndPositions(t *testing.T) {
 		t.Fatal("stream accepted mismatched PDF")
 	}
 }
+
+func TestPointReadingGuidance(t *testing.T) {
+	q := selectionQuestion()
+	q.Anchor.Quote = ""
+	q.Anchor.Regions[0].Rects = [][4]float64{{30, 40, 30, 40}}
+	check := func(read, screenshot bool) {
+		t.Helper()
+		message := pdfSelectionMessage(q)
+		if strings.Contains(message, "主动调用 read_pdf_pages") != read || strings.Contains(message, "render_pdf_region") != screenshot {
+			t.Fatal(message)
+		}
+	}
+	check(true, false)
+	q.Vision = true
+	check(true, true)
+	q.Tools = false
+	check(false, false)
+	q.Tools = true
+	q.Images = []string{"image"}
+	check(false, false)
+	q.Images = nil
+	q.Anchor.Quote = "selected"
+	check(false, false)
+}

@@ -98,7 +98,7 @@ folders 和 tree 的 depth 默认 2，范围 1–20，从所选根的下一层�
 | read_pdf_pages | pages 或 startPage 与 endPage，另可传 offset | 任选 1–10 个不同页码或闭区间。每页 6000 字符，总计 30000。单页续读用 nextOffset，unreadPages 另取 |
 | search_pdf | query，可选 startPage、offset | 保留每批最多 6 条的匹配逻辑。书架版新增从指定页开始及页内命中偏移，默认第 1 页、第 0 条，返回 nextPage 和 nextOffset |
 | read_pdf_half | page、part、offset | part 取 left、right、top、bottom，返回版式和续读位置 |
-| render_pdf_region | page，可选 part、rectPercent、rect 三选一 | 默认整页。支持半页、显示百分比或 PDF 坐标裁剪，复用现有截图大小和权限限制 |
+| render_pdf_region | page，可选 part | 默认整页。支持上、下、左、右半页，复用现有截图大小和权限限制 |
 | recall_tool_history | turn、query、image | 不传 bookId。沿用 llmkit 的回忆机制，仅在当前分支有可用证据时注册，按当前库和图片权限过滤 |
 
 书架版 search_pdf 在超时前返回下一待查位置，页内 offset 只作用于 startPage。重复续读不得丢失同页第 7 条命中。工具总调用次数共享现有 20、50、100、200 档，默认 50，保留重复调用保护。达到上限时基于已有证据回答，注明未完成的范围。

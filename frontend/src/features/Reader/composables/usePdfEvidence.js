@@ -277,34 +277,16 @@ export function usePdfEvidence({ pdfDoc, bookPath, pageCanvasRefs, GoToPage, get
       }
       case 'render_pdf_region': {
         if (!validPage(args.page)) throw new Error('页码超出范围');
-        if ([args.part, args.rect, args.rectPercent].filter(value => value !== undefined).length > 1) {
-          throw new Error('半页、PDF 坐标和百分比区域不能同时使用');
+        if (args.rect !== undefined || args.rectPercent !== undefined) {
+          throw new Error('截图仅支持整页或半页，请使用 part 指定范围');
         }
         const proxy = await doc.getPage(args.page);
         const natural = proxy.getViewport({ scale: 1 });
-        let source;
-        let area;
-        if (args.rectPercent !== undefined) {
-          area = percentRectToViewport(args.rectPercent, natural);
-          if (area[2] <= area[0] || area[3] <= area[1]) throw new Error('截图区域必须大于零');
-          source = { page: args.page, rects: [args.rectPercent], coordinateSpace: 'percent' };
-        } else if (args.rect !== undefined) {
-          if (!Array.isArray(args.rect) || args.rect.length !== 4 || !args.rect.every(Number.isFinite)) {
-            throw new Error('请输入有效的 PDF 区域');
-          }
-          const [left, bottom, right, top] = proxy.view;
-          const [x1, y1, x2, y2] = normalRect(args.rect);
-          const rect = [Math.max(x1, left), Math.max(y1, bottom), Math.min(x2, right), Math.min(y2, top)];
-          if (rect[2] <= rect[0] || rect[3] <= rect[1]) throw new Error('区域超出页面范围');
-          area = normalRect(natural.convertToViewportRectangle(rect));
-          source = { page: args.page, rects: [rect] };
-        } else {
-          const { reading, toPDF } = await pageReading(doc, args.page);
-          const part = args.part ?? 'full';
-          const rect = toPDF(partBounds(reading, part));
-          area = normalRect(natural.convertToViewportRectangle(rect));
-          source = { page: args.page, rects: [rect], part, layout: reading.layout };
-        }
+        const { reading, toPDF } = await pageReading(doc, args.page);
+        const part = args.part ?? 'full';
+        const rect = toPDF(partBounds(reading, part));
+        const area = normalRect(natural.convertToViewportRectangle(rect));
+        const source = { page: args.page, rects: [rect], part, layout: reading.layout };
         ensureActive();
         const scale = Math.min(3, 1100 / Math.max(area[2] - area[0], area[3] - area[1]));
         const viewport = proxy.getViewport({ scale });

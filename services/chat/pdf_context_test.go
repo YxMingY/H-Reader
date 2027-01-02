@@ -192,7 +192,10 @@ func TestPDFScreenshotSchemaAndPermission(t *testing.T) {
 	if err := json.Unmarshal(options.Registry["render_pdf_region"].Parameters, &schema); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"page", "part", "rect", "rectPercent"} {
+	if len(schema.Properties) != 2 {
+		t.Fatal("only page and part are supported", schema.Properties)
+	}
+	for _, field := range []string{"page", "part"} {
 		if _, ok := schema.Properties[field]; !ok {
 			t.Fatalf("missing screenshot argument %s", field)
 		}

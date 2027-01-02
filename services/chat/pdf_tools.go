@@ -123,8 +123,6 @@ type pdfToolTurn struct {
 	execute func(context.Context, string, json.RawMessage) (llmkit.ToolResult, error)
 }
 
-const screenshotPercentRect = `"rectPercent":{"type":"array","description":"Displayed page rectangle [left,top,right,bottom] in percentages from 0 to 100, measured from the top-left after rotation.","items":{"type":"number","minimum":0,"maximum":100},"minItems":4,"maxItems":4}`
-
 var pdfRegistry = newPDFRegistry()
 
 func newPDFRegistry() llmkit.ToolRegistry {
@@ -134,7 +132,7 @@ func newPDFRegistry() llmkit.ToolRegistry {
 		{"read_pdf_pages", "Read 1–10 full pages in order: pages OR inclusive startPage/endPage. 6000 chars/page, 30000 total. Resume one page with offset=nextOffset. Request unreadPages separately.", `"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1,"maxItems":10,"uniqueItems":true},"startPage":{"type":"integer","minimum":1},"endPage":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0}`, ""},
 		{"search_pdf", "Search for an exact phrase in the current PDF", `"query":{"type":"string"}`, `"query"`},
 		{"read_pdf_half", "Read half a page: left/right for columns, top/bottom for single-column. Returns layout; resume same page/part with offset=nextOffset. Prefer text; use screenshots for visuals.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["left","right","top","bottom"]},"offset":{"type":"integer","minimum":0}`, `"page","part"`},
-		{"render_pdf_region", "Screenshot figures, tables or formulas with permission. Default whole page; crop via exactly one of part (half), rectPercent (display %), rect (PDF coordinates).", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]},"rect":{"type":"array","description":"PDF-space rectangle [x1,y1,x2,y2].","items":{"type":"number"},"minItems":4,"maxItems":4},` + screenshotPercentRect, `"page"`},
+		{"render_pdf_region", "Screenshot a full page (default) or one half for figures, tables or formulas.", `"page":{"type":"integer","minimum":1},"part":{"type":"string","enum":["full","left","right","top","bottom"]}`, `"page"`},
 	}
 	for _, definition := range definitions {
 		err := registry.Register(llmkit.Tool{

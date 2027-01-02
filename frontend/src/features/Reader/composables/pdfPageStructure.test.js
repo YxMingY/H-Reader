@@ -91,7 +91,7 @@ test('blank page reading returns an empty source with its page range', async () 
   assert.equal(initial.sources[0].text, '');
 });
 
-test('whole page, half-page and PDF-coordinate screenshots render the requested regions', async () => {
+test('screenshots support only whole pages and four halves', async () => {
   const { run, draws } = readerFor([line('Target', 50, 650)]);
   const labels = [];
   const previous = globalThis.document;
@@ -102,53 +102,42 @@ test('whole page, half-page and PDF-coordinate screenshots render the requested 
   try {
     const whole = await run('render_pdf_region', { page: 1 });
     const crop = await run('render_pdf_region', { page: 1, part: 'top' });
-    const raw = await run('render_pdf_region', { page: 1, rect: [153, 396, 306, 594] });
-    assert.ok(whole.image && crop.image && raw.image);
-    assert.deepEqual(raw.sources[0], { page: 1, coordinateSpace: 'percent', rects: [[25, 25, 50, 50]] });
+    assert.equal(whole.sources[0].part, 'full');
+    assert.ok(whole.image && crop.image);
     assert.equal(crop.sources[0].part, 'top');
     assert.equal(crop.structures, undefined);
+    for (const part of ['bottom', 'left', 'right', 'full']) {
+      const result = await run('render_pdf_region', { page: 1, part });
+      assert.equal(result.sources[0].part, part);
+      assert.ok(result.image);
+    }
+    const rect = [25, 25, 50, 50];
+    for (const args of [{ rect }, { rectPercent: rect }, { rectPercent: rect, part: 'left' }]) {
+      await assert.rejects(run('render_pdf_region', { page: 1, ...args }), /整页或半页/);
+    }
     assert.deepEqual(labels, []);
-    assert.equal(draws.length, 3);
+    assert.equal(draws.length, 6);
     assert.equal(draws[0].intent, 'print');
     assert.notDeepEqual(whole.sources[0].rects, crop.sources[0].rects);
     await assert.rejects(run('render_pdf_region', { page: 1, part: 'invalid' }), /读取范围/);
   } finally { globalThis.document = previous; }
 });
 
-test('percentage screenshots crop the displayed page and preserve the exact citation rectangle', async () => {
+test('existing percentage citations still navigate and highlight', async () => {
   const positions = [];
-  const { reader, run, draws } = readerFor([], {
-    width: 792,
-    height: 612,
-  }, {
+  const { reader } = readerFor([], { width: 792, height: 612 }, {
     getReadingPosition: () => ({ page: 1 }),
     GoToPage: (...position) => positions.push(position),
   });
-  const previous = globalThis.document;
-  globalThis.document = { createElement: () => ({
-    getContext() { return { canvas: this }; },
-    toDataURL() { return 'data:image/jpeg;base64,test'; },
-  }) };
   try {
-    const rectPercent = [25, 25, 50, 50];
-    const { image, sources: [source] } = await run('render_pdf_region', { page: 1, rectPercent });
-    assert.ok(image);
-    assert.deepEqual(source, { page: 1, coordinateSpace: 'percent', rects: [rectPercent] });
-    const { canvasContext, transform } = draws.at(-1);
-    assert.deepEqual(transform, [1, 0, 0, 1, -594, -459]);
-    assert.equal(canvasContext.canvas.width, 594);
-    assert.equal(canvasContext.canvas.height, 459);
+    const source = { page: 1, coordinateSpace: 'percent', rects: [[25, 25, 50, 50]] };
     await reader.showSource({ ...source, documentId: 'document' });
     assert.deepEqual(positions.at(-1), [1, 0.25]);
     assert.deepEqual(reader.highlight.value.rects[0], {
       key: 'pdf-source-0', x: 0.25, y: 0.25, width: 0.25, height: 0.25,
     });
-    await assert.rejects(run('render_pdf_region', { page: 1, rectPercent: [0, 0, 101, 50] }), /百分比/);
-    await assert.rejects(run('render_pdf_region', { page: 1, rectPercent: [0, 0, 0, 50] }), /大于零/);
-    await assert.rejects(run('render_pdf_region', { page: 1, rectPercent, part: 'left' }), /同时使用/);
   } finally {
     reader.clearSourceHighlight();
-    globalThis.document = previous;
   }
 });
 
