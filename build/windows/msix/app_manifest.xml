@@ -10,7 +10,7 @@
   <Identity 
     Name="com.example.hreader"
     Publisher="CN=My Company"
-    Version="1.5.4.0"
+    Version="1.5.5.0"
     ProcessorArchitecture="x64" />
   
   <Properties>

@@ -37,7 +37,7 @@ Unicode true
 # The version information for this two must consist of 4 parts
 ; Numeric version resources require four components.
 !ifndef HREADER_FILE_VERSION
-    !define HREADER_FILE_VERSION "1.5.4.0"
+    !define HREADER_FILE_VERSION "1.5.5.0"
 !endif
 VIProductVersion "${HREADER_FILE_VERSION}"
 VIFileVersion    "${HREADER_FILE_VERSION}"
