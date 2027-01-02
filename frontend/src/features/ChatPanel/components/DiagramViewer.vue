@@ -65,11 +65,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: none; padding: 0; background: #f4f5f7; overflow: hidden; }
+dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: none; padding: 0; background: var(--reader-group); overflow: hidden; }
 .stage { position: absolute; inset: 0; display: grid; place-items: center; cursor: grab; touch-action: none; }
 .stage:active { cursor: grabbing; }
 img { width: 90vw; height: 82vh; object-fit: contain; user-select: none; pointer-events: none; }
-nav { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; padding: 5px; background: white; box-shadow: 0 3px 20px #0002; border-radius: 10px; white-space: nowrap; }
-button { background: none; border: 0; color: #334155; padding: 7px 12px; cursor: pointer; border-radius: 6px; }
-button:hover { background: #eef2f7; }
+nav { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; padding: 5px; background: var(--surface); box-shadow: 0 3px 20px #0002; border-radius: 10px; white-space: nowrap; }
+button { background: none; border: 0; color: var(--text-primary); padding: 7px 12px; cursor: pointer; border-radius: 6px; }
+button:hover { background: var(--reader-group); }
 </style>

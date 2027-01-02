@@ -128,7 +128,7 @@ const chooseFolder = () => emit('choose-folder');
 .guide-button.primary {
   border-color: var(--accent-color);
   background: var(--accent-color);
-  color: white;
+  color: var(--on-accent);
 }
 
 .guide-button.primary:hover {

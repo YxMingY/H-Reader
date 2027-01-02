@@ -400,8 +400,8 @@ function handleKeydown(event) {
   padding: 12px;
   border: 1px solid var(--reader-line);
   border-radius: 10px;
-  background: #fff;
-  color: #202731;
+  background: var(--surface);
+  color: var(--text-primary);
   box-shadow: var(--reader-popover-shadow);
   font-size: 14px;
 }
@@ -422,7 +422,7 @@ header,
 
 .inline-answer-status {
   margin-bottom: 4px;
-  color: #536278;
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
@@ -473,7 +473,7 @@ button:disabled {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #4a596a;
+  color: var(--text-primary);
 }
 
 .inline-close {
@@ -488,9 +488,9 @@ button:disabled {
 
 .inline-quote {
   padding: 6px 8px;
-  border-left: 3px solid #b9c7d7;
-  background: #f2f5f8;
-  color: #43566c;
+  border-left: 3px solid var(--border-color);
+  background: var(--reader-group);
+  color: var(--text-primary);
 }
 
 summary {
@@ -589,7 +589,7 @@ blockquote {
   margin: 6px 0;
   border: 1px solid var(--reader-line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .inline-markdown :deep(.copyable-code-block > pre) {
@@ -654,8 +654,8 @@ blockquote {
   padding: 10px;
   border: 1px solid var(--reader-line);
   border-radius: 10px;
-  background: #fff;
-  color: #202731;
+  background: var(--surface);
+  color: var(--text-primary);
   box-shadow: var(--reader-popover-shadow);
   font-size: 14px;
 }
@@ -699,7 +699,7 @@ textarea:focus-visible {
 }
 
 .inline-error {
-  color: #a02422;
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 </style>

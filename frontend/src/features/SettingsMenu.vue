@@ -26,6 +26,14 @@
               {{ theme.label }}
             </label>
           </div>
+          <h4 id="paper-heading">PDF 页面外观</h4>
+          <div class="paper-options" role="radiogroup" aria-labelledby="paper-heading">
+            <label v-for="paper in pdfAppearances" :key="paper.id">
+              <input type="radio" name="pdf-paper" v-model="pdfAppearance" :value="paper.id" />
+              {{ paper.label }}
+            </label>
+          </div>
+          <p class="paper-tip">纸张变色会影响插图，可用工具栏的半圆按钮临时切换。截图保留原色。</p>
           <h4>AI 回答字号</h4>
           <div v-for="option in answerSizes" :key="option.id" class="answer-size">
             <label :for="option.id">{{ option.label }}</label>
@@ -352,6 +360,7 @@ import DevicePanel from './DeviceConnection/DevicePanel.vue';
 import ImportPanel from './DataManagement/ImportPanel.vue';
 import { exporting, exportData } from './DataManagement/export.js';
 import TokenLimit from '../components/TokenLimit.vue';
+import { pdfAppearance, pdfAppearances } from '../composables/usePdfAppearance.js';
 import { readingTheme, readingThemes } from '../composables/useReadingTheme.js';
 import { pdfToolLimit, pdfToolLimits } from '../composables/usePdfReadingMode.js';
 import { sidebarSendShortcut } from '../composables/useChatShortcut';
@@ -716,7 +725,7 @@ const answerSizes = [
   padding: 0;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .fetched-model-header, .fetched-model-footer {
@@ -757,11 +766,11 @@ const answerSizes = [
 }
 
 .fetched-model-option:hover {
-  background: #f0f2f5;
+  background: var(--reader-group);
 }
 
 .fetched-model-option:has(input:checked) {
-  background: color-mix(in srgb, var(--accent-color) 9%, white);
+  background: color-mix(in srgb, var(--accent-color) 9%, var(--surface));
 }
 
 .fetched-model-option input {
@@ -788,7 +797,7 @@ const answerSizes = [
   overflow: auto;
   border-radius: 16px;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--surface);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
   padding: 18px;
   color: var(--text-primary);
@@ -836,9 +845,12 @@ const answerSizes = [
   font-size: 14px;
 }
 
+.paper-options { display: flex; flex-wrap: wrap; gap: 14px; font-size: 14px; }
+.paper-options label { cursor: pointer; }
+.paper-tip { color: var(--text-secondary); font-size: 12px; margin: 8px 0 20px; }
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
   gap: 12px;
   margin-bottom: 20px;
 }
@@ -870,7 +882,7 @@ const answerSizes = [
 .theme-preview span {
   width: 52%;
   margin: 11px auto 0;
-  background: white;
+  background: var(--surface);
   box-shadow: 0 2px 8px rgb(30 42 60 / 10%);
 }
 
@@ -986,7 +998,7 @@ const answerSizes = [
 }
 
 .profile-actions .delete-profile:enabled:hover {
-  color: #dc4545;
+  color: var(--danger);
 }
 
 .profile-actions svg {
@@ -1015,7 +1027,7 @@ const answerSizes = [
 }
 
 .settings-error {
-  color: #a22626;
+  color: var(--danger);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -1037,7 +1049,7 @@ const answerSizes = [
   box-sizing: border-box;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   padding: 11px 12px;
   font-size: 14px;
   color: var(--text-primary);
@@ -1054,7 +1066,7 @@ const answerSizes = [
   box-sizing: border-box;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   padding: 11px 12px;
   font-size: 14px;
   color: var(--text-primary);
@@ -1155,7 +1167,7 @@ const answerSizes = [
   padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: #f0f2f5;
+  background: var(--reader-group);
 }
 
 .prompt-tabs button {
@@ -1171,7 +1183,7 @@ const answerSizes = [
 }
 
 .prompt-tabs button[aria-pressed="true"] {
-  background: #fff;
+  background: var(--surface);
   color: var(--reader-accent);
   box-shadow: 0 1px 3px rgb(30 42 60 / 12%);
 }
@@ -1238,13 +1250,13 @@ const answerSizes = [
 }
 
 .settings-button.secondary {
-  background: #f0f2f5;
+  background: var(--reader-group);
   color: var(--text-primary);
 }
 
 .settings-button.primary {
   background: var(--accent-color);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .settings-button:disabled {

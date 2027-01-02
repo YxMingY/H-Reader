@@ -471,7 +471,7 @@ defineExpose({
   padding: 12px 13px;
   border-radius: 16px;
   border: 1px solid rgba(0, 0, 0, 0.06);
-  background: rgba(255, 255, 255, 0.88);
+  background: var(--surface);
 }
 
 .chat-message.user {
@@ -569,7 +569,7 @@ defineExpose({
 }
 
 .chat-message.assistant {
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--surface);
 }
 
 .chat-message-content {
@@ -666,7 +666,7 @@ defineExpose({
 .chat-message-content.markdown-body :deep(blockquote) {
   margin: 0.5em 0;
   padding: 0.2em 0 0.2em 0.9em;
-  border-left: 3px solid rgba(0, 122, 204, 0.3);
+  border-left: 3px solid color-mix(in srgb, var(--accent-color) 30%, transparent);
   color: var(--text-secondary);
 }
 
@@ -676,9 +676,9 @@ defineExpose({
   max-width: 100%;
   box-sizing: border-box;
   border-radius: 12px;
-  border: 1px solid #d0d7de;
-  background: #f6f8fa;
-  color: #24292f;
+  border: 1px solid var(--border-color);
+  background: var(--reader-group);
+  color: var(--text-primary);
   white-space: pre;
 }
 
@@ -704,14 +704,14 @@ defineExpose({
   padding: 0.12em 0.35em;
   border-radius: 6px;
   background: rgba(175, 184, 193, 0.2);
-  color: #24292f;
+  color: var(--text-primary);
   font-size: 0.95em;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .chat-message-content.markdown-body :deep(.hljs) {
-  color: #24292f;
+  color: var(--text-primary);
   background: transparent;
 }
 
@@ -809,17 +809,17 @@ defineExpose({
 /* 📌 大头针导航高亮效果 */
 .highlighted-message {
   animation: highlight-pulse 2s ease-in-out;
-  border: 2px solid #007acc;
+  border: 2px solid var(--accent-color);
   border-radius: 8px;
-  box-shadow: 0 0 12px rgba(0, 122, 204, 0.3);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent-color) 30%, transparent);
 }
 
 @keyframes highlight-pulse {
   0% {
-    background-color: rgba(0, 122, 204, 0.2);
+    background-color: color-mix(in srgb, var(--accent-color) 20%, transparent);
   }
   50% {
-    background-color: rgba(0, 122, 204, 0.1);
+    background-color: color-mix(in srgb, var(--accent-color) 10%, transparent);
   }
   100% {
     background-color: transparent;

@@ -551,7 +551,7 @@ header button {
 
 .active .marker {
   background: var(--reader-accent);
-  color: white;
+  color: var(--on-accent);
 }
 
 .label {
@@ -582,7 +582,7 @@ header button {
   }
 }
 
-.remove:hover { color: #b83c3c; }
+.remove:hover { color: var(--danger); }
 
 @container (max-width: 270px) {
   .index-list {

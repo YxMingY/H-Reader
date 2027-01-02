@@ -49,7 +49,7 @@ const visible = computed(() => (expanded.value ? props.sources : props.sources.s
   border: 0;
   border-radius: 2px;
   background: transparent;
-  color: #206a47;
+  color: var(--success);
   font: inherit;
   font-size: 12px;
   cursor: pointer;

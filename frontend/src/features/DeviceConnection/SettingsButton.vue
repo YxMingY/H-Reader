@@ -40,19 +40,20 @@ const label = computed(() => state.value.online
   height: 7px;
   border-radius: 50%;
   background: var(--reader-accent);
-  box-shadow: 0 0 0 2px var(--bg-color, white);
+  box-shadow: 0 0 0 2px var(--header-bg);
 }
 .settings-btn svg {
   width: 20px;
   height: 20px;
+  color: var(--text-secondary);
   fill: none;
-  stroke: var(--gear-color, #66717d);
+  stroke: currentColor;
   stroke-width: 1.65;
   stroke-linejoin: round;
 }
 
 .settings-btn svg.online {
-  --gear-color: #087557;
+  color: var(--success);
 }
 
 .settings-btn svg.sync-feedback {
@@ -61,9 +62,9 @@ const label = computed(() => state.value.online
 }
 
 @keyframes sync-complete {
-  0% { stroke: #2563eb; transform: rotate(0deg); }
-  75% { stroke: #2563eb; }
-  100% { stroke: var(--gear-color, #66717d); transform: rotate(var(--sync-turn, 1turn)); }
+  0% { stroke: var(--accent-color); transform: rotate(0deg); }
+  75% { stroke: var(--accent-color); }
+  100% { stroke: currentColor; transform: rotate(var(--sync-turn, 1turn)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

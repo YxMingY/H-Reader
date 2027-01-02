@@ -598,7 +598,7 @@ defineExpose({
   box-sizing: border-box;
 }
 
-.source-error { color: var(--text-primary); border-inline-start: 3px solid #b97930; padding: 10px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.source-error { color: var(--text-primary); border-inline-start: 3px solid var(--warning); padding: 10px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .library-switch { display: inline-flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-color); color: var(--text-primary); font: inherit; font-size: 13px; cursor: pointer; }
 .library-switch:hover { border-color: var(--accent-color); }
 button:disabled { opacity: .5; cursor: default; }
@@ -634,7 +634,7 @@ button:disabled { opacity: .5; cursor: default; }
 
 .warning-content strong {
   font-weight: 600;
-  color: #875410;
+  color: var(--warning);
 }
 
 .btn-link {
@@ -694,7 +694,7 @@ button:disabled { opacity: .5; cursor: default; }
   padding: 0 14px;
   border-radius: 8px;
   background: var(--accent-color);
-  color: white;
+  color: var(--on-accent);
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
@@ -747,10 +747,10 @@ button:disabled { opacity: .5; cursor: default; }
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #9ca3af;
+  background: var(--text-secondary);
 }
-.connection-dot.connected { background: #43866b; }
-.connection-dot.warning { background: #b97930; }
+.connection-dot.connected { background: var(--success); }
+.connection-dot.warning { background: var(--warning); }
 .connection-tooltip {
   position: fixed;
   z-index: 20;
@@ -825,7 +825,7 @@ button.folder-toggle { padding-inline: 4px; }
   padding: 9px 12px;
   border: 1px solid var(--reader-line);
   border-radius: 9px;
-  background: white;
+  background: var(--surface);
   font-size: 13px;
 }
 .library-tools > input:focus { outline: 2px solid var(--reader-accent); outline-offset: 1px; }
@@ -857,9 +857,9 @@ button.folder-toggle { padding-inline: 4px; }
 </style>
 
 <style>
-.shelf-ghost{position:fixed;top:0;left:0;pointer-events:none;z-index:10000;width:52px;height:68px;background:var(--reader-surface,#fff);color:var(--reader-ink,#333);display:grid;place-items:center;font-size:12px;border-radius:4px;box-shadow:0 3px 12px #0003}
+.shelf-ghost{position:fixed;top:0;left:0;pointer-events:none;z-index:10000;width:52px;height:68px;background:var(--surface);color:var(--text-primary);display:grid;place-items:center;font-size:12px;border-radius:4px;box-shadow:0 3px 12px #0003}
 .shelf-ghost canvas{width:100%;height:100%;object-fit:cover;border-radius:inherit}
-.shelf-ghost[data-count]{box-shadow:3px 3px white,4px 4px #0003,7px 7px white,8px 8px 14px #0003}
-.shelf-ghost[data-count]::after,.shelf-ghost.copy::before{position:absolute;top:-7px;right:-7px;content:attr(data-count);padding:3px 6px;border-radius:12px;background:#3466ce;color:white}
-.shelf-ghost.copy::before{content:'+';left:-7px;right:auto;background:#238452}
+.shelf-ghost[data-count]{box-shadow:3px 3px var(--surface),4px 4px #0003,7px 7px var(--surface),8px 8px 14px #0003}
+.shelf-ghost[data-count]::after,.shelf-ghost.copy::before{position:absolute;top:-7px;right:-7px;content:attr(data-count);padding:3px 6px;border-radius:12px;background:var(--accent-color);color:var(--on-accent)}
+.shelf-ghost.copy::before{content:'+';left:-7px;right:auto;background:var(--success)}
 </style>

@@ -76,13 +76,13 @@ async function decide(yes) {
 </template>
 <style scoped>
 .pair-mask,.device-toast {position:fixed;z-index:100000; font:14px/1.6 system-ui;overflow-wrap:anywhere}
-.pair-mask {inset:0;background:#12233c66;display:grid;place-items:center}
-.pair-box {width:min(460px,80vw);max-height:84vh;overflow:auto;padding:24px;border-radius:18px;background:white;color:#253550;box-shadow:0 14px 50px #152b4830}
+.pair-mask {inset:0;background:var(--overlay);display:grid;place-items:center}
+.pair-box {width:min(460px,80vw);max-height:84vh;overflow:auto;padding:24px;border-radius:18px;background:var(--surface);color:var(--text-primary);box-shadow:0 14px 50px #152b4830}
 h3 {margin:0}
-p {color:#52647d}
-strong {display:block;text-align:center;letter-spacing:.18em;font:600 32px monospace;letter-spacing:.18em;background:#edf4ff;padding:12px;color:#255cca;border-radius:10px}
+p {color:var(--text-secondary)}
+strong {display:block;text-align:center;letter-spacing:.18em;font:600 32px monospace;letter-spacing:.18em;background:var(--reader-tint);padding:12px;color:var(--accent-color);border-radius:10px}
 footer {display:flex;gap:10px;justify-content:flex-end}
 button {cursor:pointer;border:none;border-radius:8px;padding:9px 14px}
-button:last-child {background:#2665cb;color:white}
-.device-toast {bottom:36px;left:50%;transform:translateX(-50%);background:#23364a;color:white;border-radius:10px;padding:10px 18px;pointer-events:none}
+button:last-child {background:var(--accent-color);color:var(--on-accent)}
+.device-toast {bottom:36px;left:50%;transform:translateX(-50%);background:var(--text-primary);color:var(--surface);border-radius:10px;padding:10px 18px;pointer-events:none}
 </style>

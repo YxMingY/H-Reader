@@ -1,0 +1,21 @@
+[data-reading-theme="mist"] {
+  --title-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --reader-desk: #e4ebf3;
+  --reader-surface: #f9fbfe;
+  --reader-ink: #27374e;
+  --reader-accent: #2863b6;
+  --reader-active: #194d96;
+  --reader-tint: #e8f1fc;
+  --reader-group: #edf2f8;
+  --reader-line: #d5dfea;
+  --reader-muted: #56677c;
+  --reader-note: #308467;
+  --reader-pin: #c84949;
+  --reader-highlight-ink: #966500;
+  --reader-highlight-fill: #ffdf70;
+  --reader-highlight-line: #d9a921;
+  --reader-danger: #a12622;
+  --reader-flash-fill: #2863b622;
+  color-scheme: light;
+  --on-accent: #ffffff;
+}

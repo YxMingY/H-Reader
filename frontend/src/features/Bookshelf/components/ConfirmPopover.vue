@@ -23,6 +23,6 @@ onMounted(() => {
 footer{display:flex;justify-content:flex-end;gap:6px;margin-top:12px}
 button{font:inherit;cursor:pointer;color:inherit;background:transparent;border:0;padding:5px 10px;border-radius:6px}
 button:hover{background:var(--reader-group)}
-button.danger{color:#b54238;background:#c7463810}
-button.danger:hover{background:#c7463820}
+button.danger{color:var(--danger);background:var(--danger-tint)}
+button.danger:hover{background:var(--danger-tint)}
 </style>

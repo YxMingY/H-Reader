@@ -224,10 +224,10 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-.compaction-notice { color: #92651b; font-size: 11px; }
+.compaction-notice { color: var(--warning); font-size: 11px; }
 
 .context-warning {
-  color: #825514;
+  color: var(--warning);
 }
 
 .context-size {

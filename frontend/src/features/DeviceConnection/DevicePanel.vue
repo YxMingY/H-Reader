@@ -172,15 +172,15 @@ async function remove(id) {
   </section>
 </template>
 <style scoped>
-.devices {color:#293951;font-size:14px;overflow-wrap:anywhere}
+.devices {color:var(--text-primary);font-size:14px;overflow-wrap:anywhere}
 h4,.row,form {display:flex;align-items:center;gap:10px;justify-content:space-between;margin:10px 0}
-h4:not(:first-of-type) {border-top:1px solid #e2e8f1;padding-top:15px;margin-top:16px}
-input:not([type=checkbox]),button {border-radius:8px;padding:8px 10px;border:1px solid #d5dfea;font:inherit;background:white;color:inherit}
+h4:not(:first-of-type) {border-top:1px solid var(--border-color);padding-top:15px;margin-top:16px}
+input:not([type=checkbox]),button {border-radius:8px;padding:8px 10px;border:1px solid var(--border-color);font:inherit;background:var(--surface);color:inherit}
 input:first-child:not([type=checkbox]),span {flex:1;min-width:0}
 input[type=number] {width:80px}
-button {cursor:pointer;background:#edf4ff;color:#225bbf}
-button:hover {background:#dbe9ff}
-p,small,b {display:block;font-size:13px;color:#687a91;margin:6px 0;font-weight:400}
-.up {color:#087557}
-.danger,[role=alert] {color:#b43838}
+button {cursor:pointer;background:var(--reader-tint);color:var(--accent-color)}
+button:hover {background:var(--reader-tint)}
+p,small,b {display:block;font-size:13px;color:var(--text-secondary);margin:6px 0;font-weight:400}
+.up {color:var(--success)}
+.danger,[role=alert] {color:var(--danger)}
 </style>

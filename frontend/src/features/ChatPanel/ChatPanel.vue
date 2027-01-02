@@ -942,7 +942,7 @@ defineExpose({
   overflow: hidden;
   background: var(--reader-surface);
   border-left: 1px solid var(--reader-line);
-  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.7);
+  box-shadow: inset 1px 0 0 var(--reader-line);
 }
 
 .chat-header {
@@ -1001,7 +1001,7 @@ defineExpose({
 
 .chat-session-heading-input {
   border: 1px solid var(--accent-color);
-  background: #fff;
+  background: var(--surface);
 }
 
 .chat-subtitle {
@@ -1022,7 +1022,7 @@ defineExpose({
 
 .chat-header-btn {
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--surface);
   color: var(--text-primary);
   border-radius: 10px;
   height: 30px;
@@ -1033,7 +1033,7 @@ defineExpose({
 
 .chat-header-btn.primary {
   background: var(--accent-color);
-  color: #fff;
+  color: var(--on-accent);
   border-color: transparent;
 }
 

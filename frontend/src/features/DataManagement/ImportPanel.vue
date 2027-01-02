@@ -88,19 +88,19 @@ onBeforeUnmount(() => { if (preview.value) void ImportService.Cancel(); });
 </script>
 
 <style scoped>
-.import-panel { border-top: 1px solid #dce1e8; padding-top: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.import-panel { border-top: 1px solid var(--border-color); padding-top: 16px; font-size: 14px; overflow-wrap: anywhere; }
 h4 { margin: 0; }
 p { color: var(--text-secondary); font-size: 13px; line-height: 1.65; margin: 8px 0; }
-button, select { cursor: pointer; padding: 8px 12px; border-radius: 7px; color: var(--text-primary); border: 1px solid #ced7e4; background: white; }
+button, select { cursor: pointer; padding: 8px 12px; border-radius: 7px; color: var(--text-primary); border: 1px solid var(--border-color); background: var(--surface); }
 button:disabled { opacity: .5; cursor: default; }
 select { margin-left: 8px; }
-.confirm { color: white; background: var(--accent-color, #2563eb); border-color: transparent; }
-.warning { color: #a13c16; }
-dl { display: flex; text-align: center; background: #f1f5fa; border-radius: 9px; padding: 12px 0; }
+.confirm { color: var(--on-accent); background: var(--accent-color); border-color: transparent; }
+.warning { color: var(--warning); }
+dl { display: flex; text-align: center; background: var(--reader-group); border-radius: 9px; padding: 12px 0; }
 dl div { flex: 1; }
-dt { font-size: 12px; color: #536178; }
+dt { font-size: 12px; color: var(--text-secondary); }
 dd { margin: 5px 0 0; font-size: 18px; font-weight: 600; }
-fieldset { border: 1px solid #dce1e8; border-radius: 8px; margin: 12px 0; }
+fieldset { border: 1px solid var(--border-color); border-radius: 8px; margin: 12px 0; }
 label { margin-right: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 </style>

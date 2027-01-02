@@ -199,7 +199,8 @@ const handlePinDoubleClick = (annotation) => {
 <style scoped>
   
 .pdf-page-container {
-  background: white;
+  background: var(--paper-bg, white);
+  isolation: isolate;
   margin-bottom: 20px;
   box-shadow: 0 1px 3px rgb(27 39 52 / 10%), 0 5px 20px rgb(27 39 52 / 7%);
   flex: none;
@@ -239,6 +240,8 @@ const handlePinDoubleClick = (annotation) => {
 }
 
 .pdf-page-canvas {
+  /* Only the displayed bitmap changes. Selection and screenshots use the original. */
+  filter: var(--paper-filter, none);
   display: block;
   width: 100%;
   height: 100%;
@@ -279,7 +282,7 @@ const handlePinDoubleClick = (annotation) => {
   pointer-events: none;
   z-index: 1;
   opacity: 0.34;
-  mix-blend-mode: multiply;
+  mix-blend-mode: var(--paper-blend, multiply);
 }
 
 .pdf-highlight-rect {
@@ -292,13 +295,13 @@ const handlePinDoubleClick = (annotation) => {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  mix-blend-mode: multiply;
+  mix-blend-mode: var(--paper-blend, multiply);
 }
 
 .pdf-find-rect {
   position: absolute;
   border-radius: 2px;
-  background: #ffd0e1;
+  background: var(--paper-match, #ffd0e1);
 }
 
 .pdf-source-layer {
@@ -321,7 +324,7 @@ const handlePinDoubleClick = (annotation) => {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  mix-blend-mode: multiply;
+  mix-blend-mode: var(--paper-blend, multiply);
 }
 
 .pdf-link-rect {

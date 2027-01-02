@@ -44,25 +44,15 @@
 
         <div v-if="view === 'reader'" class="toolbar reader-toolbar">
           <div class="reader-controls">
-            <!-- 截图功能按钮 -->
-            <div class="screenshot-controls">
-              <button @click="captureCurrentPage" title="截取当前页" class="nav-btn screenshot-btn" aria-label="截取当前页">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                  <polyline points="21 15 16 10 5 21"></polyline>
-                </svg>
-              </button>
-              <button @click="startAreaSelection" title="框选区域截图(Ctrl+Q)" class="nav-btn screenshot-btn" aria-label="框选区域截图">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
-                  <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
-                  <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
-                  <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
-                  <line x1="7" y1="12" x2="17" y2="12"></line>
-                </svg>
-              </button>
-            </div>
+            <button @click="startAreaSelection" title="框选区域截图(Ctrl+Q)" class="nav-btn screenshot-btn" aria-label="框选区域截图">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                <line x1="7" y1="12" x2="17" y2="12"></line>
+              </svg>
+            </button>
 
             <button @click="readerRef?.markerIndex?.toggle()" type="button" class="nav-btn screenshot-btn"
               title="标记索引（⌘ / Ctrl + K）" aria-label="标记索引" :aria-pressed="readerRef?.markerIndex?.opened">
@@ -81,6 +71,12 @@
               </svg>
             </button>
 
+            <button type="button" class="nav-btn btn-icon" :title="paperAction" :aria-label="paperAction" @click="togglePaper">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
+              </svg>
+            </button>
             <div class="page-navigation">
               <button @click="goToPrevPage" title="上一页" class="nav-btn">←</button>
               <div class="page-display">
@@ -208,7 +204,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { Events, System, Window as WailsWindow } from '@wailsio/runtime';
 import { isMacPlatform } from './composables/keyboardPlatform.js';
 
@@ -226,7 +222,8 @@ import SettingsButton from './features/DeviceConnection/SettingsButton.vue';
 import PairDialog from './features/DeviceConnection/PairDialog.vue';
 import ExportStatus from './features/DataManagement/ExportStatus.vue';
 import { readingTheme } from './composables/useReadingTheme.js';
-import './readingTheme.css';
+import './styles/index.css';
+import { displayedPaper, paperAction, resetPaper, togglePaper } from './composables/usePdfAppearance.js';
 import * as updateService from '../bindings/hreader/services/update/service.js';
 import { createUpdates } from './composables/useAppUpdate.js';
 import SettingsMenu from './features/SettingsMenu.vue';
@@ -260,11 +257,13 @@ import { BookService } from '../bindings/hreader/services/book';
 const view = ref('library');
 // Menus and popups teleported to body also need the active palette.
 watchEffect(() => {
+  document.documentElement.dataset.pdfPaper = displayedPaper.value;
   document.documentElement.dataset.readingTheme = readingTheme.value;
 });
 
 const syncFeedback = ref(false);
 const currentBookTitle = ref('');
+watch(view, resetPaper);
 
 /**
  * currentBookPath - 当前打开的书籍文件路径
@@ -366,7 +365,6 @@ const addScreenshotToChat = async (imageDataUrl, onSaved, screenshotRegion) => {
  * 截图功能
  */
 const {
-  captureCurrentPage,
   startAreaSelection,
 } = useScreenshot({
   chatOpen,
@@ -695,12 +693,6 @@ const goToPageInput = (event) => {
 <style>
 /* --- 全局变量与重置 --- */
 :root {
-  --bg-color: #f5f7fa;       /* 浅灰背景 */
-  --header-bg: #ffffff;      /* 白色头部 */
-  --text-primary: #333333;   /* 深灰文字 */
-  --text-secondary: #666666; /* 浅灰文字 */
-  --accent-color: #007acc;   /* 强调色（蓝） */
-  --border-color: #e0e0e0;   /* 边框色 */
   --shadow-sm: 0 2px 8px rgba(0,0,0,0.05);
   --shadow-md: 0 4px 12px rgba(0,0,0,0.1);
 }
@@ -835,8 +827,8 @@ body {
 }
 
 .btn-icon:hover {
-  background: #f0f0f0;
-  border-color: #ccc;
+  background: var(--reader-group);
+  border-color: var(--border-color);
 }
 
 .header .btn-icon:not(.ai-btn) {
@@ -907,7 +899,7 @@ body {
 .ai-btn {
   background: var(--reader-accent);
   border-color: rgba(0, 0, 0, 0.08);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -932,12 +924,6 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.screenshot-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .nav-btn.screenshot-btn {
@@ -1020,7 +1006,7 @@ body {
 
 .page-input:focus {
   border-color: var(--border-color);
-  background: white;
+  background: var(--surface);
   box-shadow: 0 0 0 3px var(--reader-tint);
   outline: none;
 }
@@ -1028,7 +1014,7 @@ body {
 /* 悬停时也显示输入框的边框和背景，但不改变宽度 */
 .page-navigation:hover .page-input {
   border-color: var(--border-color);
-  background: white;
+  background: var(--surface);
   box-shadow: 0 0 0 3px var(--reader-tint);
 }
 

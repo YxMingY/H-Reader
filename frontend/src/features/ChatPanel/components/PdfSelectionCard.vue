@@ -46,13 +46,13 @@ const previewText = computed(() => `${pageLabel.value}\n${props.anchor.quote || 
 .pdf-selection {
   min-width: 0;
   padding: 9px 11px;
-  border-left: 2px solid #9bb8aa;
+  border-left: 2px solid var(--border-color);
   border-radius: 0 7px 7px 0;
   background: rgba(109, 151, 129, .07);
   color: var(--text-primary);
 }
 .selection-header { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.selection-page { flex-shrink: 0; font-size: 11px; font-weight: 500; color: #60776a; }
+.selection-page { flex-shrink: 0; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
 .selection-quote {
   margin: 5px 0 0;
   max-height: 160px;
@@ -62,7 +62,7 @@ const previewText = computed(() => `${pageLabel.value}\n${props.anchor.quote || 
   font-size: 12px;
   line-height: 1.65;
 }
-.compact { margin: 8px 10px 0; padding: 4px 5px 4px 8px; border: 1px solid #dce7e0; border-radius: 8px; background: #f5f8f6; }
+.compact { margin: 8px 10px 0; padding: 4px 5px 4px 8px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--reader-group); }
 .selection-preview {
   display: flex;
   align-items: center;
@@ -76,12 +76,12 @@ const previewText = computed(() => `${pageLabel.value}\n${props.anchor.quote || 
   text-align: left;
   cursor: pointer;
 }
-.selection-preview > svg { flex-shrink: 0; width: 16px; height: 16px; color: #789182; }
+.selection-preview > svg { flex-shrink: 0; width: 16px; height: 16px; color: var(--text-secondary); }
 .selection-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-secondary); }
 .selection-preview .selection-chevron { width: 13px; height: 13px; margin-left: auto; transition: transform .15s; }
 .selection-chevron.expanded { transform: rotate(180deg); }
-.selection-remove { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: #829087; cursor: pointer; }
+.selection-remove { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); cursor: pointer; }
 .selection-remove svg { width: 14px; height: 14px; }
-.selection-remove:hover { background: #e5ece7; color: #3f5749; }
+.selection-remove:hover { background: var(--reader-tint); color: var(--text-primary); }
 .selection-preview:focus-visible, .selection-remove:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 </style>

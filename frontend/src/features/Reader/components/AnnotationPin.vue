@@ -141,10 +141,10 @@ const handleContextMenu = (event) => {
     max-height: calc(100vh - 16px);
     overflow: hidden;
     padding: 8px 12px;
-    border: 1px solid #d8e0e9;
+    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: #fff;
-    color: #202731;
+    background: var(--surface);
+    color: var(--text-primary);
     font-size: 12px;
     overflow-wrap: anywhere;
     pointer-events: none;
@@ -162,7 +162,7 @@ const handleContextMenu = (event) => {
 }
 
 .tooltip-info {
-    color: #526579;
+    color: var(--text-secondary);
     font-size: 11px;
 }
 </style>

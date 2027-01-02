@@ -145,14 +145,14 @@ h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.3px; }
 .remove-copy small { display: block; color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
 .remove-actions { display: flex; gap: 8px; }
 .text-button { border: 0; background: transparent; color: var(--text-secondary); padding: 4px; font: inherit; cursor: pointer; }
-.danger { color: #bb4c48; }
+.danger { color: var(--danger); }
 .empty-sources { padding: 25px 16px; border: 1px dashed var(--border-color); border-radius: 10px; text-align: center; line-height: 1.9; }
 .empty-sources span { color: var(--text-secondary); font-size: 12px; }
-.sources-error { color: #b45e45; line-height: 1.6; overflow-wrap: anywhere; }
+.sources-error { color: var(--danger); line-height: 1.6; overflow-wrap: anywhere; }
 .sources-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border-color); }
 .source-button { min-height: 34px; padding: 0 15px; border: 1px solid var(--border-color); border-radius: 8px; font: inherit; cursor: pointer; }
 .secondary { background: var(--bg-color); color: var(--text-primary); }
-.primary { background: var(--accent-color); border-color: var(--accent-color); color: white; }
+.primary { background: var(--accent-color); border-color: var(--accent-color); color: var(--on-accent); }
 button:hover:not(:disabled) { filter: brightness(.96); }
 button:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }

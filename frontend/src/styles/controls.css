@@ -1,0 +1,33 @@
+:where(input, select, textarea, button) {
+  color: var(--text-primary);
+  accent-color: var(--accent-color);
+}
+:where(input, textarea)::placeholder { color: var(--text-secondary); }
+:where(button, input, select, textarea):focus-visible { outline-color: var(--accent-color); }
+
+.library-view :is(h1, h2), .sources-panel h2 {
+  font-family: var(--title-font);
+}
+
+[data-pdf-paper="jade"] {
+  --paper-bg: #d2e4dc;
+  --paper-filter: brightness(.88) sepia(.23) hue-rotate(105deg) saturate(.65);
+}
+[data-pdf-paper="dark"], [data-pdf-paper="violet"] {
+  --paper-blend: screen;
+  --paper-match: rgb(255 117 166 / 47%);
+  --paper-bg: #252824;
+  --paper-filter: invert(1) hue-rotate(180deg) contrast(.71) sepia(.14);
+}
+[data-pdf-paper="violet"] {
+  --paper-bg: #46465b;
+  --paper-filter: invert(1) hue-rotate(180deg) contrast(.53) brightness(1.18) sepia(.3) hue-rotate(205deg);
+}
+
+/* Syntax highlighting follows the same palette as prose in both chat views. */
+.hljs { color: var(--text-primary); }
+.hljs-comment, .hljs-quote { color: var(--text-secondary); }
+.hljs-keyword, .hljs-selector-tag, .hljs-deletion { color: var(--danger); }
+.hljs-title, .hljs-built_in, .hljs-type { color: var(--warning); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--success); }
+.hljs-literal, .hljs-number, .hljs-attr, .hljs-variable { color: var(--accent-color); }

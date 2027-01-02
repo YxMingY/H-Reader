@@ -183,10 +183,10 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 16px);
   width: min(280px, calc(100vw - 16px));
   padding: 8px;
-  border: 1px solid #e6c66e;
+  border: 1px solid var(--reader-highlight-line);
   border-radius: 8px;
-  background: #fffaf0;
-  color: #29251e;
+  background: var(--surface-raised);
+  color: var(--text-primary);
   box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
 }
 
@@ -195,7 +195,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding-left: 6px;
-  color: #79591c;
+  color: var(--warning);
   font-size: 13px;
 }
 .panel-grip button {
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
   width: 26px;
   height: 26px;
 }
-.panel-grip button:hover { background: #f8edce; border-radius: 4px; }
+.panel-grip button:hover { background: var(--reader-tint); border-radius: 4px; }
 .panel-sized :is(.note-content, textarea) { flex: 1; min-height: 0; max-height: none; }
 .note-action { align-self: flex-start; }
 .pdf-note-popup textarea,
@@ -269,17 +269,17 @@ onBeforeUnmount(() => {
 .note-action {
   margin: 4px 6px 0;
   padding: 4px 7px;
-  border: 1px solid #e6c66e;
+  border: 1px solid var(--reader-highlight-line);
   border-radius: 5px;
-  background: #fff5d3;
-  color: #6b4915;
+  background: var(--reader-tint);
+  color: var(--warning);
   cursor: pointer;
 }
 
 .note-error {
   overflow: auto;
   padding: 4px 6px;
-  color: #a12622;
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 </style>

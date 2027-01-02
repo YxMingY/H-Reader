@@ -176,7 +176,7 @@ defineExpose({
 }
 
 .toast-confirm {
-  background: white;
+  background: var(--surface);
   border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
   min-width: 320px;
@@ -200,7 +200,7 @@ defineExpose({
   align-items: center;
   gap: 12px;
   padding: 20px 24px 12px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--reader-group);
 }
 
 .toast-icon {
@@ -211,7 +211,7 @@ defineExpose({
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--text-primary);
 }
 
 .toast-content {
@@ -222,7 +222,7 @@ defineExpose({
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #4a4a4a;
+  color: var(--text-primary);
 }
 
 .toast-actions {
@@ -243,21 +243,21 @@ defineExpose({
 }
 
 .toast-btn-cancel {
-  background: #f5f5f5;
-  color: #666;
+  background: var(--reader-group);
+  color: var(--text-secondary);
 }
 
 .toast-btn-cancel:hover {
-  background: #e8e8e8;
+  background: var(--reader-tint);
 }
 
 .toast-btn-confirm {
-  background: #1890ff;
-  color: white;
+  background: var(--accent-color);
+  color: var(--on-accent);
 }
 
 .toast-btn-confirm:hover {
-  background: #40a9ff;
+  background: var(--reader-active);
   transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(24, 144, 255, 0.3);
 }
@@ -294,7 +294,7 @@ defineExpose({
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow: auto;
-  border: 1px solid #e2e5ea;
+  border: 1px solid var(--border-color);
   border-radius: 10px;
   box-shadow: 0 4px 14px rgb(24 32 44 / 12%);
   animation: none;
@@ -315,7 +315,7 @@ defineExpose({
 
 .toast-confirm-anchored .toast-content p {
   font-size: 13px;
-  color: #5b626d;
+  color: var(--text-secondary);
 }
 
 .toast-confirm-anchored .toast-actions {
@@ -330,23 +330,23 @@ defineExpose({
 }
 
 .toast-confirm-anchored .toast-btn-confirm {
-  background: #e8edf5;
-  color: #283d5b;
+  background: var(--reader-tint);
+  color: var(--text-primary);
 }
 
 .toast-confirm-anchored .toast-btn-confirm:hover {
-  background: #dce5f1;
+  background: var(--reader-tint);
   transform: none;
   box-shadow: none;
 }
 
 .toast-confirm-anchored .toast-btn-danger {
-  background: #faebeb;
-  color: #922e35;
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 
 .toast-confirm-anchored .toast-btn-danger:hover {
-  background: #f4dede;
+  background: var(--danger-tint);
 }
 
 .toast-overlay-anchored.toast-fade-enter-active,

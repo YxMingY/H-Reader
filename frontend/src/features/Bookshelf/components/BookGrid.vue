@@ -108,7 +108,7 @@ const emit = defineEmits(['changed','menu','pin','drag','select', 'toggle', 'exp
 .rename input { flex:1 0 100%; min-width:0; width:100%; box-sizing:border-box; }
 .rename input { padding:5px; border:1px solid var(--reader-line); border-radius:6px; background:var(--reader-surface); color:var(--reader-ink); }
 .rename input:focus { outline:1px solid var(--reader-accent); }
-.rename small { color:#bf5043; overflow-wrap:anywhere; }
+.rename small { color:var(--danger); overflow-wrap:anywhere; }
 .book-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(155px, 100%), 1fr));

@@ -91,7 +91,7 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.65;strok
 small{font-size:11px;opacity:.6}
 button:is(:hover,:focus-visible,.chosen){background:var(--reader-tint);color:var(--reader-accent);outline:none}
 button.current{opacity:.45;cursor:default}
-button.danger{color:#b54b41}
-button.danger:hover{background:#c7463810}
+button.danger{color:var(--danger)}
+button.danger:hover{background:var(--danger-tint)}
 [role=separator]{height:1px;background:var(--reader-line);margin:4px 8px}
 </style>

@@ -358,23 +358,23 @@ function close() {
 
 <style scoped>
 .prompt-choice { display: block; margin: 6px 0 6px 22px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto; font: inherit; }
-.preview-backdrop { position: fixed; inset: 0; z-index: 100001; display: grid; place-items: center; background: #12233c66; }
-.preview-dialog { box-sizing: border-box; width: min(540px, 92vw); max-height: 85vh; overflow: auto; padding: 22px; border-radius: 14px; background: white; color: #293951; font-size: 14px; overflow-wrap: anywhere; }
+.preview-backdrop { position: fixed; inset: 0; z-index: 100001; display: grid; place-items: center; background: var(--overlay); }
+.preview-dialog { box-sizing: border-box; width: min(540px, 92vw); max-height: 85vh; overflow: auto; padding: 22px; border-radius: 14px; background: var(--surface); color: var(--text-primary); font-size: 14px; overflow-wrap: anywhere; }
 h3 { margin: 0 0 14px; }
 table { width: 100%; border-collapse: collapse; }
-.diagnostics { margin: 14px 0; padding: 10px 12px; border: 1px solid #e2e8f1; border-radius: 8px; }
+.diagnostics { margin: 14px 0; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; }
 .diagnostics summary { cursor: pointer; font-weight: 600; }
 .diagnostics dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 10px 0 0; }
-.diagnostics dt { color: #65758b; }
+.diagnostics dt { color: var(--text-secondary); }
 .diagnostics dd { margin: 0; text-align: right; }
 caption { text-align: left; margin-bottom: 8px; }
-th, td { padding: 8px; text-align: right; border-bottom: 1px solid #e2e8f1; }
+th, td { padding: 8px; text-align: right; border-bottom: 1px solid var(--border-color); }
 th:first-child { text-align: left; }
 tbody th { font-weight: 400; }
 footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-button { padding: 7px 12px; border: 1px solid #d5dfea; border-radius: 8px; background: #edf4ff; color: #225bbf; font: inherit; cursor: pointer; }
-[role="alert"] { color: #b43838; }
-fieldset { min-width: 0; margin: 12px 0 0; border: 1px solid #d5dfea; border-radius: 8px; }
+button { padding: 7px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--reader-tint); color: var(--accent-color); font: inherit; cursor: pointer; }
+[role="alert"] { color: var(--danger); }
+fieldset { min-width: 0; margin: 12px 0 0; border: 1px solid var(--border-color); border-radius: 8px; }
 fieldset label { display: block; padding: 4px 0; }
 .receipt { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; }
 .receipt dd { margin: 0; }

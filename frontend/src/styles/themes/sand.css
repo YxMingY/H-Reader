@@ -1,0 +1,21 @@
+[data-reading-theme="sand"] {
+  --title-font: Georgia, "Songti SC", STSong, SimSun, serif;
+  --reader-desk: #eee8dd;
+  --reader-surface: #fffdfa;
+  --reader-ink: #353e39;
+  --reader-accent: #346c65;
+  --reader-active: #24554e;
+  --reader-tint: #e3f0ea;
+  --reader-group: #f3efe7;
+  --reader-line: #dfd9cc;
+  --reader-muted: #616b61;
+  --reader-note: #54733e;
+  --reader-pin: #af5042;
+  --reader-highlight-ink: #805d22;
+  --reader-highlight-fill: #efd18a;
+  --reader-highlight-line: #b48934;
+  --reader-danger: #973f35;
+  --reader-flash-fill: #346c6528;
+  color-scheme: light;
+  --on-accent: #ffffff;
+}

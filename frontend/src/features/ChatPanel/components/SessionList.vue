@@ -307,7 +307,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--surface);
   padding: 12px;
   cursor: pointer;
   text-align: left;
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--reader-accent);
   border-radius: 4px;
   padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--surface);
   outline: none;
 }
 
@@ -412,7 +412,7 @@ onBeforeUnmount(() => {
   top: 100%;
   right: 0;
   margin-top: 4px;
-  background: white;
+  background: var(--surface);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
@@ -440,7 +440,7 @@ onBeforeUnmount(() => {
 
 /* 危险操作（删除） */
 .chat-menu-item-danger {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .chat-menu-item-danger:hover {
@@ -453,7 +453,7 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
   border: 1px dashed rgba(0, 0, 0, 0.08);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--surface);
 }
 
 .chat-error.selector {

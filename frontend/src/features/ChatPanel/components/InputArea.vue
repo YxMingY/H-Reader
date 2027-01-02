@@ -300,7 +300,7 @@ defineExpose({ focusAtEnd });
 
 .chat-header-btn {
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--surface);
   color: var(--text-primary);
   border-radius: 10px;
   height: 30px;
@@ -312,7 +312,7 @@ defineExpose({ focusAtEnd });
 .chat-header-btn.primary {
   display:grid; place-items:center; width:32px; height:32px; padding:0; border-radius:50%;
   background: var(--reader-accent);
-  color: #fff;
+  color: var(--on-accent);
   border-color: transparent;
 }
 
@@ -329,7 +329,7 @@ defineExpose({ focusAtEnd });
   border-radius: 17px;
   overflow: hidden;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background: #fff;
+  background: var(--surface);
 }
 
 .attachment-thumb img {
@@ -345,7 +345,7 @@ defineExpose({ focusAtEnd });
   right: 0;
   padding: 2px 6px;
   background: rgba(0, 0, 0, 0.6);
-  color: white;
+  color: var(--on-overlay);
   font-size: 10px;
   text-align: center;
   backdrop-filter: blur(4px);
@@ -360,7 +360,7 @@ defineExpose({ focusAtEnd });
   border: none;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.58);
-  color: #fff;
+  color: var(--on-overlay);
   cursor: pointer;
   z-index: 2;
 }
@@ -415,7 +415,7 @@ defineExpose({ focusAtEnd });
   white-space: nowrap;
 }
 .composer-actions > .primary { margin-left: auto; }
-.chat-input::placeholder { color: #9aa4af; }
+.chat-input::placeholder { color: var(--text-secondary); }
 .chat-header-btn.primary:disabled { background:var(--reader-group); color:var(--reader-ink); opacity:.6; cursor:default; }
 
 .file-input {
@@ -429,7 +429,7 @@ defineExpose({ focusAtEnd });
   padding: 8px 12px;
   font-size: 13px;
   line-height: 1.5;
-  color: #b42318;
+  color: var(--danger);
   background: rgba(180, 35, 24, 0.08);
   border: 1px solid rgba(180, 35, 24, 0.2);
   border-radius: 8px;

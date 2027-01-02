@@ -1046,8 +1046,8 @@ defineExpose({
 
 .pdf-screenshot-selection {
   box-sizing: border-box;
-  border: 2px dashed #007acc;
-  background: rgba(0, 122, 204, 0.1);
+  border: 2px dashed var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
   pointer-events: none;
 }
 
@@ -1064,9 +1064,9 @@ defineExpose({
   transform: translateX(-50%);
   display: flex;
   padding: 3px;
-  border: 1px solid rgb(255 255 255 / 14%);
+  border: 1px solid var(--border-color);
   border-radius: 999px;
-  background: #222a35;
+  background: var(--surface-raised);
   box-shadow: 0 3px 12px rgb(0 0 0 / 22%);
   white-space: nowrap;
 }
@@ -1079,18 +1079,18 @@ defineExpose({
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #fff;
+  color: var(--text-primary);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
 
 .pdf-source-navigation button:hover {
-  background: #38475b;
+  background: var(--reader-tint);
 }
 
 .pdf-source-navigation button:focus-visible {
-  outline: 2px solid #b5e7cb;
+  outline: 2px solid var(--success);
   outline-offset: -2px;
 }
 
@@ -1104,10 +1104,10 @@ defineExpose({
   align-items: center;
   gap: 7px;
   padding: 7px 14px;
-  border: 1px solid rgb(255 255 255 / 14%);
+  border: 1px solid var(--border-color);
   border-radius: 999px;
-  background: #222a35;
-  color: #fff;
+  background: var(--surface-raised);
+  color: var(--text-primary);
   box-shadow: 0 3px 12px rgb(0 0 0 / 22%);
   font: inherit;
   font-size: 13px;
@@ -1116,11 +1116,11 @@ defineExpose({
 }
 
 .formula-return-button:hover {
-  background: #38475b;
+  background: var(--reader-tint);
 }
 
 .formula-return-button:focus-visible {
-  outline: 2px solid #6baff2;
+  outline: 2px solid var(--accent-color);
   outline-offset: 2px;
 }
 
@@ -1150,10 +1150,10 @@ defineExpose({
   max-height: calc(50vh - 20px);
   overflow: auto;
   padding: 9px 12px;
-  border: 1px solid #dce4ed;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: #fff;
-  color: #24364a;
+  background: var(--surface);
+  color: var(--text-primary);
   box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
   font-size: 13px;
   line-height: 1.5;
@@ -1188,9 +1188,9 @@ defineExpose({
   box-sizing: border-box;
   max-width: calc(100% - 28px);
   padding: 6px 8px;
-  color: #333;
-  background: #fff;
-  border: 1px solid #d6dbe2;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
 }
@@ -1202,7 +1202,7 @@ defineExpose({
   padding: 5px 7px;
   font: inherit;
   font-size: 13px;
-  border: 1px solid #c5ccd6;
+  border: 1px solid var(--border-color);
   border-radius: 5px;
 }
 
@@ -1227,7 +1227,7 @@ defineExpose({
 }
 
 .pdf-find-bar button:hover:not(:disabled) {
-  background: #eef1f5;
+  background: var(--reader-group);
 }
 
 .pdf-find-bar button:disabled {
@@ -1260,14 +1260,14 @@ defineExpose({
   overflow: auto;
   padding: 8px 12px;
   border-radius: 8px;
-  background: white;
-  color: #334155;
+  background: var(--surface);
+  color: var(--text-primary);
   font-size: 13px;
 }
 
 .inline-draft-recovery button {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--reader-tint);
+  color: var(--accent-color);
   padding: 4px 8px;
   border: 0;
   border-radius: 5px;
@@ -1275,7 +1275,7 @@ defineExpose({
 }
 
 .note-load-error {
-  color: #fff0d0;
+  color: var(--warning);
   margin-bottom: 8px;
 }
 
@@ -1298,7 +1298,7 @@ defineExpose({
   transform: translateX(-50%);
   padding: 12px 24px;
   background: rgba(0, 0, 0, 0.8);
-  color: white;
+  color: var(--on-overlay);
   border-radius: 8px;
   font-size: 14px;
   z-index: 1000;

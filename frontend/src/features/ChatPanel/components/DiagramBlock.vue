@@ -279,21 +279,21 @@ async function save() {
 </template>
 
 <style scoped>
-.answer-diagram { position: relative; margin: .85em 0; color: #64748b; font-size: 13px; }
+.answer-diagram { position: relative; margin: .85em 0; color: var(--text-secondary); font-size: 13px; }
 /* The chat bubble normally shrinks to its contents. Reserve the full drawing
    width before the first image contributes its intrinsic size. */
 :global(.chat-message.assistant:has(.svg-diagram)) { width: 100%; }
 .svg-diagram:has(.more):not(:has(pre, [role=alert])) { padding-bottom: 1lh; }
 .frame { position: relative; }
-[role=alert] { color: #b45309; padding-right: 32px; min-height: 28px; }
+[role=alert] { color: var(--warning); padding-right: 32px; min-height: 28px; }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; padding: 4px 6px; }
-.drawing { display: block; width: 100%; max-height: 65vh; padding: 0; cursor: zoom-in; background: white; }
+.drawing { display: block; width: 100%; max-height: 65vh; padding: 0; cursor: zoom-in; background: var(--surface); }
 .drawing:disabled { cursor: default; }
 .drawing :deep(img), .drawing :deep(canvas) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .more {
   position: absolute; top: 4px; right: 4px; width: 24px; height: 24px;
   display: grid; place-items: center; padding: 0; font: bold 18px/1 system-ui;
-  background: #fffffff5; border-radius: 6px; box-shadow: 0 1px 6px #0002;
+  background: var(--surface-raised); border-radius: 6px; box-shadow: 0 1px 6px #0002;
   opacity: 0; pointer-events: none;
 }
 .frame:hover .more, .frame:focus-within .more, .more[aria-expanded=true], .failed .more {

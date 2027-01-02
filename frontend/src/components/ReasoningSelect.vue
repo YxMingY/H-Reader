@@ -98,15 +98,15 @@ button.back.back { justify-content: flex-start; margin-bottom: 4px; }
 .dot {
   width: 4px;
   height: 4px;
-  background: #68748280;
+  background: color-mix(in srgb, var(--text-secondary) 50%, transparent);
   transition: background-color 180ms ease-out;
 }
-.dot.passed { background: #ffffff80; }
+.dot.passed { background: color-mix(in srgb, var(--on-accent) 50%, transparent); }
 .thumb {
   left: var(--position);
   width: 27px;
   height: 27px;
-  background: white;
+  background: var(--surface);
   box-shadow: 0 1px 5px #0003, 0 0 0 1px #0001;
   transition: left 180ms ease-out, opacity 120ms ease-out;
 }

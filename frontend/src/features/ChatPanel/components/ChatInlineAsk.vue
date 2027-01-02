@@ -810,7 +810,7 @@ blockquote {
   white-space: pre-wrap;
 }
 .inline-error {
-  color: #b43838;
+  color: var(--danger);
 }
 .markdown-body :deep(h1) {
   font-size: 1.35em;
@@ -860,6 +860,6 @@ textarea:focus {
 }
 form button[type="submit"] {
   background: var(--reader-accent);
-  color: white;
+  color: var(--on-accent);
 }
 </style>

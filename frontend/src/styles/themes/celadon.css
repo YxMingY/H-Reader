@@ -1,0 +1,21 @@
+[data-reading-theme="celadon"] {
+  --title-font: Georgia, "Songti SC", STSong, SimSun, serif;
+  --reader-desk: #a9c2ba;
+  --reader-surface: #e2ede6;
+  --reader-ink: #203d36;
+  --reader-accent: #205c50;
+  --reader-active: #16493e;
+  --reader-tint: #c4ddd2;
+  --reader-group: #d1e2db;
+  --reader-line: #a3beb3;
+  --reader-muted: #425e55;
+  --reader-note: #256451;
+  --reader-pin: #a63832;
+  --reader-highlight-ink: #714f15;
+  --reader-highlight-fill: #e7ce82;
+  --reader-highlight-line: #ad852b;
+  --reader-danger: #982f29;
+  --reader-flash-fill: #205c5033;
+  color-scheme: light;
+  --on-accent: #ffffff;
+}

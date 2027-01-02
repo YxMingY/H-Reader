@@ -42,5 +42,5 @@ function share(access, id, checked) {
 fieldset {border:0;padding:0;margin:14px 0;min-width:0}
 legend,label {font-weight:500}
 label {display:block;margin:5px 0;cursor:pointer;overflow-wrap:anywhere}
-p {color:#52647d;font-size:13px;line-height:1.5;margin:5px 0 12px}
+p {color:var(--text-secondary);font-size:13px;line-height:1.5;margin:5px 0 12px}
 </style>
