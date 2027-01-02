@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--border-color);
   border-radius: 14px;
   background: var(--surface);
   padding: 12px;

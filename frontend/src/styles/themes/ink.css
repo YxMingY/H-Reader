@@ -3,6 +3,8 @@
   --reader-desk: #101d1a;
   --reader-surface: #1c302b;
   --reader-ink: #f2eadb;
+  --reasoning-thumb: var(--reader-ink);
+  --reasoning-thumb-outline: var(--reader-line);
   --reader-accent: #dfbb7d;
   --reader-active: #f2d49b;
   --reader-tint: #32463c;
@@ -33,4 +35,15 @@
   --syntax-title: #f1d092;
   --syntax-string: #94c8ac;
   --syntax-literal: #dfbb7d;
+}
+
+@media (forced-colors: none) {
+  :root[data-windows][data-reading-theme="ink"] .chat-pane :is(.chat-session-list, .chat-messages) {
+    scrollbar-color: #78978a transparent;
+  }
+
+  /* Keep nested scrollers such as code blocks on their native colors. */
+  :root[data-windows][data-reading-theme="ink"] .chat-pane :is(.chat-session-list, .chat-messages) > * {
+    scrollbar-color: auto;
+  }
 }

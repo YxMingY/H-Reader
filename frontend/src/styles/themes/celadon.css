@@ -34,3 +34,9 @@
   --syntax-string: #35687a;
   --syntax-literal: #783436;
 }
+
+@media (forced-colors: none) {
+  :root[data-windows][data-reading-theme="celadon"] {
+    scrollbar-color: #547680 transparent;
+  }
+}

@@ -106,8 +106,8 @@ button.back.back { justify-content: flex-start; margin-bottom: 4px; }
   left: var(--position);
   width: 27px;
   height: 27px;
-  background: var(--surface);
-  box-shadow: 0 1px 5px #0003, 0 0 0 1px #0001;
+  background: var(--reasoning-thumb, var(--surface));
+  box-shadow: 0 1px 5px #0003, 0 0 0 1px var(--reasoning-thumb-outline, #0001);
   transition: left 180ms ease-out, opacity 120ms ease-out;
 }
 .automatic .fill, .automatic .thumb { opacity: 0; }

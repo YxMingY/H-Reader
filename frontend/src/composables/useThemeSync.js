@@ -12,7 +12,9 @@ export function useThemeSync({ System, Events }, doc = document) {
   watch(currentTheme, theme => {
     root.dataset.readingTheme = theme.id;
     root.dataset.scheme = theme.scheme;
-    if (!System.IsWindows()) return;
+    const windows = System.IsWindows();
+    root.toggleAttribute('data-windows', windows);
+    if (!windows) return;
 
     // Read after applying the selector, before post-flush Mermaid redraws.
     const style = doc.defaultView.getComputedStyle(root);

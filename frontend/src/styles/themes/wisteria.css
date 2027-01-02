@@ -3,6 +3,7 @@
   --reader-desk: #2c2b39;
   --reader-surface: #343341;
   --reader-ink: #f5f0ed;
+  --reasoning-thumb-outline: #9691aa;
   --reader-accent: #e1b1c3;
   --reader-active: #f4cdda;
   --reader-tint: #4b4559;
@@ -33,4 +34,10 @@
   --syntax-title: #f0bfd2;
   --syntax-string: #a7d9ce;
   --syntax-literal: #e1b1c3;
+}
+
+@media (forced-colors: none) {
+  :root[data-windows][data-reading-theme="wisteria"] {
+    scrollbar-color: #9691aa transparent;
+  }
 }
