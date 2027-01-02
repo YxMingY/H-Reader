@@ -116,7 +116,14 @@ func (s *Service) download(build int) error {
 	defer cancel()
 	dir, err := os.MkdirTemp("", "hreader-update-")
 	if err == nil {
-		err = download(ctx, filepath.Join(dir, "Setup.exe"), offer.Download, a, &t.received)
+		path := filepath.Join(dir, "Setup.exe")
+		if offer.assetAPI != "" {
+			err = download(ctx, path, offer.assetAPI, a, &t.received)
+		}
+		if offer.assetAPI == "" || (errors.Is(err, unavailable) && ctx.Err() == nil) {
+			t.received.Store(0)
+			err = download(ctx, path, offer.Download, a, &t.received)
+		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -154,13 +161,9 @@ func (c counter) Write(p []byte) (int, error) {
 }
 
 func download(ctx context.Context, path, url string, a Artifact, n *atomic.Int64) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := request(ctx, url, true)
 	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
+		return unavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -181,7 +184,14 @@ func download(ctx context.Context, path, url string, a Artifact, n *atomic.Int64
 		if errors.Is(err, errMismatch) {
 			return corrupt
 		}
-		return err
+		var disk *os.PathError
+		if errors.As(err, &disk) || closeErr != nil {
+			return err
+		}
+		if removeErr := os.Remove(path); removeErr != nil {
+			return removeErr
+		}
+		return unavailable
 	}
 	return closeErr
 }

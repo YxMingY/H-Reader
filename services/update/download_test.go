@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestWindowsTransfer(t *testing.T) {
@@ -35,6 +36,27 @@ func TestWindowsTransfer(t *testing.T) {
 	body := "valid"
 	started := make(chan struct{})
 	client = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == assetPrefix+"42" {
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				t.Fatal("missing asset header")
+			}
+			if body == "fallback" {
+				return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+			}
+			if body == "interrupted" {
+				stream := io.MultiReader(strings.NewReader("va"), iotest.ErrReader(io.ErrUnexpectedEOF))
+				return &http.Response{StatusCode: 200, ContentLength: 5, Body: io.NopCloser(stream)}, nil
+			}
+			if body == "tampered" {
+				return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(strings.NewReader("bad!!"))}, nil
+			}
+		}
+		if body == "tampered" {
+			t.Fatal("retried corrupt package")
+		}
+		if body == "fallback" || body == "interrupted" {
+			body = "valid"
+		}
 		switch body {
 		case "block":
 			close(started)
@@ -64,6 +86,18 @@ func TestWindowsTransfer(t *testing.T) {
 	s.CancelDownload()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("stale package")
+	}
+	s.transfer.offer.assetAPI = assetPrefix + "42"
+	for _, scenario := range []string{"fallback", "interrupted"} {
+		body = scenario
+		if err := s.download(101); err != nil || body != "valid" || s.Progress() != 5 {
+			t.Fatal(scenario, err, body, s.Progress())
+		}
+		s.CancelDownload()
+	}
+	body = "tampered"
+	if err := s.download(101); err != corrupt {
+		t.Fatal(err)
 	}
 	for _, body = range []string{"shorter", "bad!!", "x", "offline"} {
 		if err := s.download(101); err == nil || s.transfer.ready != "" {

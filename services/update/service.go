@@ -1,11 +1,14 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"runtime"
 	"slices"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+	"golang.org/x/net/html"
 )
 
 type source struct{ name, list, home string }
@@ -43,6 +47,7 @@ type Info struct {
 }
 type Result struct {
 	ticket   ticket
+	assetAPI string
 	Version  string `json:"version"`
 	Build    int    `json:"build"`
 	Notes    string `json:"notes"`
@@ -78,26 +83,64 @@ var client = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Req
 	return nil
 }}
 
-func fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
+const assetPrefix = "https://api.github.com/repos/YxMingY/H-Reader/releases/assets/"
+
+func request(ctx context.Context, url string, follow bool) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, unavailable
 	}
 	req.Header.Set("User-Agent", "H-Reader-Update")
-	res, err := client.Do(req)
+	if strings.HasPrefix(url, assetPrefix) {
+		req.Header.Set("Accept", "application/octet-stream")
+	}
+	if follow {
+		return client.Do(req)
+	}
+	// Gitee redirects the tag page again to a source archive.
+	first := &http.Client{Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return first.Do(req)
+}
+
+func networkError(err error) error {
+	var e net.Error
+	if errors.As(err, &e) && e.Timeout() {
+		return errors.New("请求超时。")
+	}
+	if errors.Is(err, unavailable) {
+		return unavailable
+	}
+	return errors.New("网络连接失败。")
+}
+
+func responseError(res *http.Response) error {
+	if res.StatusCode == 404 {
+		return missing
+	}
+	if res.StatusCode == 403 || res.StatusCode == 429 {
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		if res.StatusCode == 429 || res.Header.Get("X-RateLimit-Remaining") == "0" || strings.Contains(strings.ToLower(string(body)), "rate limit") {
+			return errors.New("请求已被限流，请稍后重试。")
+		}
+	}
+	return fmt.Errorf("服务器返回 HTTP %d。", res.StatusCode)
+}
+
+func fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
+	res, err := request(ctx, url, true)
 	if err != nil {
-		return nil, unavailable
+		return nil, networkError(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 404 {
-		return nil, missing
-	}
 	if res.StatusCode != 200 {
-		return nil, unavailable
+		return nil, responseError(res)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, unavailable
+	if err != nil {
+		return nil, networkError(err)
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("响应内容过大。")
 	}
 	return data, nil
 }
@@ -137,9 +180,7 @@ func check(current Release, key, platform, origin, channel string) (Result, erro
 		if origin != "auto" && origin != src.name {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		result, err := src.latest(ctx, current, key, platform, channel == "beta")
-		cancel()
+		result, err := src.latest(current, key, platform, channel == "beta")
 		if err == nil || err == invalid {
 			return result, err
 		}
@@ -158,21 +199,137 @@ func check(current Release, key, platform, origin, channel string) (Result, erro
 	return Result{}, errors.New(strings.Join(failures, " "))
 }
 
-func (s source) latest(ctx context.Context, current Release, key, platform string, beta bool) (Result, error) {
+type entry struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
+	Assets []struct {
+		Name string
+		ID   int64
+	} `json:"assets"`
+}
+
+func (e entry) asset(name string) string {
+	for _, a := range e.Assets {
+		if a.Name == name && a.ID > 0 {
+			return fmt.Sprintf("%s%d", assetPrefix, a.ID)
+		}
+	}
+	return ""
+}
+
+func (s source) listing(ctx context.Context) ([]entry, error) {
 	data, err := fetch(ctx, s.list, 4<<20)
 	if err != nil {
-		return Result{}, err
-	}
-	type entry struct {
-		Tag   string `json:"tag_name"`
-		Draft bool   `json:"draft"`
+		return nil, err
 	}
 	var releases []entry
 	if json.Unmarshal(data, &releases) != nil {
-		return Result{}, unavailable
+		return nil, errors.New("无法解析发布列表。")
 	}
-	// Only use tags for discovery. Fetch the most recent entry per channel
-	// from the configured repository, never URLs supplied by the listing.
+	return releases, nil
+}
+
+func (s source) webReleases(ctx context.Context, beta bool) ([]entry, error) {
+	base := s.home + "/releases"
+	if !beta {
+		res, err := request(ctx, base+"/latest", false)
+		if err != nil {
+			return nil, networkError(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode >= 400 {
+			return nil, responseError(res)
+		}
+		target, err := res.Location()
+		if err == nil && res.StatusCode >= 300 {
+			tag, ok := strings.CutPrefix(target.String(), base+"/tag/v")
+			v, err := Parse(tag, "1")
+			if ok && err == nil && v.Channel == "stable" {
+				return []entry{{Tag: "v" + tag}}, nil
+			}
+		}
+		return nil, errors.New("无法识别正式版跳转地址。")
+	}
+	data, err := fetch(ctx, base, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := html.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var releases []entry
+	var stable, preview bool
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "div" {
+			continue
+		}
+		var class, tag string
+		for _, attr := range n.Attr {
+			switch attr.Key {
+			case "class":
+				class = attr.Val
+			case "data-tag":
+				tag = attr.Val
+			}
+		}
+		if !slices.Contains(strings.Fields(class), "release-tag-item") || !strings.HasPrefix(tag, "v") {
+			continue
+		}
+		v, err := Parse(tag[1:], "1")
+		if err != nil {
+			continue
+		}
+		stable = stable || v.Channel == "stable"
+		preview = preview || v.Channel == "beta"
+		releases = append(releases, entry{Tag: tag})
+	}
+	// A paginated page can omit one channel. Consult the API in that case.
+	if !stable || !preview {
+		return nil, errors.New("发布页缺少正式版或测试版标签。")
+	}
+	return releases, nil
+}
+
+func (s source) latest(current Release, key, platform string, beta bool) (Result, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var releases []entry
+	var err error
+	github := s.name == "github"
+	if github {
+		releases, err = s.listing(ctx)
+		if err != nil {
+			return Result{}, err
+		}
+	} else {
+		releases, err = s.webReleases(ctx, beta)
+	}
+	var result Result
+	if err == nil {
+		result, err = s.resolve(ctx, releases, current, key, platform, beta, github)
+	}
+	if err == nil || err == invalid {
+		return result, err
+	}
+	cancel()
+	fallback, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	defer stop()
+	primary := err
+	if !github {
+		releases, err = s.listing(fallback)
+		if err != nil {
+			return Result{}, fmt.Errorf("网页：%v API：%w", primary, err)
+		}
+	}
+	result, err = s.resolve(fallback, releases, current, key, platform, beta, false)
+	if err != nil && err != invalid && err != primary {
+		return Result{}, fmt.Errorf("首选路径：%v 备用路径：%w", primary, err)
+	}
+	return result, err
+}
+
+func (s source) resolve(ctx context.Context, releases []entry, current Release, key, platform string, beta, useAPI bool) (Result, error) {
 	slices.SortStableFunc(releases, func(a, b entry) int {
 		return semver.Compare(b.Tag, a.Tag)
 	})
@@ -189,14 +346,21 @@ func (s source) latest(ctx context.Context, current Release, key, platform strin
 		}
 		seen[v.Channel] = true
 		base := s.home + "/releases/download/" + entry.Tag + "/"
-		raw, err := fetch(ctx, base+"latest.json", 256<<10)
-		if err == missing {
+		manifest, signature := base+"latest.json", base+"latest.json.sig"
+		if useAPI {
+			manifest, signature = entry.asset("latest.json"), entry.asset("latest.json.sig")
+			if manifest == "" || signature == "" {
+				return Result{}, missing
+			}
+		}
+		raw, err := fetch(ctx, manifest, 256<<10)
+		if err == missing && !useAPI {
 			continue
 		}
 		if err != nil {
 			return Result{}, err
 		}
-		sig, err := fetch(ctx, base+"latest.json.sig", 1024)
+		sig, err := fetch(ctx, signature, 1024)
 		if err != nil {
 			return Result{}, err
 		}
@@ -224,7 +388,10 @@ func (s source) latest(ctx context.Context, current Release, key, platform strin
 			}
 			for _, url := range a.URLs {
 				if url == base+name {
-					best = Result{ticket{raw, sig}, m.Version, m.Build, m.Notes, a.Size, s.home + "/releases/tag/" + entry.Tag, url, s.name}
+					best = Result{ticket: ticket{raw, sig}, Version: m.Version, Build: m.Build, Notes: m.Notes, Size: a.Size, Page: s.home + "/releases/tag/" + entry.Tag, Download: url, Source: s.name}
+					if s.name == "github" && platform == "windows" {
+						best.assetAPI = entry.asset(name)
+					}
 				}
 			}
 		}
