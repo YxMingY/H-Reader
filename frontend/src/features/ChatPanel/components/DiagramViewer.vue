@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 
-defineProps({ url: String });
+defineProps({ url: String, background: String });
 const emit = defineEmits(['close']);
 const scale = ref(1);
 const x = ref(0);
@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <dialog ref="dialog" aria-label="查看示意图" @cancel.prevent="emit('close')" @wheel.stop.prevent="wheel">
-      <div class="stage" @pointerdown="start" @pointermove="move" @lostpointercapture="drag = null">
+      <div class="stage" :style="{ backgroundColor: background }" @pointerdown="start" @pointermove="move" @lostpointercapture="drag = null">
         <img :src="url" draggable="false" alt="示意图"
           :style="{ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' }">
       </div>

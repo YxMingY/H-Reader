@@ -3,12 +3,14 @@ import { ref, watch, onBeforeUnmount } from 'vue';
 import { SaveDiagram } from '../../../../bindings/hreader/internal/app/exportservice.js';
 import { copyText } from '../composables/chatCopy.js';
 import { showNotice } from '../../../composables/useNotice.js';
+import { readingTheme } from '../../../composables/useReadingTheme.js';
 import { renderDiagram } from '../diagrams/renderers.js';
 import { svgPreview } from '../diagrams/svgPreview.js';
 import DiagramViewer from './DiagramViewer.vue';
 
 const props = defineProps({ language: String, source: String, state: String });
 const url = ref('');
+const background = ref();
 const error = ref('');
 const complete = ref(false);
 const drawing = ref(null);
@@ -106,6 +108,7 @@ function reset() {
   readingSize = false;
   ratio.value = '';
   image = size = undefined;
+  background.value = undefined;
   drawing.value?.replaceChildren();
   expanded.value = showSource.value = false;
   error.value = '';
@@ -144,7 +147,7 @@ async function draw(source, preview) {
   active = true;
   let next;
   try {
-    const { svg, width, height } = await renderDiagram(props.language, source);
+    const { svg, width, height, background: paper } = await renderDiagram(props.language, source);
     if (current !== revision) return;
     if (svg !== renderedSvg) {
       next = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
@@ -161,6 +164,7 @@ async function draw(source, preview) {
       replaceImage(next);
       next = undefined;
     }
+    background.value = paper;
     complete.value = !preview && props.state === 'ready';
   } catch (err) {
     if (current === revision && !preview && props.state === 'ready') {
@@ -229,17 +233,25 @@ watch(() => [props.state, props.language, props.source], ([state, language, sour
   void draw(source, false);
 }, { immediate: true });
 
+// Keep the previous image (and zoom level) until its replacement has decoded.
+watch(readingTheme, () => {
+  if (props.language !== 'mermaid' || props.state !== 'ready') return;
+  error.value = '';
+  void draw(props.source, false);
+}, { flush: 'post' });
+
 async function save() {
   saving.value = true;
   try {
     const img = image;
+    const paper = background.value;
     const { width, height } = size;
     await img.decode();
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'white';
+    ctx.fillStyle = paper ?? 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, width, height);
     if (await SaveDiagram(canvas.toDataURL('image/png').split(',')[1])) showNotice('示意图已保存');
@@ -257,7 +269,7 @@ async function save() {
     <div class="frame" :class="{ failed: error }">
       <div v-if="error" role="alert">{{ error }}</div>
       <button v-show="language === 'svg' || url" ref="drawing" type="button" class="drawing"
-        :style="{ aspectRatio: ratio || '16 / 9' }" :disabled="!url"
+        :style="{ backgroundColor: background, aspectRatio: ratio || '16 / 9' }" :disabled="!url"
         aria-label="放大示意图" @click="expanded = true"></button>
       <button v-if="error || complete" ref="trigger" type="button" class="more"
         aria-label="示意图更多操作" title="更多操作" :aria-expanded="open"
@@ -274,7 +286,7 @@ async function save() {
       </div>
     </Teleport>
     <pre v-if="showSource"><code>{{ source }}</code></pre>
-    <DiagramViewer v-if="expanded" :url="url" @close="expanded = false" />
+    <DiagramViewer v-if="expanded" :url="url" :background="background" @close="expanded = false" />
   </section>
 </template>
 

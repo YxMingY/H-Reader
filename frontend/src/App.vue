@@ -261,6 +261,20 @@ watchEffect(() => {
   document.documentElement.dataset.readingTheme = readingTheme.value;
 });
 
+watch(readingTheme, async () => {
+  if (!System.IsWindows()) return;
+  const style = getComputedStyle(document.documentElement);
+  try {
+    await Events.Emit('reader:window-theme', {
+      dark: style.colorScheme === 'dark',
+      background: style.getPropertyValue('--reader-surface').trim(),
+      text: style.getPropertyValue('--reader-ink').trim(),
+    });
+  } catch (error) {
+    console.warn('无法更新 Windows 标题栏', error);
+  }
+}, { immediate: true, flush: 'post' });
+
 const syncFeedback = ref(false);
 const currentBookTitle = ref('');
 watch(view, resetPaper);

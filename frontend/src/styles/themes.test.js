@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { mermaidTheme } from '../features/ChatPanel/diagrams/mermaidTheme.js';
 import { initializePreferences } from '../preferences.js';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -24,6 +25,17 @@ test('all selectable palettes provide the same tokens and readable text', async 
     assert.ok(css.includes('[data-reading-theme="' + id + '"]'));
     const palette = tokens(css);
     assert.deepEqual(Object.keys(palette).sort(), required, id);
+    const diagram = mermaidTheme({
+      colorScheme: palette['color-scheme'],
+      getPropertyValue: name => palette[name],
+    });
+    assert.equal(diagram.darkMode, palette['color-scheme'] === 'dark');
+    assert.equal(diagram.background, palette['--reader-surface']);
+    for (const key of ['lineColor', 'defaultLinkColor', 'arrowheadColor', 'signalColor']) {
+      assert.equal(diagram[key], palette['--reader-muted'], id + ' ' + key);
+    }
+    assert.equal(diagram.primaryTextColor, palette['--reader-ink']);
+    assert.equal(diagram.primaryBorderColor, palette['--reader-accent']);
     for (const [fg, bg] of [['--reader-ink', '--reader-surface'], ['--reader-muted', '--reader-surface'],
       ['--on-accent', '--reader-accent']]) {
       const [low, high] = [fg, bg].map(k => luminance(palette[k])).sort((a, b) => a - b);

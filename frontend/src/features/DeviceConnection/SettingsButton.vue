@@ -53,7 +53,7 @@ const label = computed(() => state.value.online
 }
 
 .settings-btn svg.online {
-  color: var(--success);
+  color: var(--device-connected);
 }
 
 .settings-btn svg.sync-feedback {
@@ -62,8 +62,8 @@ const label = computed(() => state.value.online
 }
 
 @keyframes sync-complete {
-  0% { stroke: var(--accent-color); transform: rotate(0deg); }
-  75% { stroke: var(--accent-color); }
+  0% { stroke: var(--device-sync); transform: rotate(0deg); }
+  75% { stroke: var(--device-sync); }
   100% { stroke: currentColor; transform: rotate(var(--sync-turn, 1turn)); }
 }
 

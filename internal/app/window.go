@@ -8,7 +8,9 @@ import (
 func createWindow(wailApp *application.App, migration *MigrationService) {
 	options := application.WebviewWindowOptions{
 		EnableFileDrop: true,
-		Title:          "H-Reader",
+		// The reader controls the title bar, independently of Windows app mode.
+		Windows: application.WindowsWindow{Theme: application.Light},
+		Title:   "H-Reader",
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 50,
 			Backdrop:                application.MacBackdropTranslucent,
@@ -23,6 +25,7 @@ func createWindow(wailApp *application.App, migration *MigrationService) {
 		options.BackgroundColour = application.NewRGB(249, 250, 252)
 	}
 	migration.window = wailApp.Window.NewWithOptions(options)
+	bindWindowTheme(wailApp, migration.window)
 	migration.window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 		ctx := event.Context()
 		if details := ctx.DropTargetDetails(); details != nil && details.Attributes["data-import-target"] != "" {

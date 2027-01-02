@@ -1,22 +1,25 @@
 import library from 'mermaid/dist/mermaid.min.js?raw';
+import { mermaidTheme } from './mermaidTheme.js';
 import { validateSvg } from './svg.js';
 
 // This code and the locally bundled library are the only scripts in srcdoc.
 // Diagram text crosses a private port as data, never as HTML or script.
 const bootstrap = `
-  mermaid.initialize({
-    startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-    htmlLabels: false, flowchart: { htmlLabels: false, wrappingWidth: 340 },
-    maxEdges: 500, maxTextSize: 50000,
-    secure: ['secure', 'securityLevel', 'startOnLoad', 'suppressErrorRendering',
-      'maxEdges', 'maxTextSize', 'htmlLabels', 'dompurifyConfig', 'themeCSS',
-      'fontFamily', 'altFontFamily', 'legacyMathML', 'forceLegacyMathML']
-  });
   window.onmessage = async event => {
     if (event.source !== parent || !event.ports.length) return;
     const port = event.ports[0];
     try {
-      const result = await mermaid.render('diagram', event.data);
+      const { source, themeVariables } = event.data;
+      mermaid.initialize({
+        theme: 'base', themeVariables,
+        startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+        htmlLabels: false, flowchart: { htmlLabels: false, wrappingWidth: 340 },
+        maxEdges: 500, maxTextSize: 50000,
+        secure: ['secure', 'securityLevel', 'startOnLoad', 'suppressErrorRendering',
+          'maxEdges', 'maxTextSize', 'htmlLabels', 'dompurifyConfig', 'themeCSS', 'theme', 'themeVariables',
+          'fontFamily', 'altFontFamily', 'legacyMathML', 'forceLegacyMathML']
+      });
+      const result = await mermaid.render('diagram', source);
       port.postMessage(result.svg);
     } catch {
       port.postMessage(null);
@@ -24,7 +27,7 @@ const bootstrap = `
   };
 `;
 
-function layout(source) {
+function layout(source, themeVariables) {
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
@@ -46,7 +49,7 @@ function layout(source) {
     frame.onerror = () => finish(null);
     frame.onload = () => {
       frame.onload = null;
-      frame.contentWindow.postMessage(source, '*', [port2]);
+      frame.contentWindow.postMessage({ source, themeVariables }, '*', [port2]);
     };
     frame.srcdoc = `<!doctype html><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="${policy}">
@@ -60,7 +63,8 @@ function layout(source) {
 let queue = Promise.resolve();
 export async function renderMermaid(source) {
   if (source.length > 50000) throw new Error('Mermaid 源码过长');
-  const pending = queue.then(() => layout(source));
+  const theme = mermaidTheme(getComputedStyle(document.documentElement));
+  const pending = queue.then(() => layout(source, theme));
   queue = pending.then(() => {}, () => {});
-  return validateSvg(await pending, true);
+  return { ...validateSvg(await pending, true), background: theme.background };
 }
