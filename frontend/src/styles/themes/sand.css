@@ -16,6 +16,10 @@
   --reader-highlight-line: #b48934;
   --reader-danger: #973f35;
   --reader-flash-fill: #346c6528;
+  --reader-bubble: #e3f0ea;
+  --reader-field: #fffdfa;
+  --reader-paper: #fffdfa;
+  --reader-mark: #ffdb28;
   color-scheme: light;
   --on-accent: #ffffff;
 }

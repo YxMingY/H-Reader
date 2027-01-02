@@ -541,7 +541,7 @@ blockquote {
 .inline-question {
   justify-self: end;
   max-width: 90%;
-  background: var(--reader-tint);
+  background: var(--reader-bubble);
   white-space: pre-wrap;
 }
 
@@ -681,6 +681,8 @@ form {
 }
 
 textarea {
+  background: var(--reader-field);
+  color: var(--reader-ink);
   flex: 1;
   min-width: 0;
   padding: 7px;
@@ -691,12 +693,18 @@ textarea {
 }
 
 textarea:focus-visible {
-  outline: 2px solid var(--reader-accent);
+  border-color: var(--reader-accent);
+  outline: 3px solid var(--focus-halo);
 }
 
 .inline-send {
   flex: none;
+  background: var(--reader-accent);
+  color: var(--on-accent);
+  border-color: transparent;
 }
+
+.inline-send:enabled:hover { background: var(--reader-active); }
 
 .inline-error {
   color: var(--danger);

@@ -79,6 +79,7 @@ hreader/
 
 | 功能 | 主要文件 |
 | --- | --- |
+| 外观主题 | [主题设计](themes.md)说明界面、PDF、Mermaid 和原生窗口的关系。[开发指南](development/themes.md)列出组件用色、新增主题和测试步骤。 |
 | 书架 | `features/Bookshelf/Bookshelf.vue` 管理目录或集合导航、搜索和视图切换。`useLibrary.js` 扫描目录、检测 Zotero 文库并加载所选模式。`BookGrid.vue` 展示网格或列表，`BookCover.vue` 按需生成 PDF 首页缩略图。 |
 | PDF 加载和渲染 | `features/Reader/Reader.vue` 组装阅读器。`usePdfDocument.js` 加载 PDF 并配置 Worker，`usePdfPages.js` 和 `PdfPageShell.vue` 负责页面渲染。 |
 | 阅读和选文交互 | 阅读器的 `composables/` 包含缩放、滚动、阅读进度、公式导航及截图逻辑。`SelectionActionMenu.vue` 展示选文操作和查词结果。 |
@@ -145,7 +146,7 @@ hreader/
 ### 远程书库与 Zotero 写入
 
 1. `DeviceConnection/DevicePanel.vue` 按设备管理共享。新旧设备默认共享全部现有和新增书库。旧版 `Shared` 字段不再参与授权，`Peer.Excluded` 保存取消共享的书库 ID。服务端通过 `Channel.Shares` 检查当前连接、配对及排除项。
-2. `internal/app/library.go` 将书库请求交给 `services/remotelibrary/server.go`。`client.go` 分块下载并校验文件。直接阅读使用缓存，下载副本使用用户选择的目录。`LibrarySources.vue` 提供远程入口，分组标题通过 `--title-font` 跟随雾蓝和暖砂主题。
+2. `internal/app/library.go` 将书库请求交给 `services/remotelibrary/server.go`。`client.go` 分块下载并校验文件。直接阅读使用缓存，下载副本使用用户选择的目录。`LibrarySources.vue` 提供远程入口，分组标题通过 `--title-font` 跟随当前阅读主题。
 3. `services/book/sharing.go` 读取 Zotero 个人账号 ID，生成仅用于当前连接的匹配凭据。`remoteCatalog.js` 按附件键整合匹配文库，优先保留本地 PDF。浏览和阅读不写入 Zotero。
 4. 用户确认补齐后，`zotero_restore.go` 核对已有附件记录和文件状态，通过 Zotero 本地 API 写入。`zotero_queue.go` 暂存离线操作。离线读取条目和集合时，`zotero.go` 优先取 `clientVersion` 与本地 API 版本比较，旧表缺少该列时回退到 `version`。真实版本冲突会阻止覆盖。
 

@@ -882,7 +882,7 @@ const answerSizes = [
 .theme-preview span {
   width: 52%;
   margin: 11px auto 0;
-  background: var(--surface);
+  background: var(--reader-paper);
   box-shadow: 0 2px 8px rgb(30 42 60 / 10%);
 }
 
@@ -893,7 +893,7 @@ const answerSizes = [
   height: 3px;
   margin: 12px auto;
   background: var(--reader-ink);
-  box-shadow: 0 11px var(--reader-line), 0 18px var(--reader-line),
+  box-shadow: 0 11px var(--reader-line), 0 18px color-mix(in srgb, var(--reader-mark) 55%, var(--reader-paper)),
               0 25px var(--reader-line), 0 32px var(--reader-line);
 }
 
@@ -902,7 +902,7 @@ const answerSizes = [
   width: 26%;
   border: 1px solid var(--reader-line);
   background: linear-gradient(var(--reader-accent), var(--reader-accent)) right 7px top 10px / 55% 8px no-repeat,
-              linear-gradient(var(--reader-tint), var(--reader-tint)) center 26px / 80% 23px no-repeat,
+              linear-gradient(var(--reader-bubble), var(--reader-bubble)) center 26px / 80% 23px no-repeat,
               var(--reader-surface);
 }
 

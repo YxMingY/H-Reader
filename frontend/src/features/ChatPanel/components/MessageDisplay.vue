@@ -476,7 +476,7 @@ defineExpose({
 
 .chat-message.user {
   align-self: flex-end;
-  background: var(--reader-tint);
+  background: var(--reader-bubble);
   border-color: var(--reader-line);
 }
 

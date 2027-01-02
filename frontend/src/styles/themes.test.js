@@ -37,9 +37,12 @@ test('all selectable palettes provide the same tokens and readable text', async 
     assert.equal(diagram.primaryTextColor, palette['--reader-ink']);
     assert.equal(diagram.primaryBorderColor, palette['--reader-accent']);
     for (const [fg, bg] of [['--reader-ink', '--reader-surface'], ['--reader-muted', '--reader-surface'],
-      ['--on-accent', '--reader-accent']]) {
+      ['--reader-ink', '--reader-bubble'], ['--reader-muted', '--reader-field'],
+      ['--reader-accent', '--reader-tint'], ['--reader-active', '--reader-tint'],
+      ['--reader-accent', '--reader-group'], ['--reader-muted', '--reader-group'],
+      ['--on-accent', '--reader-accent'], ['--on-accent', '--reader-active']]) {
       const [low, high] = [fg, bg].map(k => luminance(palette[k])).sort((a, b) => a - b);
-      assert.ok((high + .05) / (low + .05) >= 4.5, id + ' ' + fg);
+      assert.ok((high + .05) / (low + .05) >= 4.5, id + ' ' + fg + ' on ' + bg);
     }
   }
 });

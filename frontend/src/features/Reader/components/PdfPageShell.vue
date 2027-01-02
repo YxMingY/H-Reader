@@ -242,6 +242,7 @@ const handlePinDoubleClick = (annotation) => {
 .pdf-page-canvas {
   /* Only the displayed bitmap changes. Selection and screenshots use the original. */
   filter: var(--paper-filter, none);
+  mix-blend-mode: var(--paper-blend, normal);
   display: block;
   width: 100%;
   height: 100%;
@@ -287,7 +288,7 @@ const handlePinDoubleClick = (annotation) => {
 
 .pdf-highlight-rect {
   position: absolute;
-  background: #ffdb28;
+  background: var(--reader-mark);
 }
 
 .pdf-find-layer {

@@ -803,7 +803,7 @@ blockquote {
   box-sizing: border-box;
   margin: 6px 0 6px auto;
   padding: 8px;
-  background: var(--reader-tint);
+  background: var(--reader-bubble);
   border-radius: 6px;
 }
 .inline-question-text {
@@ -851,13 +851,15 @@ textarea {
   resize: none;
   border: 1px solid var(--reader-line);
   border-radius: 8px;
-  background: var(--reader-surface);
+  background: var(--reader-field);
   color: inherit;
   font: inherit;
 }
 textarea:focus {
-  outline: 1px solid var(--reader-accent);
+  border-color: var(--reader-accent);
+  outline: 3px solid var(--focus-halo);
 }
+form button[type="submit"]:enabled:hover { background: var(--reader-active); }
 form button[type="submit"] {
   background: var(--reader-accent);
   color: var(--on-accent);

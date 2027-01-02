@@ -8,6 +8,7 @@
   --text-secondary: var(--reader-muted);
   --accent-color: var(--reader-accent);
   --border-color: var(--reader-line);
+  --focus-halo: color-mix(in srgb, var(--reader-accent) 18%, transparent);
   --success: var(--reader-note);
   --device-connected: #087557;
   --device-sync: #2563eb;

@@ -288,14 +288,14 @@ defineExpose({ focusAtEnd });
   flex-shrink: 0;
   border: 1px solid var(--reader-line);
   border-radius: 17px;
-  background: var(--reader-surface);
+  background: var(--reader-field);
   box-shadow: 0 2px 8px rgb(29 42 65 / 4%);
   transition: border-color .15s, box-shadow .15s;
 }
 
 .chat-composer:focus-within {
   border-color: var(--reader-accent);
-  box-shadow: 0 0 0 3px var(--reader-tint);
+  box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
 .chat-header-btn {
@@ -315,6 +315,8 @@ defineExpose({ focusAtEnd });
   color: var(--on-accent);
   border-color: transparent;
 }
+
+.chat-header-btn.primary:enabled:hover { background: var(--reader-active); }
 
 .attachment-strip {
   display: grid;
