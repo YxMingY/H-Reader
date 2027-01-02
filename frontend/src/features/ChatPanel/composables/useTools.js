@@ -17,6 +17,31 @@ import hljs from 'highlight.js';
 
 import 'katex/dist/katex.min.css';
 
+// CommonMark treats the ** in “**工作原理：**先读取” as an opener.
+// Allow it to close bold text before a Han character, keeping markdown-it's pairing rules.
+function allowBoldBeforeChinese({ tokens, delimiters, tokens_meta }) {
+  function adjust(markers) {
+    for (let i = 0; i < markers.length; i++) {
+      const first = markers[i];
+      if (first.marker !== 0x2a || first.length !== 2 || first.close) continue;
+      // markdown-it stores one delimiter per star.
+      const second = markers[i + 1];
+      i++;
+      const before = tokens[first.token - 1];
+      const after = tokens[second.token + 1];
+      if (before?.type === 'text' && /\p{P}$/u.test(before.content) &&
+          after?.type === 'text' && /^\p{Script=Han}/u.test(after.content)) {
+        first.close = second.close = true;
+      }
+    }
+  }
+
+  adjust(delimiters);
+  for (const meta of tokens_meta) {
+    if (meta?.delimiters) adjust(meta.delimiters);
+  }
+}
+
 export function useTools() {
   // ========================================
   // Markdown 渲染器配置
@@ -67,6 +92,7 @@ export function useTools() {
   });
 
   registerSvgBlocks(markdownRenderer);
+  markdownRenderer.inline.ruler2.before('balance_pairs', 'bold_before_chinese', allowBoldBeforeChinese);
 
   // Only answer views opt into scrollable tables. Keep native table semantics.
   markdownRenderer.renderer.rules.table_open = (tokens, index, options, env, renderer) => {
